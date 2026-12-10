@@ -70,6 +70,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 import okhttp3.OkHttpClient
 import java.util.concurrent.ConcurrentHashMap
@@ -874,13 +875,7 @@ class Connection(
 
     /** `prompt.submit {session_id (LIVE), text}`. */
     suspend fun send(id: String, text: String) {
-        socket.call(
-            METHOD_PROMPT_SUBMIT,
-            buildJsonObject {
-                put("session_id", liveIdFor(id))
-                put("text", text)
-            },
-        )
+        promptSubmit(id, text, queued = false)
     }
 
     /**
@@ -888,14 +883,28 @@ class Connection(
      * keeps the message as the next turn instead of steering the running one.
      */
     suspend fun sendQueued(id: String, text: String) {
-        socket.call(
-            METHOD_PROMPT_SUBMIT,
-            buildJsonObject {
-                put("session_id", liveIdFor(id))
-                put("text", text)
-                put("queued", true)
-            },
-        )
+        promptSubmit(id, text, queued = true)
+    }
+
+    /**
+     * `prompt.submit {session_id, text[, queued], submission_id}`: Hermes
+     * 0.23+ refuses a send with no `submission_id` (hermes-agent#151715), so
+     * each one mints a UUID. Gateways older than that reject the unknown
+     * field as extra input, so they get the same send once more without it.
+     */
+    private suspend fun promptSubmit(id: String, text: String, queued: Boolean) {
+        val params = buildJsonObject {
+            put("session_id", liveIdFor(id))
+            put("text", text)
+            if (queued) put("queued", true)
+            put("submission_id", UUID.randomUUID().toString())
+        }
+        try {
+            socket.call(METHOD_PROMPT_SUBMIT, params)
+        } catch (error: RpcError) {
+            if (!isSubmissionIdRefusal(error)) throw error
+            socket.call(METHOD_PROMPT_SUBMIT, JsonObject(params.filterKeys { it != SUBMISSION_ID }))
+        }
     }
 
     /** `session.redirect {session_id, text}` (Steer): Hermes rebuilds the live turn. */
@@ -2146,3 +2155,16 @@ class Connection(
         )
     }
 }
+
+/** The `prompt.submit` param Hermes 0.23 asks for (hermes-agent#151715). */
+private const val SUBMISSION_ID = "submission_id"
+
+/**
+ * Whether [error] is an older gateway refusing [SUBMISSION_ID] as an unknown
+ * param (`4000 … submission_id: Extra inputs are not permitted`). Hermes
+ * 0.23+ wants the id; one before it knows only the legacy shape.
+ */
+internal fun isSubmissionIdRefusal(error: RpcError): Boolean =
+    error.code == 4000 &&
+        error.message.contains(SUBMISSION_ID, ignoreCase = true) &&
+        error.message.contains("Extra inputs are not permitted", ignoreCase = true)
