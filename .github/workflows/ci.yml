@@ -155,11 +155,20 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
 
-      - name: Run unit tests, lint, and debug build
+      # Run unit tests before lint so heavy lint analysis does not contend with
+      # wall-clock MockWebServer/socket tests on 2-vCPU GitHub runners; both
+      # steps share the same warm Gradle daemon.
+      - name: Run unit tests
         env:
           GRADLE_OPTS: "-Xmx3g"
         run: |
-          ./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug --console=plain --max-workers=2 -Dorg.gradle.jvmargs=-Xmx3g "-Pkotlin.daemon.jvmargs=-Xmx2g"
+          ./gradlew :app:testDebugUnitTest --console=plain --max-workers=2 -Dorg.gradle.jvmargs=-Xmx3g "-Pkotlin.daemon.jvmargs=-Xmx2g"
+
+      - name: Run lint and debug build
+        env:
+          GRADLE_OPTS: "-Xmx3g"
+        run: |
+          ./gradlew :app:lintDebug :app:assembleDebug --console=plain --max-workers=2 -Dorg.gradle.jvmargs=-Xmx3g "-Pkotlin.daemon.jvmargs=-Xmx2g"
 
   # Single stable status check for branch protection even when path-filtered jobs are skipped.
   ci:
