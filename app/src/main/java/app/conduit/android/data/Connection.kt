@@ -182,6 +182,7 @@ class Connection(
     @Volatile private var signedIn = false
     @Volatile private var manualClose = false
     private val reconnecting = AtomicBoolean(false)
+    private val connectingInSignIn = AtomicBoolean(false)
     @Volatile private var credentials: Credentials? = null
     @Volatile private var reconnectJob: Job? = null
 
@@ -281,14 +282,17 @@ class Connection(
      */
     suspend fun signIn(c: Credentials) {
         log("signIn")
+        val sameDashboard = credentials != null &&
+            credentials?.baseUrl == c.baseUrl &&
+            credentials?.mode == c.mode &&
+            credentials?.cfClientId == c.cfClientId &&
+            credentials?.cfClientSecret == c.cfClientSecret
         manualClose = false
-        sessionProfiles.clear()
-        rest = null
-        configApi = null
         _lastError.value = null
         // Before the probe, login and ticket of this very attempt: a dashboard
         // behind Cloudflare Access refuses them otherwise.
         applyCloudflareAccess(c)
+        connectingInSignIn.set(true)
         try {
             connect(c)
         } catch (e: AuthError) {
@@ -298,6 +302,13 @@ class Connection(
             applyCloudflareAccess(store.load())
             _lastError.value = e
             throw e
+        } finally {
+            connectingInSignIn.set(false)
+        }
+        sessionProfiles.clear()
+        if (!sameDashboard) {
+            rest = null
+            configApi = null
         }
         signedIn = true
         credentials = c
@@ -310,6 +321,35 @@ class Connection(
         // AppState+NotifierPlugin.swift:149).
         scope.launch { reportPresentedCapabilities() }
         log("signIn ok")
+    }
+
+    /**
+     * Switches the active profile on the current dashboard without tearing down
+     * the already-open WebSocket or re-running `/auth/password-login` +
+     * `/api/auth/ws-ticket` (matching iOS `socketToKeepForProfileSwitch` /
+     * `handOffSocket`).
+     *
+     * The gateway WebSocket and dashboard REST session cookies are dashboard-wide;
+     * only [RpcSocket.profile] and persisted [Credentials.profile] change. Falls
+     * back to [signIn] only when disconnected or targeting a different dashboard/auth.
+     */
+    suspend fun switchProfile(c: Credentials) {
+        val current = credentials ?: store.load()
+        val sameDashboard = current != null &&
+            current.baseUrl == c.baseUrl &&
+            current.mode == c.mode &&
+            current.cfClientId == c.cfClientId &&
+            current.cfClientSecret == c.cfClientSecret
+        if (signedIn && !manualClose && sameDashboard && socket.state.value == SocketState.Open) {
+            log("switchProfile (keep socket)")
+            applyCloudflareAccess(c)
+            socket.profile = c.profile
+            credentials = c
+            store.save(c)
+            _lastError.value = null
+            return
+        }
+        signIn(c)
     }
 
     /**
@@ -571,7 +611,7 @@ class Connection(
     private fun listingProfileQuery(profile: String): List<Pair<String, String>> =
         if (profile == DEFAULT_PROFILE) listOf("profile" to profile) else emptyList()
 
-    suspend fun profiles(): List<String> = Parse.profiles(socket.call(METHOD_PROFILES_LIST))
+    suspend fun profiles(): List<String> = Parse.profiles(socket.call(METHOD_PROFILES_LIST, scoped = false))
 
     // ------------------------------------------------------------------
     // Bots (iOS HermesClient.swift:2970-3020)
@@ -581,7 +621,7 @@ class Connection(
      * `profiles.list` read as the bot roster. Gateway-wide, so it is sent
      * unscoped. Null when the answer isn't a profiles envelope.
      */
-    suspend fun botRoster(): BotRosterSnapshot? = BotRosterParse.roster(socket.call(METHOD_PROFILES_LIST))
+    suspend fun botRoster(): BotRosterSnapshot? = BotRosterParse.roster(socket.call(METHOD_PROFILES_LIST, scoped = false))
 
     /**
      * The bot's canonical-chat registry lookup: the profile's session titled
@@ -1929,7 +1969,9 @@ class Connection(
                 // The header's dot follows every socket transition, the
                 // first quiet retries included (iOS `isRecoveringConnection`).
                 publishStatus()
-                if (st == SocketState.Closed && signedIn && !manualClose) scheduleReconnect()
+                if (st == SocketState.Closed && signedIn && !manualClose && !connectingInSignIn.get()) {
+                    scheduleReconnect()
+                }
             }
         }
     }

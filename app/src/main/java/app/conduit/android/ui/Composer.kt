@@ -52,6 +52,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -68,9 +69,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -113,9 +116,92 @@ internal object ComposerPlaceholder {
      */
     fun agentName(profile: String?, roster: List<BotProfile>): String {
         val shown = profile?.trim().orEmpty()
-        if (shown.isEmpty() || BotMode.isDefaultProfile(shown)) return ChatViewModel.AGENT_NAME
-        roster.firstOrNull { it.name.equals(shown, ignoreCase = true) }?.let { return it.displayLabel }
+        if (shown.isEmpty() || BotMode.isDefaultProfile(shown)) {
+            val defaultBot = roster.firstOrNull { it.isDefault || BotMode.isDefaultProfile(it.name) }
+            return defaultBot?.let(::defaultBotName) ?: ChatViewModel.AGENT_NAME
+        }
+        roster.firstOrNull { it.name.equals(shown, ignoreCase = true) }?.let { bot ->
+            return if (bot.isDefault || BotMode.isDefaultProfile(bot.name)) {
+                defaultBotName(bot)
+            } else {
+                bot.displayLabel
+            }
+        }
         return shown.replaceFirstChar { it.uppercase() }
+    }
+
+    private fun defaultBotName(bot: BotProfile): String {
+        val title = bot.botTitle?.trim().orEmpty()
+        if (title.isNotEmpty() && !BotMode.isDefaultProfile(title)) return title
+        val display = bot.displayName.trim()
+        if (display.isNotEmpty() && !BotMode.isDefaultProfile(display)) return display
+        if (!BotMode.isDefaultProfile(bot.name)) return bot.displayLabel
+        return ChatViewModel.AGENT_NAME
+    }
+}
+
+/**
+ * Tracks external `text` updates against in-flight local [BasicTextField] edits so asynchronous
+ * `StateFlow` collection (`collectAsStateWithLifecycle`) never reverts mid-sentence typing or IME
+ * composition on a lagging recomposition, while genuine external insertions (dictation, slash or
+ * `@mention` picks, starter prompts, quote/edit, or send clears) always place the cursor at the end.
+ */
+internal class ComposerTextFieldSync(initialText: String) {
+    private var lastExternalText: String = initialText
+    private val pendingLocalTexts = ArrayDeque<String>()
+
+    /** Records a local text change emitted to `onTextChange` so its async echo is recognized. */
+    fun recordLocalEdit(newText: String) {
+        if (pendingLocalTexts.size >= MAX_PENDING_LOCAL_EDITS) {
+            pendingLocalTexts.removeFirst()
+        }
+        pendingLocalTexts.addLast(newText)
+    }
+
+    /**
+     * Pure read-only reconciliation for composition: returns the [TextFieldValue] the field should
+     * display on this frame without mutating sync state (safe if composition restarts).
+     */
+    fun preview(current: TextFieldValue, externalText: String): TextFieldValue {
+        if (externalText == lastExternalText) {
+            return current
+        }
+        if (pendingLocalTexts.contains(externalText) || current.text == externalText) {
+            return current
+        }
+        return TextFieldValue(
+            text = externalText,
+            selection = TextRange(externalText.length),
+        )
+    }
+
+    /**
+     * Commits an observed [externalText] once composition succeeds (called from `SideEffect`),
+     * pruning matched in-flight local edits or resetting state on genuine external updates.
+     */
+    fun commitExternal(current: TextFieldValue, externalText: String): TextFieldValue {
+        if (externalText == lastExternalText) {
+            return current
+        }
+        lastExternalText = externalText
+        val matchIndex = pendingLocalTexts.indexOf(externalText)
+        if (matchIndex >= 0) {
+            repeat(matchIndex + 1) { pendingLocalTexts.removeFirst() }
+            return current
+        }
+        if (current.text == externalText) {
+            pendingLocalTexts.clear()
+            return current
+        }
+        pendingLocalTexts.clear()
+        return TextFieldValue(
+            text = externalText,
+            selection = TextRange(externalText.length),
+        )
+    }
+
+    private companion object {
+        const val MAX_PENDING_LOCAL_EDITS = 32
     }
 }
 
@@ -220,20 +306,39 @@ fun Composer(
         hasAttachments = attachments.isNotEmpty(),
     )
 
+    val textSync = remember { ComposerTextFieldSync(text) }
+    var textFieldValue by remember {
+        mutableStateOf(TextFieldValue(text = text, selection = TextRange(text.length)))
+    }
+    val syncedTextFieldValue = textSync.preview(textFieldValue, text)
+    SideEffect {
+        val committed = textSync.commitExternal(textFieldValue, text)
+        if (committed !== textFieldValue) {
+            textFieldValue = committed
+        }
+    }
+
     // The field keeps one fixed slot in the tree so it never detaches: the
     // resting and in-use layouts differ only in the padding around it and in
     // which controls sit beside it, never in where the field itself lives.
     val field: @Composable (Modifier) -> Unit = { fieldModifier ->
         BasicTextField(
-            value = text,
-            onValueChange = { new ->
-                // Typed here: a dictation ends there, keeping its words.
-                dictation.service.yieldToTyping()
-                val inserted = PastedText.inserted(text, new)
-                if (inserted != null && PastedText.becomesAttachment(inserted)) {
-                    stagePaste(inserted)
+            value = syncedTextFieldValue,
+            onValueChange = { next ->
+                val previousText = syncedTextFieldValue.text
+                if (next.text != previousText) {
+                    // Typed here: a dictation ends there, keeping its words.
+                    dictation.service.yieldToTyping()
+                    val inserted = PastedText.inserted(previousText, next.text)
+                    if (inserted != null && PastedText.becomesAttachment(inserted)) {
+                        stagePaste(inserted)
+                    } else {
+                        textSync.recordLocalEdit(next.text)
+                        textFieldValue = next
+                        onTextChange(next.text)
+                    }
                 } else {
-                    onTextChange(new)
+                    textFieldValue = next
                 }
             },
             modifier = fieldModifier.onFocusChanged { focused = it.isFocused },

@@ -812,6 +812,14 @@ internal fun connectionDotColor(status: ConnectionStatus): Color = when {
     else -> Color(0xFFFF453A)                                    // .red
 }
 
+/** Attention dot on the ⋯ options button: only shown when disconnected or visibly recovering. */
+internal fun chatMenuAttentionDotColor(status: ConnectionStatus): Color? =
+    if (!status.connected && !status.hidesBriefReconnect) {
+        connectionDotColor(status)
+    } else {
+        null
+    }
+
 /** The ⋯ menu's status word, as iOS `statusWord` (V2ConversationScreen.swift:1293-1296). */
 internal fun connectionStatusWord(status: ConnectionStatus): String = when {
     status.connected -> tr("Connected")

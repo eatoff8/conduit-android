@@ -951,3 +951,18 @@ private fun UserDocumentPreview(attachment: Attachment) {
         }
     }
 }
+
+internal fun resolveMessageAgentName(
+    agentName: String,
+    agentBot: app.conduit.android.proto.BotProfile? = null,
+    agentProfileName: String? = null,
+): String {
+    val explicit = agentName.trim()
+    if (explicit.isNotEmpty() && !explicit.equals(ChatViewModel.AGENT_NAME, ignoreCase = true)) {
+        return explicit
+    }
+    if (agentBot != null) {
+        return ComposerPlaceholder.agentName(agentProfileName ?: agentBot.name, listOf(agentBot))
+    }
+    return explicit.ifEmpty { ChatViewModel.AGENT_NAME }
+}

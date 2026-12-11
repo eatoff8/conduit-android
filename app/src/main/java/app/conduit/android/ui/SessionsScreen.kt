@@ -570,13 +570,84 @@ private fun ChatsHeader(
     }
 }
 
-internal fun profileDisplayName(profile: String): String {
+internal fun profileDisplayName(profile: String): String =
+    profileDisplayName(profile, emptyMap())
+
+/**
+ * Resolves the user-facing display label for [profile] using the loaded [botsByName] roster
+ * (iOS `AppState.profileDisplayName`): prefers the bot's customized `botTitle` / `displayName`
+ * even for `"default"`, falling back to `"Hermes"` only when no custom display name is set.
+ */
+internal fun profileDisplayName(
+    profile: String,
+    botsByName: Map<String, app.conduit.android.proto.BotProfile>,
+): String {
     val trimmed = profile.trim()
-    return if (trimmed.isEmpty() || trimmed.equals("default", true)) {
+    val isMain = trimmed.isEmpty() || trimmed.equals("default", ignoreCase = true)
+    val bot = resolveBotProfile(trimmed, botsByName)
+    if (bot != null) {
+        val title = bot.botTitle?.trim().orEmpty()
+        if (title.isNotEmpty() && !title.equals("default", ignoreCase = true)) {
+            return title
+        }
+        val shown = bot.displayName.trim()
+        if (
+            shown.isNotEmpty() &&
+            !shown.equals(bot.name, ignoreCase = true) &&
+            !shown.equals("default", ignoreCase = true)
+        ) {
+            return shown
+        }
+        if (isMain && !app.conduit.android.proto.BotMode.isDefaultProfile(bot.name) && bot.name.isNotBlank()) {
+            return bot.name
+        }
+    }
+    return if (isMain) {
         "Hermes"
     } else {
         trimmed.replaceFirstChar { it.uppercase() }
     }
+}
+
+private fun resolveBotProfile(
+    profile: String,
+    botsByName: Map<String, app.conduit.android.proto.BotProfile>,
+): app.conduit.android.proto.BotProfile? {
+    if (botsByName.isEmpty()) return null
+    val trimmed = profile.trim()
+    botsByName[trimmed]?.let { return it }
+    val isMain = trimmed.isEmpty() || trimmed.equals("default", ignoreCase = true)
+    if (isMain) {
+        botsByName["default"]?.let { return it }
+        botsByName.values.firstOrNull {
+            it.isDefault || app.conduit.android.proto.BotMode.isDefaultProfile(it.name)
+        }?.let { return it }
+    }
+    return botsByName.values.firstOrNull { it.name.equals(trimmed, ignoreCase = true) }
+}
+
+/**
+ * Deterministic ordering for the profile strip and Profiles sheet: respects any saved
+ * user bot order first, then keeps `"default"` first followed by remaining profiles sorted
+ * case-insensitively. Selecting a profile never reorders the strip.
+ */
+internal fun orderProfilesForStrip(
+    profiles: List<String>,
+    customOrder: List<String> = emptyList(),
+): List<String> {
+    val canonical = SessionsViewModel.orderProfiles(profiles)
+    if (customOrder.isEmpty()) return canonical
+    val byLower = canonical.associateBy { it.lowercase(Locale.ROOT) }
+    val ordered = mutableListOf<String>()
+    val seen = HashSet<String>()
+    for (name in customOrder) {
+        val match = byLower[name.trim().lowercase(Locale.ROOT)] ?: continue
+        if (seen.add(match.lowercase(Locale.ROOT))) ordered += match
+    }
+    for (name in canonical) {
+        if (seen.add(name.lowercase(Locale.ROOT))) ordered += name
+    }
+    return ordered
 }
 
 /** The Settings tab's bar: the profile chip alone (iOS `V2SettingsTab` → `V2TopBar()`). */

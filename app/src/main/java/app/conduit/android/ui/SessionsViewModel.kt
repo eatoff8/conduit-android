@@ -1,5 +1,6 @@
 package app.conduit.android.ui
 
+import app.conduit.android.data.tr
 import app.conduit.android.data.trf
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -8,12 +9,16 @@ import app.conduit.android.data.CredentialStore
 import app.conduit.android.data.Credentials
 import app.conduit.android.data.SessionManagement
 import app.conduit.android.data.SessionsFilter
+import app.conduit.android.net.AuthError
 import app.conduit.android.net.DashboardHttpException
 import app.conduit.android.net.RpcSocketClosedException
 import app.conduit.android.net.SocketState
 import app.conduit.android.proto.SessionSummary
 import app.conduit.android.proto.StreamEvent
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -66,7 +71,16 @@ class SessionsViewModel(
     private val credentialStore: CredentialStore,
     /** Offline copy of the list (plan 2, task 2.8); null keeps the list online-only, as tests do. */
     private val cache: ChatCache? = null,
+    private val nowMs: () -> Long = { System.currentTimeMillis() },
 ) : ViewModel() {
+
+    private data class ProfileSnapshot(
+        val rows: List<SessionSummary>,
+        val cronRows: List<SessionSummary>,
+        val doneIds: Set<String>,
+        val pinnedIds: List<String>,
+        val fetchedAtMs: Long,
+    )
 
     private val _state = MutableStateFlow(SessionsUiState())
     val state: StateFlow<SessionsUiState> = _state.asStateFlow()
@@ -86,16 +100,27 @@ class SessionsViewModel(
     /** Pulse's home chat (iOS `pulseHomeChat`): its row never lists as a chat. */
     private var pulseHomeChatId: String? = null
     private var pulseHomeProfile: String? = null
+    private var pulseHomeLoaded: Boolean = false
+
+    /** Last profile confirmed by the connection; failed switches roll back here. */
+    private var committedProfile: String = profileName()
+
+    /** In-flight switch and reload jobs, cancelled when superseded so rapid taps never flood the gateway. */
+    private var profileSwitchJob: Job? = null
+    private var reloadJob: Job? = null
+
+    /** Short-lived in-memory snapshots per profile so bouncing between profiles is instant and avoids redundant reads. */
+    private val profileSnapshots = mutableMapOf<String, ProfileSnapshot>()
 
     init {
         // Reopening the app resumes the saved sign-in before its socket is
         // open; a listing then would throw "socket is not open". Say the list
         // is loading until the first answer, and load it once the saved
         // sign-in's socket reopens (as ChatViewModel does).
-        _state.update { it.copy(loading = true) }
+        _state.update { it.copy(loading = true, currentProfile = committedProfile) }
         // The list as it was last shown opens at once, while the dashboard
         // is asked again (iOS `SavedChatList`, OfflineChatCache.swift:211-232).
-        seedFromCache()
+        seedFromCache(committedProfile)
         // reload on StreamEvent.SessionsChanged, debounced 500 ms
         viewModelScope.launch {
             connection.events
@@ -105,10 +130,17 @@ class SessionsViewModel(
         viewModelScope.launch {
             sessionsChanged
                 .debounce(RELOAD_DEBOUNCE_MS)
-                .collect { reload() }
+                .collect {
+                    profileSnapshots.remove(_state.value.currentProfile)
+                    reload()
+                }
         }
         viewModelScope.launch {
-            connection.reconnected.collect { reloadInternal() }
+            connection.reconnected.collect {
+                profileSnapshots.clear()
+                reloadJob?.cancel()
+                reloadJob = launch { reloadInternal(includeProfiles = true, includePulse = true) }
+            }
         }
         // An already open socket (a sign-in just made) lists at once.
         if (connection.state.value == SocketState.Open) reload()
@@ -119,57 +151,89 @@ class SessionsViewModel(
 
     /** Reload `session.list` + `profiles.list` + the Done marks. */
     fun reload() {
-        viewModelScope.launch { reloadInternal() }
+        reloadJob?.cancel()
+        reloadJob = viewModelScope.launch {
+            reloadInternal(includeProfiles = true, includePulse = !pulseHomeLoaded)
+        }
     }
 
     /** Pull-to-refresh. */
     fun refresh() {
-        viewModelScope.launch {
+        reloadJob?.cancel()
+        reloadJob = viewModelScope.launch {
+            profileSnapshots.remove(_state.value.currentProfile)
             _state.update { it.copy(refreshing = true) }
-            reloadInternal()
-            _state.update { it.copy(refreshing = false) }
+            try {
+                reloadInternal(includeProfiles = true, includePulse = true)
+            } finally {
+                _state.update { it.copy(refreshing = false) }
+            }
         }
     }
 
-    private suspend fun reloadInternal(clearError: Boolean = true) {
+    private suspend fun reloadInternal(
+        clearError: Boolean = true,
+        includeProfiles: Boolean = true,
+        includePulse: Boolean = !pulseHomeLoaded,
+    ) {
         _state.update { it.copy(loading = true, reading = true, error = if (clearError) null else it.error) }
         try {
             val sessions = connection.sessions()
-            val profiles = connection.profiles()
             val current = connection.savedCredentials()?.profile ?: _state.value.currentProfile
+            val orderedProfiles = if (includeProfiles || _state.value.profiles.isEmpty()) {
+                orderProfiles(connection.profiles(), _state.value.profiles.ifEmpty { listOf(current) })
+            } else {
+                orderProfiles(_state.value.profiles, listOf(current))
+            }
             val done = try {
                 connection.doneIds(current)
+            } catch (e: CancellationException) {
+                throw e
             } catch (t: Throwable) {
                 // A host without the plugin keeps the marks this screen has.
                 _state.value.doneIds
             }
             val order = SessionManagement.reconcilingPins(sessions, _state.value.pinnedIds)
             // Pulse's home chat (iOS `rememberPulseHome`): learned from the
-            // feed so its row can stay out of the list. Best-effort like
-            // iOS's refresh: a host without Pulse keeps the last known home.
-            try {
-                val page = connection.pulseApi()?.feed(proposals = false, looks = false)
-                if (page != null) {
-                    pulseHomeChatId = page.homeChatId
-                    pulseHomeProfile = page.profile
+            // feed so its row can stay out of the list. Pulse is gateway-wide,
+            // so we read it once per connection / pull-to-refresh rather than
+            // on every profile switch.
+            if (includePulse) {
+                try {
+                    val page = connection.pulseApi()?.feed(proposals = false, looks = false)
+                    if (page != null) {
+                        pulseHomeChatId = page.homeChatId
+                        pulseHomeProfile = page.profile
+                    }
+                    pulseHomeLoaded = true
+                } catch (t: Throwable) {
+                    if (t is CancellationException) throw t
                 }
-            } catch (t: Throwable) {
-                if (t is kotlinx.coroutines.CancellationException) throw t
             }
             // iOS fetches cron runs apart from the main list (`source=cron` vs
             // `exclude_sources=cron`, AppState+SessionCatalog.swift:759-823);
             // Connection's one listing carries both, so split them here.
             rows = sessions.filterNot { SessionManagement.isCron(it) }
             cronRows = sessions.filter { SessionManagement.isCron(it) }
+            committedProfile = current
             _state.update {
                 it.copy(
-                    profiles = profiles.ifEmpty { listOf("default") },
+                    profiles = orderedProfiles,
                     currentProfile = current,
                     loading = false,
                 )
             }
             publish(order = order, done = done)
+            profileSnapshots[current] = ProfileSnapshot(
+                rows = rows,
+                cronRows = cronRows,
+                doneIds = done,
+                pinnedIds = order,
+                fetchedAtMs = nowMs(),
+            )
             cache?.saveList(dashboardKey(), current, sessions)
+        } catch (e: CancellationException) {
+            throw e
         } catch (t: Throwable) {
             if (t is RpcSocketClosedException && connection.state.value != SocketState.Open) {
                 // The saved sign-in is still opening its socket: keep saying
@@ -177,7 +241,7 @@ class SessionsViewModel(
                 // reconnect lists it.
                 _state.update { it.copy(loading = true, error = null) }
             } else {
-                _state.update { it.copy(loading = false, error = t.message ?: "Couldn't load sessions.") }
+                _state.update { it.copy(loading = false, error = reason(t)) }
             }
         } finally {
             // Only the read itself counts, not the loading state an offline
@@ -191,18 +255,28 @@ class SessionsViewModel(
      * listing lands. Presentation only: [reloadInternal]'s answer replaces
      * it, and nothing that decides pins or mutations reads it.
      */
-    private fun seedFromCache() {
-        val cached = cache?.loadList(dashboardKey(), profileName()) ?: return
+    private fun seedFromCache(profile: String = profileName()): Boolean {
+        val cached = cache?.loadList(dashboardKey(), profile) ?: return false
         rows = cached.sessions.filterNot { SessionManagement.isCron(it) }
         cronRows = cached.sessions.filter { SessionManagement.isCron(it) }
         _state.update {
             it.copy(
                 loading = false,
-                profiles = it.profiles.ifEmpty { listOf(profileName()) },
-                currentProfile = profileName(),
+                profiles = it.profiles.ifEmpty { listOf(profile) },
+                currentProfile = profile,
             )
         }
         publish()
+        return true
+    }
+
+    private fun restoreSnapshot(profile: String): Boolean {
+        val snap = profileSnapshots[profile] ?: return false
+        rows = snap.rows
+        cronRows = snap.cronRows
+        _state.update { it.copy(loading = false, currentProfile = profile) }
+        publish(order = snap.pinnedIds, done = snap.doneIds)
+        return true
     }
 
     /** The dashboard's address, the cache's first key (iOS `dashboardID`). */
@@ -240,12 +314,14 @@ class SessionsViewModel(
     private fun replaceRow(id: String, change: (SessionSummary) -> SessionSummary) {
         rows = rows.map { if (it.id == id) change(it) else it }
         cronRows = cronRows.map { if (it.id == id) change(it) else it }
+        profileSnapshots.remove(_state.value.currentProfile)
         publish()
     }
 
     private fun dropRow(id: String) {
         rows = rows.filterNot { it.id == id }
         cronRows = cronRows.filterNot { it.id == id }
+        profileSnapshots.remove(_state.value.currentProfile)
         publish(order = _state.value.pinnedIds.filterNot { it == id })
     }
 
@@ -274,6 +350,7 @@ class SessionsViewModel(
     fun togglePin(session: SessionSummary) {
         val pinned = session.id !in _state.value.pinnedIds
         val order = SessionManagement.withPin(_state.value.pinnedIds, session.id, pinned)
+        profileSnapshots.remove(_state.value.currentProfile)
         publish(order = order)
         viewModelScope.launch {
             try {
@@ -290,6 +367,7 @@ class SessionsViewModel(
     fun movePinned(from: Int, to: Int) {
         val order = SessionManagement.moved(_state.value.pinnedIds, from, to)
         if (order == _state.value.pinnedIds) return
+        profileSnapshots.remove(_state.value.currentProfile)
         publish(order = order)
     }
 
@@ -342,6 +420,7 @@ class SessionsViewModel(
     fun setDone(session: SessionSummary, done: Boolean) {
         val previous = _state.value.doneIds
         val next = if (done) previous + session.id else previous - session.id
+        profileSnapshots.remove(_state.value.currentProfile)
         publish(done = next)
         viewModelScope.launch {
             try {
@@ -374,39 +453,111 @@ class SessionsViewModel(
     /** What a failed mutation says: the dashboard's own words when it has them. */
     private fun reason(t: Throwable): String = when (t) {
         is DashboardHttpException -> t.userMessage
-        else -> t.message ?: "Hermes didn't answer."
+        is AuthError.RateLimited -> tr("Hermes is busy right now. Wait a moment, then try again.")
+        else -> t.message ?: tr("Hermes didn't answer.")
     }
 
-    /** Switch profile: sign in again first, then save `Credentials.copy(profile=…)` — a refused sign-in must not persist the new profile over the working one. */
+    /**
+     * Switch profile with rapid-tap coalescing, in-flight cancellation, open-socket
+     * hand-off ([ConduitConnection.switchProfile]), and short-TTL snapshot reuse so
+     * tapping across profiles never floods gateway login or session routes.
+     *
+     * A refused switch rolls back to [committedProfile] without overwriting saved
+     * credentials and leaves switching fully recoverable on the next tap.
+     */
     fun switchProfile(profile: String) {
-        if (profile == _state.value.currentProfile) return
-        viewModelScope.launch {
-            val current = connection.savedCredentials() ?: credentialStore.load() ?: return@launch
-            val updated = current.copy(profile = profile)
-            try {
-                connection.signIn(updated)         // sign in again
-            } catch (t: Throwable) {
-                _state.update { it.copy(error = t.message ?: "Couldn't switch profile.") }
+        val target = profile.trim()
+        if (target.isEmpty()) return
+        if (target == _state.value.currentProfile && profileSwitchJob?.isActive != true) return
+
+        profileSwitchJob?.cancel()
+        reloadJob?.cancel()
+
+        // Immediately reflect the tapped profile in the strip and show any cached
+        // snapshot so switching feels instant; if the switch fails we roll back.
+        val hadInMemory = restoreSnapshot(target)
+        if (!hadInMemory) {
+            val hadDisk = seedFromCache(target)
+            if (!hadDisk) {
+                _state.update { it.copy(currentProfile = target, error = null) }
+            } else {
+                _state.update { it.copy(error = null) }
+            }
+        } else {
+            _state.update { it.copy(error = null) }
+        }
+
+        profileSwitchJob = viewModelScope.launch {
+            delay(PROFILE_SWITCH_DEBOUNCE_MS)
+            val current = connection.savedCredentials() ?: credentialStore.load()
+            if (current == null) {
+                rollbackSwitch(null)
                 return@launch
             }
-            credentialStore.save(updated)          // save Credentials.copy(profile=…) only once it works
-            _state.update { it.copy(currentProfile = profile, pinnedIds = emptyList()) }
+            val updated = current.copy(profile = target)
+            try {
+                connection.switchProfile(updated)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                rollbackSwitch(reason(t))
+                return@launch
+            }
+            credentialStore.save(updated)
+            committedProfile = target
+            _state.update { it.copy(currentProfile = target, pinnedIds = profileSnapshots[target]?.pinnedIds ?: emptyList()) }
             archivedIds.clear()
             deletedIds.clear()
-            // The new profile's own saved list opens at once too.
-            seedFromCache()
-            reloadInternal()
+
+            val snap = profileSnapshots[target]
+            val isFresh = snap != null && (nowMs() - snap.fetchedAtMs) in 0 until PROFILE_CACHE_FRESH_MS
+            if (isFresh) {
+                restoreSnapshot(target)
+                _state.update { it.copy(loading = false, reading = false) }
+            } else {
+                if (snap == null) seedFromCache(target)
+                reloadInternal(
+                    includeProfiles = _state.value.profiles.size <= 1,
+                    includePulse = !pulseHomeLoaded,
+                )
+            }
         }
+    }
+
+    private fun rollbackSwitch(errorMessage: String?) {
+        val prev = committedProfile
+        if (!restoreSnapshot(prev)) {
+            seedFromCache(prev)
+        }
+        _state.update {
+            it.copy(
+                currentProfile = prev,
+                loading = false,
+                reading = false,
+                error = errorMessage,
+            )
+        }
+    }
+
+    private fun resetLocalSessionState() {
+        profileSwitchJob?.cancel()
+        reloadJob?.cancel()
+        profileSnapshots.clear()
+        pulseHomeLoaded = false
+        pulseHomeChatId = null
+        pulseHomeProfile = null
     }
 
     /** Sign out: the saved chats and list go with the sign-in (iOS `wipeOfflineChatCache`). */
     fun signOut() {
+        resetLocalSessionState()
         cache?.wipeAll()
         connection.signOut()
     }
 
     /** Help & privacy > Delete Saved Chats (iOS `deleteSavedChats`): every saved list and copy goes; Hermes is untouched. */
     fun deleteSavedChats() {
+        profileSnapshots.clear()
         cache?.wipeAll()
     }
 
@@ -415,6 +566,7 @@ class SessionsViewModel(
      * saved sign-in, the remembered address and its saved chats all go.
      */
     fun removeDashboard() {
+        resetLocalSessionState()
         val address = (connection.savedCredentials() ?: credentialStore.load())?.baseUrl
             ?: credentialStore.rememberedDashboard()?.baseUrl
         address?.takeIf { it.isNotBlank() }?.let { cache?.wipeDashboard(it) }
@@ -463,6 +615,7 @@ class SessionsViewModel(
         val registry = registry ?: return false
         val entry = registry.entry(id) ?: return false
         val credentials = entry.credentials()
+        resetLocalSessionState()
         // Nothing active while the outgoing dashboard is closed: its sign-in
         // is not Signed Out, only left.
         registry.setActive(null)
@@ -478,6 +631,7 @@ class SessionsViewModel(
 
     /** Add Dashboard: the sign-in screen opens empty and the open dashboard stays saved. */
     fun addDashboard() {
+        resetLocalSessionState()
         registry?.setActive(null)
         connection.signOut()
         credentialStore.remember(null)
@@ -505,5 +659,27 @@ class SessionsViewModel(
 
     companion object {
         const val RELOAD_DEBOUNCE_MS = 500L
+        const val PROFILE_SWITCH_DEBOUNCE_MS = 150L
+        const val PROFILE_CACHE_FRESH_MS = 5_000L
+
+        /**
+         * Stable canonical profile order matching iOS `AppState.orderedProfiles`:
+         * `"default"` first when present, then the rest sorted case-insensitively.
+         * Prevents active profiles returned first by the server from jumping to index 0.
+         */
+        internal fun orderProfiles(
+            incoming: List<String>,
+            fallback: List<String> = emptyList(),
+        ): List<String> {
+            val cleaned = incoming.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+            val source = cleaned.ifEmpty {
+                fallback.map { it.trim() }.filter { it.isNotEmpty() }.distinct().ifEmpty { listOf("default") }
+            }
+            val defaultProfile = source.firstOrNull { it.equals("default", ignoreCase = true) }
+            val others = source
+                .filterNot { it.equals("default", ignoreCase = true) }
+                .sortedWith(String.CASE_INSENSITIVE_ORDER)
+            return if (defaultProfile != null) listOf(defaultProfile) + others else others
+        }
     }
 }
