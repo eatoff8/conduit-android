@@ -136,9 +136,7 @@ class PushService(
                 _directEnabled.value = true
                 onDirectStateChanged(true)
             } else if (resolved != ActivePushTransport.DIRECT && store.directEnabled && store.registration != null) {
-                store.directEnabled = false
-                _directEnabled.value = false
-                onDirectStateChanged(false)
+                disarmDirectIfActive()
             }
         }
         _isRegistered.value = computeIsRegistered()
@@ -146,6 +144,9 @@ class PushService(
 
     override fun setDirectEnabled(enabled: Boolean) {
         store.directEnabled = enabled
+        if (!enabled) {
+            store.directReplyCursors = emptyMap()
+        }
         _directEnabled.value = enabled
         onDirectStateChanged(enabled)
         refreshResolvedState()
@@ -353,6 +354,7 @@ class PushService(
     private fun disarmDirectIfActive() {
         if (store.directEnabled) {
             store.directEnabled = false
+            store.directReplyCursors = emptyMap()
             _directEnabled.value = false
             onDirectStateChanged(false)
         }
@@ -364,6 +366,7 @@ class PushService(
         store.registration = null
         val hadDirect = store.directEnabled
         store.directEnabled = false
+        store.directReplyCursors = emptyMap()
         _directEnabled.value = false
         if (hadDirect) {
             onDirectStateChanged(false)

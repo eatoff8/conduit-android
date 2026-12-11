@@ -712,6 +712,7 @@ class PushNotifier(
                 alert.sessionTitle?.let { put("session_title", it) }
                 alert.profile?.let { put("profile", it) }
                 alert.profileName?.let { put("profile_name", it) }
+                alert.place?.let { put("place", it) }
                 if (alert.isPrivatePulse) put("private", true)
                 alert.call?.let { put("call", it) }
             }

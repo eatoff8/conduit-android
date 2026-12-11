@@ -678,4 +678,32 @@ class PushServiceTest {
         assertFalse(push.isRegistered.value)
         assertTrue(token.deleted)
     }
+
+    @Test
+    fun `disarming Direct clears persisted reply cursors across every disable path`() = runBlocking {
+        val store = store().apply {
+            transportPreference = PushTransportPreference.DIRECT
+            directEnabled = true
+            directReplyCursors = mapOf("https://host|default" to 1234.5)
+        }
+        val push = service(store, FakeDashboard(), tokens = FakeToken(available = true))
+
+        // Switching transport away from Direct while registered clears persisted cursors.
+        push.setTransportPreference(PushTransportPreference.FCM)
+        assertFalse(store.directEnabled)
+        assertTrue(store.directReplyCursors.isEmpty())
+
+        // Turning Direct off directly clears persisted cursors.
+        store.directEnabled = true
+        store.directReplyCursors = mapOf("https://host|default" to 2345.5)
+        push.setDirectEnabled(false)
+        assertTrue(store.directReplyCursors.isEmpty())
+
+        // Full disable() clears persisted cursors.
+        server.enqueue(MockResponse().setResponseCode(204))
+        store.directEnabled = true
+        store.directReplyCursors = mapOf("https://host|default" to 3456.5)
+        push.disable()
+        assertTrue(store.directReplyCursors.isEmpty())
+    }
 }
