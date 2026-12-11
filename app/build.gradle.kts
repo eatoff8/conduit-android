@@ -68,6 +68,12 @@ android {
         baseline = file("lint-baseline.xml")
     }
 
+    testOptions {
+        // Robolectric (src/test ...ChannelsTest): the merged manifest and
+        // resources on the unit-test classpath, as Robolectric requires.
+        unitTests.isIncludeAndroidResources = true
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -121,4 +127,5 @@ dependencies {
     testImplementation(libs.org.json)
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.mockwebserver)
+    testImplementation(libs.robolectric)
 }
