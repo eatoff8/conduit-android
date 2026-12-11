@@ -481,6 +481,7 @@
     <string name="l_38cbef4f71fa" formatted="false">"通知会显示来自哪个聊天、项目、定时任务或工作流，以及机器人，但不显示 Hermes 说了什么。"</string>
     <string name="l_38ff9cf646f7" formatted="false">"文件夹不可用"</string>
     <string name="l_390e9fd2d469" formatted="false">"这个控制台在此设备上保存的登录信息与 cookie 将被删除。"</string>
+    <string name="l_3921e36eff69" formatted="false">"此仪表板已保存，但尚未设置屏幕锁定来保护它。"</string>
     <string name="l_393c1060d556" formatted="false">"新建类别…"</string>
     <string name="l_39e96cda5985" formatted="false">"无法删除此对话：%s"</string>
     <string name="l_39f5a26d92a1" formatted="false">"起始于"</string>
@@ -747,6 +748,7 @@
     <string name="l_5a7834eab78f" formatted="false">"移除 %s"</string>
     <string name="l_5aba73ef0c37" formatted="false">"Conduit 会在此设备上保存你的聊天列表、最近的对话以及每个界面上次显示的内容，连接时即可直接打开。每个仪表板各自保存，直到你退出登录或移除该仪表板。"</string>
     <string name="l_5aff0e6b6979" formatted="false">"已从你的提醒事项中移除"</string>
+    <string name="l_5b05058b4dd4" formatted="false">"使用生物识别解锁已保存的登录"</string>
     <string name="l_5b0821a484df" formatted="false">"浏览技能中心"</string>
     <string name="l_5b524389015a" formatted="false">"已呼叫 %s。此配置文件的来电会打到那台设备。"</string>
     <string name="l_5b62edf1073d" formatted="false">"你在编辑器中写字时键盘的行为。"</string>
