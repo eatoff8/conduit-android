@@ -1,9 +1,20 @@
 package app.conduit.android.ui
 
-import app.conduit.android.data.tr
-import app.conduit.android.data.trf
+import android.content.ClipData
+import android.content.ClipboardManager
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -12,15 +23,39 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.automirrored.rounded.HelpOutline
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Dns
+import androidx.compose.material.icons.rounded.Fingerprint
+import androidx.compose.material.icons.rounded.Hub
+import androidx.compose.material.icons.rounded.Key
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.Layers
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.QrCodeScanner
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -28,15 +63,47 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import app.conduit.android.ui.theme.ConduitColors
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.conduit.android.data.tr
+import app.conduit.android.data.trf
+import app.conduit.android.ui.theme.AccentButtonStyle
+import app.conduit.android.ui.theme.ConduitAccentButton
+import app.conduit.android.ui.theme.ConduitBackdrop
+import app.conduit.android.ui.theme.ConduitColors
+import app.conduit.android.ui.theme.ConduitGlassControl
+import app.conduit.android.ui.theme.ConduitMotion
+import app.conduit.android.ui.theme.ConduitRadius
+import app.conduit.android.ui.theme.ConduitSettingsCard
+import app.conduit.android.ui.theme.ConduitSpacing
+import app.conduit.android.ui.theme.ConduitTopBar
+import app.conduit.android.ui.theme.ConfirmationDialog
+import app.conduit.android.ui.theme.ReadableContentWidth
+import app.conduit.android.ui.theme.SettingsNoticeBanner
+import app.conduit.android.ui.theme.SettingsToggleRow
+import app.conduit.android.ui.theme.rememberReduceMotion
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+
+private val InputShape = RoundedCornerShape(14.dp)
 
 /**
  * Sign-in screen. URL → `GET /api/status` → three modes:
@@ -51,6 +118,8 @@ fun SignInScreen(
     var confirmForget by remember { mutableStateOf(false) }
     var showSetup by remember { mutableStateOf(false) }
     var showScanner by remember { mutableStateOf(false) }
+    var showPassword by remember(state.step) { mutableStateOf(false) }
+    var showToken by remember(state.step) { mutableStateOf(false) }
 
     LaunchedEffect(state.signedIn) {
         if (state.signedIn) onSignedIn()
@@ -94,232 +163,806 @@ fun SignInScreen(
         return
     }
 
-    if (confirmForget) {
+    // Issue #104: a public-http sign-in attempt waits here; nothing (probe or
+    // credentials) is sent until the user taps "Connect anyway".
+    state.pendingInsecureHost?.let { host ->
         AlertDialog(
-            onDismissRequest = { confirmForget = false },
-            title = { Text(tr("Remove Dashboard?")) },
-            text = { Text(tr("This dashboard's saved sign-in and cookies will be deleted from this device.")) },
+            onDismissRequest = viewModel::onCancelInsecure,
+            title = { Text(tr("Unencrypted connection")) },
+            text = {
+                Text(
+                    trf(
+                        "%s is a public address reached over http://, so this connection is not encrypted. Your username, password, session token or Cloudflare secret, if entered, will be sent in cleartext and could be read or changed along the way.",
+                        host,
+                    )
+                )
+            },
             confirmButton = {
-                TextButton(
-                    onClick = {
-                        confirmForget = false
-                        viewModel.forgetDashboard()
-                    },
-                ) { Text(tr("Remove Dashboard"), color = ConduitColors.Attention) }
+                TextButton(onClick = viewModel::onConfirmInsecure) { Text(tr("Connect anyway")) }
             },
             dismissButton = {
-                TextButton(onClick = { confirmForget = false }) { Text(tr("Cancel")) }
+                TextButton(onClick = viewModel::onCancelInsecure) { Text(tr("Cancel")) }
             },
         )
     }
 
-    Surface(modifier = Modifier.fillMaxSize(), color = ConduitColors.Background) {
+    if (confirmForget) {
+        ConfirmationDialog(
+            title = tr("Remove Dashboard?"),
+            message = tr("This dashboard's saved sign-in and cookies will be deleted from this device."),
+            confirmLabel = tr("Remove Dashboard"),
+            dismissLabel = tr("Cancel"),
+            isDestructive = true,
+            onConfirm = {
+                confirmForget = false
+                viewModel.forgetDashboard()
+            },
+            onDismiss = { confirmForget = false },
+        )
+    }
+
+    val isHttps = state.url.trim().startsWith("https://", ignoreCase = true)
+
+    ConduitBackdrop(drifts = true) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .safeDrawingPadding()
-                .imePadding()
-                .verticalScroll(rememberScrollState())
-                .padding(24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center,
+                .imePadding(),
         ) {
-            Text(tr("Conduit"), style = MaterialTheme.typography.headlineMedium, color = ConduitColors.TextPrimary)
-            Text(tr("Sign in to your Hermes dashboard"), style = MaterialTheme.typography.bodyMedium, color = ConduitColors.TextSecondary)
-            Spacer(Modifier.height(24.dp))
-
-            // dashboard URL
-            OutlinedTextField(
-                value = state.url,
-                onValueChange = viewModel::onUrlChange,
-                label = { Text(tr("Dashboard URL")) },
-                placeholder = { Text(tr("http://100.x.x.x:9119 or https://…")) },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-                modifier = Modifier.fillMaxWidth(),
-                enabled = state.step == SignInStep.Url,
-            )
-
-            // iOS keeps the dashboard (its address and username) through Sign
-            // Out, and Remove Dashboard forgets it.
-            if (state.hasRememberedDashboard) {
-                Spacer(Modifier.height(2.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = if (state.username.isNotBlank()) trf("Saved dashboard · %s", state.username) else tr("Saved dashboard"),
-                        color = ConduitColors.TextSecondary,
-                        style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.weight(1f),
-                    )
-                    TextButton(onClick = { confirmForget = true }) {
-                        Text(tr("Remove Dashboard"), color = ConduitColors.Attention)
-                    }
-                }
-            }
-
-            if (state.insecureWarning) {
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    text = tr("Insecure connection: this http:// address isn't on a private or Tailscale network."),
-                    color = MaterialTheme.colorScheme.error,
-                    style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.fillMaxWidth(),
+            if (state.step != SignInStep.Url || state.hasRememberedDashboard) {
+                ConduitTopBar(
+                    title = "",
+                    onBack = if (state.step != SignInStep.Url) viewModel::backToUrl else null,
+                    applyStatusBarsPadding = false,
+                    actions = if (state.hasRememberedDashboard) {
+                        {
+                            ConduitGlassControl(
+                                cornerRadius = ConduitRadius.ControlCapsule,
+                                onClick = { confirmForget = true },
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Layers,
+                                        contentDescription = null,
+                                        tint = ConduitColors.Accent,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                    Text(
+                                        text = trf("Saved (%d)", 1),
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = ConduitColors.TextPrimary,
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        null
+                    },
                 )
             }
 
-            state.confirmHost?.let { host ->
-                Spacer(Modifier.height(12.dp))
-                Text(
-                    text = trf("Sign in to %s?", host),
-                    style = MaterialTheme.typography.bodyMedium,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Spacer(Modifier.height(8.dp))
-                Button(
-                    onClick = viewModel::connectConfirmed,
-                    enabled = !state.busy,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text(tr("Connect"))
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = ConduitSpacing.ScreenHorizontal, vertical = 16.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                ReadableContentWidth(maxWidth = 520.dp) {
+                    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                        AuthHeroHeader(
+                            icon = Icons.Rounded.Hub,
+                            title = tr("Connect to Hermes"),
+                            subtitle = tr("Enter your dashboard address or scan a QR code printed by Hermes."),
+                        )
+
+                        AddressCard(
+                            state = state,
+                            isHttps = isHttps,
+                            onUrlChange = viewModel::onUrlChange,
+                            onCheckUrl = viewModel::checkUrl,
+                            onScanQr = { showScanner = true },
+                            onRequestForget = { confirmForget = true },
+                        )
+
+                        if (state.insecureWarning) {
+                            SettingsNoticeBanner(
+                                message = tr("Insecure connection: this http:// address isn't on a private or Tailscale network."),
+                                isError = false,
+                            )
+                        }
+
+                        state.confirmHost?.let { host ->
+                            SettingsNoticeBanner(
+                                message = trf("Sign in to %s?", host),
+                                isError = false,
+                                trailing = {
+                                    ConduitAccentButton(
+                                        label = if (state.busy) tr("Connecting…") else tr("Connect"),
+                                        icon = if (state.busy) null else Icons.AutoMirrored.Rounded.ArrowForward,
+                                        onClick = viewModel::connectConfirmed,
+                                        enabled = !state.busy,
+                                        style = AccentButtonStyle.PRIMARY,
+                                    )
+                                },
+                            )
+                        }
+
+                        state.error?.let { err ->
+                            SettingsNoticeBanner(
+                                message = err,
+                                isError = true,
+                                trailing = if (state.step == SignInStep.Url && !state.busy && state.url.isNotBlank()) {
+                                    {
+                                        TextButton(onClick = viewModel::checkUrl) {
+                                            Text(tr("Try again"), color = ConduitColors.Accent)
+                                        }
+                                    }
+                                } else {
+                                    null
+                                },
+                            )
+                        }
+
+                        when (state.step) {
+                            SignInStep.Url -> {
+                                CloudflareAccessSignInCard(
+                                    cfClientId = state.cfClientId,
+                                    cfClientSecret = state.cfClientSecret,
+                                    onCfClientIdChange = viewModel::onCfClientIdChange,
+                                    onCfClientSecretChange = viewModel::onCfClientSecretChange,
+                                )
+                            }
+                            SignInStep.Password -> {
+                                PasswordFormCard(
+                                    username = state.username,
+                                    password = state.password,
+                                    showPassword = showPassword,
+                                    busy = state.busy,
+                                    canUseBiometrics = viewModel.canUseBiometrics,
+                                    useBiometrics = state.useBiometrics,
+                                    onUsernameChange = viewModel::onUsernameChange,
+                                    onPasswordChange = viewModel::onPasswordChange,
+                                    onToggleShowPassword = { showPassword = !showPassword },
+                                    onUseBiometricsChange = viewModel::onUseBiometricsChange,
+                                    onSubmit = viewModel::signInWithPassword,
+                                    onBack = viewModel::backToUrl,
+                                )
+                            }
+                            SignInStep.Token -> {
+                                SessionTokenCard(
+                                    token = state.token,
+                                    showToken = showToken,
+                                    busy = state.busy,
+                                    canUseBiometrics = viewModel.canUseBiometrics,
+                                    useBiometrics = state.useBiometrics,
+                                    onTokenChange = viewModel::onTokenChange,
+                                    onToggleShowToken = { showToken = !showToken },
+                                    onUseBiometricsChange = viewModel::onUseBiometricsChange,
+                                    onSubmit = viewModel::signInWithToken,
+                                    onBack = viewModel::backToUrl,
+                                )
+                            }
+                        }
+
+                        ConnectionHelpCard(onOpenSetup = { showSetup = true })
+
+                        Spacer(Modifier.height(16.dp))
+                    }
                 }
-            }
-
-            when (state.step) {
-                SignInStep.Url -> {
-                    Spacer(Modifier.height(16.dp))
-                    Button(onClick = viewModel::checkUrl, enabled = state.url.isNotBlank() && !state.busy, modifier = Modifier.fillMaxWidth()) {
-                        Text(tr("Connect"))
-                    }
-                    Spacer(Modifier.height(8.dp))
-                    OutlinedButton(onClick = { showScanner = true }, modifier = Modifier.fillMaxWidth()) {
-                        Text(tr("Scan Code"))
-                    }
-                    Spacer(Modifier.height(8.dp))
-                    // iOS login screen's help link (LoginHelpLink): the guided
-                    // Connection Setup assistant, for a first sign-in that
-                    // doesn't know an address yet.
-                    TextButton(
-                        onClick = { showSetup = true },
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text(tr("Need help connecting?"), color = ConduitColors.Accent)
-                    }
-
-                    // Optional Cloudflare Access service token (iOS login
-                    // screen's section): the secret stays on this device,
-                    // bound to this dashboard's address.
-                    Spacer(Modifier.height(16.dp))
-                    Text(
-                        text = tr("Cloudflare Access"),
-                        style = MaterialTheme.typography.bodyLarge,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        text = tr("Only for a dashboard behind Cloudflare Access. Create a service token in Cloudflare Zero Trust and paste its Client ID and secret; the secret stays on this device, bound to this dashboard's address."),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = ConduitColors.TextSecondary,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    OutlinedTextField(
-                        value = state.cfClientId,
-                        onValueChange = viewModel::onCfClientIdChange,
-                        label = { Text(tr("Cloudflare Client ID")) },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    OutlinedTextField(
-                        value = state.cfClientSecret,
-                        onValueChange = viewModel::onCfClientSecretChange,
-                        label = { Text(tr("Cloudflare Client Secret")) },
-                        singleLine = true,
-                        visualTransformation = PasswordVisualTransformation(),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-
-                SignInStep.Password -> {
-                    Spacer(Modifier.height(16.dp))
-                    OutlinedTextField(
-                        value = state.username,
-                        onValueChange = viewModel::onUsernameChange,
-                        label = { Text(tr("Username")) },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    OutlinedTextField(
-                        value = state.password,
-                        onValueChange = viewModel::onPasswordChange,
-                        label = { Text(tr("Password")) },
-                        singleLine = true,
-                        visualTransformation = PasswordVisualTransformation(),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    if (viewModel.canUseBiometrics) {
-                        Spacer(Modifier.height(8.dp))
-                        BiometricRow(state.useBiometrics, viewModel::onUseBiometricsChange)
-                    }
-                    Spacer(Modifier.height(16.dp))
-                    Button(onClick = viewModel::signInWithPassword, enabled = !state.busy, modifier = Modifier.fillMaxWidth()) {
-                        Text(tr("Sign in"))
-                    }
-                    Spacer(Modifier.height(8.dp))
-                    OutlinedButton(onClick = viewModel::backToUrl, modifier = Modifier.fillMaxWidth()) { Text(tr("Back")) }
-                }
-
-                SignInStep.Token -> {
-                    Spacer(Modifier.height(16.dp))
-                    OutlinedTextField(
-                        value = state.token,
-                        onValueChange = viewModel::onTokenChange,
-                        label = { Text(tr("Session token")) },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    if (viewModel.canUseBiometrics) {
-                        Spacer(Modifier.height(8.dp))
-                        BiometricRow(state.useBiometrics, viewModel::onUseBiometricsChange)
-                    }
-                    Spacer(Modifier.height(16.dp))
-                    Button(onClick = viewModel::signInWithToken, enabled = !state.busy && state.token.isNotBlank(), modifier = Modifier.fillMaxWidth()) {
-                        Text(tr("Sign in"))
-                    }
-                    Spacer(Modifier.height(8.dp))
-                    OutlinedButton(onClick = viewModel::backToUrl, modifier = Modifier.fillMaxWidth()) { Text(tr("Back")) }
-                }
-            }
-
-            state.error?.let { err ->
-                Spacer(Modifier.height(16.dp))
-                Text(text = err, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.fillMaxWidth())
             }
         }
     }
 }
 
+/**
+ * Shared hero header (`64.dp` gradient circle + `32.dp` rounded icon + title +
+ * subtitle) used by [SignInScreen].
+ */
+@Composable
+internal fun AuthHeroHeader(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    modifier: Modifier = Modifier,
+    iconTint: Color = ConduitColors.Accent,
+) {
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(top = 8.dp, bottom = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(64.dp)
+                .clip(CircleShape)
+                .background(
+                    Brush.linearGradient(
+                        listOf(
+                            iconTint.copy(alpha = 0.24f),
+                            ConduitColors.Aura.copy(alpha = 0.16f),
+                        ),
+                    ),
+                )
+                .border(1.dp, iconTint.copy(alpha = 0.45f), CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = iconTint,
+                modifier = Modifier.size(32.dp),
+            )
+        }
+        Text(
+            text = title,
+            style = MaterialTheme.typography.headlineMedium,
+            color = ConduitColors.TextPrimary,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.semantics { heading() },
+        )
+        Text(
+            text = subtitle,
+            style = MaterialTheme.typography.bodySmall,
+            color = ConduitColors.TextSecondary,
+            textAlign = TextAlign.Center,
+        )
+    }
+}
+
+@Composable
+internal fun AuthSectionCardTitle(
+    icon: ImageVector,
+    title: String,
+    iconTint: Color = ConduitColors.Accent,
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = iconTint,
+            modifier = Modifier.size(18.dp),
+        )
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleSmall,
+            color = ConduitColors.TextPrimary,
+        )
+    }
+}
+
+@Composable
+private fun CloudflareAccessSignInCard(
+    cfClientId: String,
+    cfClientSecret: String,
+    onCfClientIdChange: (String) -> Unit,
+    onCfClientSecretChange: (String) -> Unit,
+) {
+    // Optional Cloudflare Access service token (iOS login screen's section):
+    // the secret stays on this device, bound to this dashboard's address.
+    ConduitSettingsCard(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            AuthSectionCardTitle(
+                icon = Icons.Rounded.Key,
+                title = tr("Cloudflare Access"),
+            )
+            Text(
+                text = tr("Only for a dashboard behind Cloudflare Access. Create a service token in Cloudflare Zero Trust and paste its Client ID and secret; the secret stays on this device, bound to this dashboard's address."),
+                style = MaterialTheme.typography.bodySmall,
+                color = ConduitColors.TextSecondary,
+            )
+            OutlinedTextField(
+                value = cfClientId,
+                onValueChange = onCfClientIdChange,
+                label = { Text(tr("Cloudflare Client ID")) },
+                singleLine = true,
+                shape = InputShape,
+                colors = conduitTextFieldColors(),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            OutlinedTextField(
+                value = cfClientSecret,
+                onValueChange = onCfClientSecretChange,
+                label = { Text(tr("Cloudflare Client Secret")) },
+                singleLine = true,
+                shape = InputShape,
+                colors = conduitTextFieldColors(),
+                visualTransformation = PasswordVisualTransformation(),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+    }
+}
+
+@Composable
+private fun AddressCard(
+    state: SignInUiState,
+    isHttps: Boolean,
+    onUrlChange: (String) -> Unit,
+    onCheckUrl: () -> Unit,
+    onScanQr: () -> Unit,
+    onRequestForget: () -> Unit,
+) {
+    val isUrlStep = state.step == SignInStep.Url
+    val scanQrContentDescription = tr("Scan a sign-in QR code")
+
+    ConduitSettingsCard(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            OutlinedTextField(
+                value = state.url,
+                onValueChange = onUrlChange,
+                label = { Text(tr("Dashboard address")) },
+                placeholder = { Text(tr("https://hermes.example.com or http://100.x.y.z:9119")) },
+                leadingIcon = {
+                    Icon(
+                        imageVector = if (isHttps) Icons.Rounded.Lock else Icons.Rounded.Dns,
+                        contentDescription = null,
+                        tint = if (isUrlStep) ConduitColors.Accent else ConduitColors.TextSecondary,
+                    )
+                },
+                trailingIcon = if (isUrlStep && state.url.isNotEmpty()) {
+                    {
+                        IconButton(onClick = { onUrlChange("") }) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = tr("Clear address"),
+                                tint = ConduitColors.TextSecondary,
+                            )
+                        }
+                    }
+                } else {
+                    null
+                },
+                singleLine = true,
+                enabled = isUrlStep,
+                shape = InputShape,
+                colors = conduitTextFieldColors(),
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Uri,
+                    imeAction = ImeAction.Go,
+                ),
+                keyboardActions = KeyboardActions(
+                    onGo = {
+                        if (isUrlStep && state.url.isNotBlank() && !state.busy) {
+                            onCheckUrl()
+                        }
+                    },
+                ),
+                modifier = Modifier.fillMaxWidth(),
+            )
+
+            // iOS keeps the dashboard (its address and username) through Sign
+            // Out, and Remove Dashboard forgets it.
+            if (state.hasRememberedDashboard) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(ConduitColors.CardFill)
+                        .border(0.5.dp, ConduitColors.CardStroke, RoundedCornerShape(12.dp))
+                        .padding(start = 12.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Layers,
+                        contentDescription = null,
+                        tint = ConduitColors.Accent,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Text(
+                        text = if (state.username.isNotBlank()) {
+                            trf("Saved dashboard · %s", state.username)
+                        } else {
+                            tr("Saved dashboard")
+                        },
+                        color = ConduitColors.TextSecondary,
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(
+                        onClick = onRequestForget,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                    ) {
+                        Text(tr("Remove Dashboard"), color = ConduitColors.Destructive)
+                    }
+                }
+            }
+
+            if (isUrlStep) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    ConduitAccentButton(
+                        label = if (state.busy) tr("Checking…") else tr("Continue"),
+                        icon = if (state.busy) null else Icons.AutoMirrored.Rounded.ArrowForward,
+                        onClick = onCheckUrl,
+                        enabled = !state.busy && state.url.isNotBlank(),
+                        style = AccentButtonStyle.PRIMARY,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (state.busy) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(20.dp),
+                            strokeWidth = 2.dp,
+                            color = ConduitColors.Accent,
+                        )
+                    }
+                }
+
+                ConduitAccentButton(
+                    label = tr("Scan QR code"),
+                    icon = Icons.Rounded.QrCodeScanner,
+                    onClick = onScanQr,
+                    style = AccentButtonStyle.TONAL,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .semantics { contentDescription = scanQrContentDescription },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PasswordFormCard(
+    username: String,
+    password: String,
+    showPassword: Boolean,
+    busy: Boolean,
+    canUseBiometrics: Boolean,
+    useBiometrics: Boolean,
+    onUsernameChange: (String) -> Unit,
+    onPasswordChange: (String) -> Unit,
+    onToggleShowPassword: () -> Unit,
+    onUseBiometricsChange: (Boolean) -> Unit,
+    onSubmit: () -> Unit,
+    onBack: () -> Unit,
+) {
+    ConduitSettingsCard(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            AuthSectionCardTitle(icon = Icons.Rounded.Lock, title = tr("Password sign-in"))
+            OutlinedTextField(
+                value = username,
+                onValueChange = onUsernameChange,
+                label = { Text(tr("Username")) },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Rounded.Person,
+                        contentDescription = null,
+                        tint = ConduitColors.TextSecondary,
+                    )
+                },
+                singleLine = true,
+                shape = InputShape,
+                colors = conduitTextFieldColors(),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            OutlinedTextField(
+                value = password,
+                onValueChange = onPasswordChange,
+                label = { Text(tr("Password")) },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Rounded.Key,
+                        contentDescription = null,
+                        tint = ConduitColors.TextSecondary,
+                    )
+                },
+                trailingIcon = {
+                    IconButton(onClick = onToggleShowPassword) {
+                        Icon(
+                            imageVector = if (showPassword) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                            contentDescription = if (showPassword) tr("Hide password") else tr("Show password"),
+                            tint = ConduitColors.TextSecondary,
+                        )
+                    }
+                },
+                singleLine = true,
+                shape = InputShape,
+                colors = conduitTextFieldColors(),
+                visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Password,
+                    imeAction = ImeAction.Done,
+                ),
+                keyboardActions = KeyboardActions(
+                    onDone = { if (!busy) onSubmit() },
+                ),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            if (canUseBiometrics) {
+                ConduitSettingsCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    cornerRadius = 14.dp,
+                ) {
+                    BiometricRow(useBiometrics, onUseBiometricsChange)
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                ConduitAccentButton(
+                    label = if (busy) tr("Signing in…") else tr("Sign in"),
+                    onClick = onSubmit,
+                    enabled = !busy,
+                    style = AccentButtonStyle.PRIMARY,
+                    modifier = Modifier.weight(1f),
+                )
+                if (busy) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(20.dp),
+                        strokeWidth = 2.dp,
+                        color = ConduitColors.Accent,
+                    )
+                }
+            }
+            ConduitAccentButton(
+                label = tr("Back"),
+                icon = Icons.AutoMirrored.Rounded.ArrowBack,
+                onClick = onBack,
+                enabled = !busy,
+                style = AccentButtonStyle.TONAL,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+    }
+}
+
+@Composable
+private fun SessionTokenCard(
+    token: String,
+    showToken: Boolean,
+    busy: Boolean,
+    canUseBiometrics: Boolean,
+    useBiometrics: Boolean,
+    onTokenChange: (String) -> Unit,
+    onToggleShowToken: () -> Unit,
+    onUseBiometricsChange: (Boolean) -> Unit,
+    onSubmit: () -> Unit,
+    onBack: () -> Unit,
+) {
+    ConduitSettingsCard(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            AuthSectionCardTitle(icon = Icons.Rounded.Key, title = tr("Session token"))
+            OutlinedTextField(
+                value = token,
+                onValueChange = onTokenChange,
+                label = { Text(tr("Session token")) },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Rounded.Key,
+                        contentDescription = null,
+                        tint = ConduitColors.TextSecondary,
+                    )
+                },
+                trailingIcon = {
+                    IconButton(onClick = onToggleShowToken) {
+                        Icon(
+                            imageVector = if (showToken) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                            contentDescription = if (showToken) tr("Hide token") else tr("Show token"),
+                            tint = ConduitColors.TextSecondary,
+                        )
+                    }
+                },
+                singleLine = true,
+                shape = InputShape,
+                colors = conduitTextFieldColors(),
+                visualTransformation = if (showToken) VisualTransformation.None else PasswordVisualTransformation(),
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Password,
+                    imeAction = ImeAction.Done,
+                ),
+                keyboardActions = KeyboardActions(
+                    onDone = {
+                        if (!busy && token.isNotBlank()) {
+                            onSubmit()
+                        }
+                    },
+                ),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            if (canUseBiometrics) {
+                ConduitSettingsCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    cornerRadius = 14.dp,
+                ) {
+                    BiometricRow(useBiometrics, onUseBiometricsChange)
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                ConduitAccentButton(
+                    label = if (busy) tr("Signing in…") else tr("Use token"),
+                    icon = if (busy) null else Icons.Rounded.Key,
+                    onClick = onSubmit,
+                    enabled = !busy && token.isNotBlank(),
+                    style = AccentButtonStyle.PRIMARY,
+                    modifier = Modifier.weight(1f),
+                )
+                if (busy) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(20.dp),
+                        strokeWidth = 2.dp,
+                        color = ConduitColors.Accent,
+                    )
+                }
+            }
+            ConduitAccentButton(
+                label = tr("Back"),
+                icon = Icons.AutoMirrored.Rounded.ArrowBack,
+                onClick = onBack,
+                enabled = !busy,
+                style = AccentButtonStyle.TONAL,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+    }
+}
+
+@Composable
+private fun ConnectionHelpCard(onOpenSetup: () -> Unit) {
+    val context = LocalContext.current
+    var copiedPrompt by remember { mutableStateOf(false) }
+
+    ExpandableAuthSection(
+        title = tr("Need help connecting?"),
+        icon = Icons.AutoMirrored.Rounded.HelpOutline,
+    ) {
+        Text(
+            text = tr(
+                "Run `hermes dashboard` on your computer (port 9119), or `hermes webapp` (port 9120). " +
+                    "With Tailscale on both devices, use the computer's 100.x address or its .ts.net name. " +
+                    "On the same Wi-Fi, use its LAN address. Anywhere else, use an https:// address behind a reverse proxy.",
+            ),
+            style = MaterialTheme.typography.bodySmall,
+            color = ConduitColors.TextSecondary,
+        )
+        ConduitAccentButton(
+            label = tr("Open connection setup"),
+            icon = Icons.AutoMirrored.Rounded.ArrowForward,
+            onClick = onOpenSetup,
+            style = AccentButtonStyle.PRIMARY,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        ConduitAccentButton(
+            label = if (copiedPrompt) tr("Setup prompt copied") else tr("Copy Hermes setup prompt"),
+            icon = if (copiedPrompt) Icons.Rounded.CheckCircle else Icons.Rounded.ContentCopy,
+            onClick = {
+                context.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(
+                    ClipData.newPlainText(
+                        tr("Hermes setup prompt"),
+                        tr("Help me connect my Android phone running Conduit to this Hermes dashboard over Tailscale or HTTPS and print a QR code if available."),
+                    ),
+                )
+                copiedPrompt = true
+            },
+            style = AccentButtonStyle.TONAL,
+            modifier = Modifier.fillMaxWidth(),
+        )
+    }
+}
+
+@Composable
+private fun ExpandableAuthSection(
+    title: String,
+    icon: ImageVector,
+    content: @Composable () -> Unit,
+) {
+    val reduceMotion = rememberReduceMotion()
+    var open by rememberSaveable(title) { mutableStateOf(false) }
+    val rotation by animateFloatAsState(
+        targetValue = if (open) 180f else 0f,
+        animationSpec = ConduitMotion.easeSpec(reduceMotion),
+        label = "expandChevron",
+    )
+
+    ConduitSettingsCard(modifier = Modifier.fillMaxWidth()) {
+        Column {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(role = Role.Button) { open = !open }
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = ConduitColors.TextSecondary,
+                    modifier = Modifier.size(18.dp),
+                )
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = ConduitColors.TextPrimary,
+                    modifier = Modifier.weight(1f),
+                )
+                Icon(
+                    imageVector = Icons.Rounded.KeyboardArrowDown,
+                    contentDescription = if (open) trf("Collapse %s", title) else trf("Expand %s", title),
+                    tint = ConduitColors.TextSecondary,
+                    modifier = Modifier
+                        .size(20.dp)
+                        .rotate(rotation),
+                )
+            }
+            AnimatedVisibility(
+                visible = open,
+                enter = expandVertically() + fadeIn(),
+                exit = shrinkVertically() + fadeOut(),
+            ) {
+                Column(
+                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    HorizontalDivider(thickness = 0.5.dp, color = ConduitColors.Divider)
+                    content()
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun conduitTextFieldColors() = OutlinedTextFieldDefaults.colors(
+    focusedTextColor = ConduitColors.TextPrimary,
+    unfocusedTextColor = ConduitColors.TextPrimary,
+    disabledTextColor = ConduitColors.TextSecondary,
+    focusedBorderColor = ConduitColors.Accent,
+    unfocusedBorderColor = ConduitColors.CardStroke,
+    disabledBorderColor = ConduitColors.Divider,
+    focusedLabelColor = ConduitColors.Accent,
+    unfocusedLabelColor = ConduitColors.TextSecondary,
+    disabledLabelColor = ConduitColors.TextSecondary,
+    focusedPlaceholderColor = ConduitColors.TextSecondary.copy(alpha = 0.75f),
+    unfocusedPlaceholderColor = ConduitColors.TextSecondary.copy(alpha = 0.75f),
+    cursorColor = ConduitColors.Accent,
+)
 
 /** "Use biometrics" switch under the sign-in fields (iOS `login.biometric-toggle`). */
 @Composable
 internal fun BiometricRow(checked: Boolean, onChange: (Boolean) -> Unit) {
-    androidx.compose.foundation.layout.Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
-    ) {
-        androidx.compose.foundation.layout.Column(modifier = Modifier.weight(1f)) {
-            Text(tr("Use biometrics"), style = MaterialTheme.typography.bodyLarge)
-            Text(
-                tr("Your fingerprint, face or screen lock unlocks the saved sign-in when Conduit opens."),
-                style = MaterialTheme.typography.bodySmall,
-            )
-        }
-        androidx.compose.material3.Switch(checked = checked, onCheckedChange = onChange)
-    }
+    SettingsToggleRow(
+        title = tr("Use biometrics"),
+        subtitle = tr("Your fingerprint, face or screen lock unlocks the saved sign-in when Conduit opens."),
+        checked = checked,
+        onCheckedChange = onChange,
+        icon = Icons.Rounded.Fingerprint,
+        iconTint = ConduitColors.Accent,
+    )
 }

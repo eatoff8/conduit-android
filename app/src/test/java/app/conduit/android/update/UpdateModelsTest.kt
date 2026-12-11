@@ -1,0 +1,150 @@
+package app.conduit.android.update
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class UpdateModelsTest {
+
+    @Test
+    fun defaultRepoWatchesTwbluenaxela() {
+        assertEquals("twbluenaxela/conduit-android", UpdatePolicy.DEFAULT_REPO)
+    }
+
+    @Test
+    fun semverParsesStandardAndPrereleaseTags() {
+        assertEquals(SemanticVersion(0, 1, 1), SemanticVersion.parse("v0.1.1"))
+        assertEquals(SemanticVersion(1, 2, 0), SemanticVersion.parse("V1.2"))
+        assertEquals(
+            SemanticVersion(0, 2, 0, listOf("rc", "1")),
+            SemanticVersion.parse("v0.2.0-rc.1+build.42"),
+        )
+        assertNull(SemanticVersion.parse(""))
+        assertNull(SemanticVersion.parse("nightly"))
+        assertNull(SemanticVersion.parse("v0.2.0-beta..1"))
+    }
+
+    @Test
+    fun semverOrderingFollowsSemver2Precedence() {
+        val ordered = listOf(
+            "0.1.0",
+            "0.1.1",
+            "0.2.0-alpha.1",
+            "0.2.0-beta.2",
+            "0.2.0-beta.10",
+            "0.2.0-rc.1",
+            "0.2.0",
+            "1.0.0",
+        ).map { SemanticVersion.parse(it)!! }
+
+        for (i in 0 until ordered.lastIndex) {
+            assertTrue(
+                "Expected ${ordered[i]} < ${ordered[i + 1]}",
+                ordered[i] < ordered[i + 1],
+            )
+        }
+        assertEquals(0, SemanticVersion.parse("0.2.0+a")!!.compareTo(SemanticVersion.parse("v0.2.0+b")!!))
+    }
+
+    @Test
+    fun autoUpdateDefaultsOnUnlessDataSaverIsEnabled() {
+        val defaults = UpdateSettingsValues()
+        assertTrue(defaults.effectiveAutoUpdate(dataSaverEnabled = false))
+        assertFalse(defaults.effectiveAutoUpdate(dataSaverEnabled = true))
+
+        val explicitlyOn = UpdateSettingsValues(autoUpdatePreference = true)
+        assertTrue(explicitlyOn.effectiveAutoUpdate(dataSaverEnabled = false))
+        assertFalse(explicitlyOn.effectiveAutoUpdate(dataSaverEnabled = true))
+
+        val explicitlyOff = UpdateSettingsValues(autoUpdatePreference = false)
+        assertFalse(explicitlyOff.effectiveAutoUpdate(dataSaverEnabled = false))
+        assertFalse(explicitlyOff.effectiveAutoUpdate(dataSaverEnabled = true))
+    }
+
+    @Test
+    fun autoDownloadDecisionRespectsWifiOnlyAndDataSaver() {
+        val defaultWifiOnly = UpdateSettingsValues(autoUpdatePreference = null, wifiOnly = true)
+        val allowCellular = UpdateSettingsValues(autoUpdatePreference = true, wifiOnly = false)
+        val disabled = UpdateSettingsValues(autoUpdatePreference = false, wifiOnly = false)
+
+        val wifi = UpdateNetworkState(isOnline = true, isWifi = true, isDataSaverEnabled = false)
+        val cellular = UpdateNetworkState(isOnline = true, isWifi = false, isDataSaverEnabled = false)
+        val dataSaver = UpdateNetworkState(isOnline = true, isWifi = false, isDataSaverEnabled = true)
+        val offline = UpdateNetworkState(isOnline = false, isWifi = false, isDataSaverEnabled = false)
+
+        assertEquals(AutoDownloadDecision.Allow, UpdatePolicy.autoDownloadDecision(defaultWifiOnly, wifi))
+        assertEquals(
+            AutoDownloadDecision.Deferred(AutoDownloadDeferredReason.WAITING_FOR_WIFI),
+            UpdatePolicy.autoDownloadDecision(defaultWifiOnly, cellular),
+        )
+        assertEquals(AutoDownloadDecision.Allow, UpdatePolicy.autoDownloadDecision(allowCellular, cellular))
+        assertEquals(
+            AutoDownloadDecision.Deferred(AutoDownloadDeferredReason.DATA_SAVER),
+            UpdatePolicy.autoDownloadDecision(defaultWifiOnly, dataSaver),
+        )
+        assertEquals(AutoDownloadDecision.Disabled, UpdatePolicy.autoDownloadDecision(disabled, wifi))
+        assertEquals(AutoDownloadDecision.Disabled, UpdatePolicy.autoDownloadDecision(disabled, dataSaver))
+        assertEquals(AutoDownloadDecision.Disabled, UpdatePolicy.autoDownloadDecision(defaultWifiOnly, offline))
+    }
+
+    @Test
+    fun periodicCheckIntervalEnforcesThrottle() {
+        val interval = UpdatePolicy.PERIODIC_CHECK_INTERVAL_MS
+        assertTrue(UpdatePolicy.shouldRunPeriodicCheck(lastCheckedAtMillis = 0L, nowMillis = 1_000L))
+        assertFalse(UpdatePolicy.shouldRunPeriodicCheck(lastCheckedAtMillis = 10_000L, nowMillis = 10_000L + interval - 1L))
+        assertTrue(UpdatePolicy.shouldRunPeriodicCheck(lastCheckedAtMillis = 10_000L, nowMillis = 10_000L + interval))
+    }
+
+    @Test
+    fun checksumParsersHandleGitHubDigestAndSha256SumFile() {
+        val hashA = "c662bec2bbeeb893b40b1fab2f7902af879aa69f75b115b0a085063d422d7e9b"
+        val hashB = "eb85dba3b18991384cac6d680d04721a3dc7a16918d0ad6ca46daceacee6f0df"
+
+        assertEquals(hashA, UpdateChecksums.parseDigestHeader("sha256:${hashA.uppercase()}"))
+        assertNull(UpdateChecksums.parseDigestHeader("sha1:deadbeef"))
+        assertNull(UpdateChecksums.parseDigestHeader("sha256:short"))
+
+        val checksumsTxt = """
+            $hashA  conduit-android-v0.1.1.apk
+            $hashB *dist/conduit-android-v0.1.1.aab
+        """.trimIndent()
+        assertEquals(hashA, UpdateChecksums.parseChecksumsFile(checksumsTxt, "conduit-android-v0.1.1.apk"))
+        assertEquals(hashB, UpdateChecksums.parseChecksumsFile(checksumsTxt, "conduit-android-v0.1.1.aab"))
+        assertNull(UpdateChecksums.parseChecksumsFile(checksumsTxt, "other.apk"))
+    }
+
+    @Test
+    fun urlPolicyAllowsOnlyHttpsGitHubHosts() {
+        assertTrue(UpdateUrlPolicy.isAllowedDownloadUrl("https://github.com/twbluenaxela/conduit-android/releases/download/v0.1.1/conduit-android-v0.1.1.apk"))
+        assertTrue(UpdateUrlPolicy.isAllowedDownloadUrl("https://objects.githubusercontent.com/github-production-release-asset/123"))
+        assertTrue(UpdateUrlPolicy.isAllowedDownloadUrl("https://release-assets.githubusercontent.com/asset.apk"))
+        assertFalse(UpdateUrlPolicy.isAllowedDownloadUrl("http://github.com/twbluenaxela/conduit-android/releases/download/v0.1.1/app.apk"))
+        assertFalse(UpdateUrlPolicy.isAllowedDownloadUrl("https://evilgithub.com/app.apk"))
+        assertFalse(UpdateUrlPolicy.isAllowedDownloadUrl("https://example.com/app.apk"))
+    }
+
+    @Test
+    fun pendingUpdateStateDrivesBadgeVisibility() {
+        val release = AppRelease(
+            tagName = "v0.2.0",
+            versionName = "0.2.0",
+            version = SemanticVersion(0, 2, 0),
+            title = "v0.2.0",
+            notes = "",
+            htmlUrl = "https://github.com/twbluenaxela/conduit-android/releases/tag/v0.2.0",
+            isPrerelease = false,
+            apkAsset = ReleaseAsset("conduit-android-v0.2.0.apk", "https://github.com/x.apk", 1024L),
+        )
+        assertFalse(UpdateState.Idle.hasPendingUpdate())
+        assertFalse(UpdateState.Checking.hasPendingUpdate())
+        assertFalse(UpdateState.UpToDate(123L).hasPendingUpdate())
+        assertFalse(UpdateState.Error("offline", release = null).hasPendingUpdate())
+        assertTrue(UpdateState.Available(release).hasPendingUpdate())
+        assertTrue(UpdateState.Downloading(release, 100L, 1000L).hasPendingUpdate())
+        assertTrue(UpdateState.ReadyToInstall(release, "/cache/updates/a.apk").hasPendingUpdate())
+        assertTrue(UpdateState.NeedsInstallPermission(release, "/cache/updates/a.apk").hasPendingUpdate())
+        assertTrue(UpdateState.Error("failed", release = release).hasPendingUpdate())
+    }
+}

@@ -57,6 +57,13 @@ interface ConduitConnection {
     fun resumeSaved(c: Credentials)
 
     suspend fun signIn(c: Credentials)
+    /**
+     * Switches the active profile on the current dashboard, reusing the open WebSocket
+     * and REST cookies when possible; defaults to [signIn] for test fakes.
+     */
+    suspend fun switchProfile(c: Credentials) {
+        signIn(c)
+    }
     fun signOut()
     fun savedCredentials(): Credentials?
 
@@ -362,6 +369,7 @@ class ConnectionAdapter(val inner: Connection) : ConduitConnection {
     override fun resumeSaved(c: Credentials) = inner.resumeSaved(c)
     override fun endQuietReturn() = inner.endQuietReturn()
     override suspend fun signIn(c: Credentials) = inner.signIn(c)
+    override suspend fun switchProfile(c: Credentials) = inner.switchProfile(c)
     override fun signOut() = inner.signOut()
     override fun savedCredentials(): Credentials? = inner.savedCredentials()
     override fun updateCloudflareAccess(clientId: String, clientSecret: String) =

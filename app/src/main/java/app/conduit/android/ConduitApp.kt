@@ -21,6 +21,9 @@ import app.conduit.android.data.ReplySpeedSetting
 import app.conduit.android.net.CloudflareAccessHolder
 import app.conduit.android.net.CloudflareAccessInterceptor
 import app.conduit.android.push.DashboardRequest
+import app.conduit.android.push.DirectHostPushWatcher
+import app.conduit.android.push.DirectPollMemory
+import app.conduit.android.push.DirectPushJobService
 import app.conduit.android.push.EncryptedPushStore
 import app.conduit.android.push.FileSeenStore
 import app.conduit.android.push.FirebaseMessagingToken
@@ -30,6 +33,7 @@ import app.conduit.android.push.PushService
 import app.conduit.android.push.PushStore
 import app.conduit.android.push.RelayClient
 import app.conduit.android.push.SeenStore
+import app.conduit.android.push.UnifiedPushConnector
 import app.conduit.android.ui.ConduitConnection
 import app.conduit.android.ui.ConnectionAdapter
 import kotlinx.coroutines.CoroutineScope
@@ -95,6 +99,13 @@ class ConduitApp : Application() {
     /** Draws a delivered push on the notification channels. */
     lateinit var pushNotifier: PushNotifier
         private set
+
+    /** Direct Connection host poller (foreground loop + JobScheduler background sweep). */
+    lateinit var directPushWatcher: DirectHostPushWatcher
+        private set
+
+    @Volatile
+    private var startedActivities: Int = 0
 
     /** This phone's voice choices (Settings > Voice). */
     lateinit var voicePrefs: app.conduit.android.voice.VoicePrefs
@@ -191,6 +202,10 @@ class ConduitApp : Application() {
             listener,
         )
 
+    /** App self-updater watching GitHub Releases (Settings > App > Updates). */
+    lateinit var appUpdater: app.conduit.android.update.AppUpdateController
+        private set
+
     /** The wake phrase listener (Settings > Voice > Wake phrase). */
     lateinit var wake: app.conduit.android.voice.WakeController
         private set
@@ -256,6 +271,11 @@ class ConduitApp : Application() {
         voicePrefs = app.conduit.android.voice.VoicePrefs(this)
         readAloud = app.conduit.android.voice.ReadAloudController(this, voicePrefs) { voiceBackend }
         wake = app.conduit.android.voice.WakeController(this, voicePrefs) { connection.savedCredentials()?.profile ?: "default" }
+        appUpdater = app.conduit.android.update.AppUpdateController(
+            context = this,
+            scope = appScope,
+            currentVersionName = appVersionName(),
+        )
 
         connection = Connection(
             store = credentialStore,
@@ -277,23 +297,48 @@ class ConduitApp : Application() {
         // the system may reclaim it.
         chatCache = ChatCache(java.io.File(cacheDir, "chat-cache"))
 
-        // FCM notifications: the relay registration and pairing keys live in
-        // their own encrypted store, and every dashboard call for pairing
-        // goes over the signed-in connection, as iOS's do.
+        // Push transports (Direct Connection, UnifiedPush, FCM relay): the relay
+        // registration, transport preferences, and pairing keys live in their own
+        // encrypted store, and every dashboard call goes over the signed-in connection.
         pushStore = EncryptedPushStore(this)
         pushSeen = FileSeenStore(File(filesDir, "e2e-seen.json"))
+        pushNotifier = PushNotifier(this, pushStore, pushSeen)
+        val pushDashboard = DashboardRequest { method, path, profile, query, body ->
+            connection.dashboardPluginRequest(method, path, profile, query, body)
+        }
+        directPushWatcher = DirectHostPushWatcher(
+            dashboard = pushDashboard,
+            activeProfile = { connection.savedCredentials()?.profile ?: credentialStore.load()?.profile ?: "default" },
+            isSignedIn = { connection.savedCredentials() != null || credentialStore.load() != null },
+            memory = DirectPollMemory(pushStore),
+            onAlert = { alert -> pushNotifier.postDirectNotification(alert) },
+        )
         pushService = PushService(
             store = pushStore,
             relay = RelayClient(httpClient),
             tokens = FirebaseMessagingToken(this),
-            dashboard = DashboardRequest { method, path, profile, query, body ->
-                connection.dashboardPluginRequest(method, path, profile, query, body)
-            },
+            dashboard = pushDashboard,
             deviceName = android.os.Build.MODEL.orEmpty(),
             baseUrl = { connection.savedCredentials()?.baseUrl ?: credentialStore.load()?.baseUrl },
             onPaired = { connection.reportPresentedCapabilities() },
+            unifiedPush = UnifiedPushConnector(this, pushStore),
+            onDirectStateChanged = { enabled ->
+                if (enabled) {
+                    DirectPushJobService.schedule(this)
+                    if (startedActivities > 0) {
+                        directPushWatcher.start(appScope)
+                        directPushWatcher.checkNow(appScope)
+                    }
+                } else {
+                    directPushWatcher.stop()
+                    DirectPushJobService.cancel(this)
+                }
+            },
+            onSendLocalTestNotification = { pushNotifier.sendLocalTestNotification() },
         )
-        pushNotifier = PushNotifier(this, pushStore, pushSeen)
+        if (pushService.shouldRunDirectWatcher()) {
+            DirectPushJobService.schedule(this)
+        }
 
         // Staged files outlive their drafts (a sent bubble previews from
         // them), so the old ones go at launch (iOS `sweepStaleFiles`).
@@ -317,10 +362,22 @@ class ConduitApp : Application() {
         val callback = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
                 connection.networkChanged(available = true)
+                appUpdater.refreshNetworkState()
+                if (pushService.shouldRunDirectWatcher()) {
+                    directPushWatcher.checkNow(appScope)
+                }
+            }
+
+            override fun onCapabilitiesChanged(
+                network: Network,
+                networkCapabilities: android.net.NetworkCapabilities,
+            ) {
+                appUpdater.refreshNetworkState()
             }
 
             override fun onLost(network: Network) {
                 connection.networkChanged(available = false)
+                appUpdater.refreshNetworkState()
             }
         }
         cm.registerDefaultNetworkCallback(callback)
@@ -334,14 +391,27 @@ class ConduitApp : Application() {
         }
         registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
             override fun onActivityStarted(activity: android.app.Activity) {
+                startedActivities += 1
+                if (startedActivities == 1) {
+                    appUpdater.onAppOpened()
+                }
                 if (credentialStore.load() == null) return
                 locationController.onAppOpened()
                 healthController.onAppOpened()
+                if (pushService.shouldRunDirectWatcher()) {
+                    directPushWatcher.start(appScope)
+                    directPushWatcher.checkNow(appScope)
+                }
             }
             override fun onActivityCreated(activity: android.app.Activity, savedInstanceState: android.os.Bundle?) {}
             override fun onActivityResumed(activity: android.app.Activity) {}
             override fun onActivityPaused(activity: android.app.Activity) {}
-            override fun onActivityStopped(activity: android.app.Activity) {}
+            override fun onActivityStopped(activity: android.app.Activity) {
+                startedActivities = (startedActivities - 1).coerceAtLeast(0)
+                if (startedActivities == 0) {
+                    directPushWatcher.stop()
+                }
+            }
             override fun onActivitySaveInstanceState(activity: android.app.Activity, outState: android.os.Bundle) {}
             override fun onActivityDestroyed(activity: android.app.Activity) {}
         })

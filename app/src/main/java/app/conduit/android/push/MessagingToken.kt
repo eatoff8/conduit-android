@@ -1,6 +1,7 @@
 package app.conduit.android.push
 
 import android.content.Context
+import app.conduit.android.data.tr
 import com.google.firebase.FirebaseApp
 import com.google.firebase.messaging.FirebaseMessaging
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -12,6 +13,9 @@ import kotlin.coroutines.resumeWithException
  * `requestDeviceToken`).
  */
 interface MessagingToken {
+    /** Whether this messaging provider (e.g. Firebase) is available in this build/device. */
+    fun isAvailable(): Boolean = true
+
     /** The token this install registers with the relay. */
     suspend fun token(): String
 
@@ -28,15 +32,17 @@ interface MessagingToken {
  */
 class FirebaseMessagingToken(private val context: Context) : MessagingToken {
 
+    override fun isAvailable(): Boolean = messaging() != null
+
     override suspend fun token(): String {
-        val messaging = messaging() ?: throw PushException(NO_FIREBASE_MESSAGE)
+        val messaging = messaging() ?: throw PushException(tr(NO_FIREBASE_MESSAGE))
         return suspendCancellableCoroutine { continuation ->
             messaging.token.addOnCompleteListener { task ->
                 val token = task.result
                 if (task.isSuccessful && !token.isNullOrEmpty()) {
                     continuation.resume(token)
                 } else {
-                    continuation.resumeWithException(PushException(TOKEN_FAILED_MESSAGE, task.exception))
+                    continuation.resumeWithException(PushException(tr(TOKEN_FAILED_MESSAGE), task.exception))
                 }
             }
         }

@@ -8,6 +8,7 @@ import app.conduit.android.ui.theme.ConduitColors
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -57,6 +58,28 @@ class ConnectionStatusUiTest {
     @Test
     fun `a gateway that is down is a red dot`() {
         assertEquals(red, connectionDotColor(ConnectionStatus()))
+    }
+
+    // --- the ⋯ button's attention badge (`chatMenuAttentionDotColor`) ---
+
+    @Test
+    fun `a connected chat hides the attention dot on the options button`() {
+        assertNull(chatMenuAttentionDotColor(ConnectionStatus(connected = true)))
+    }
+
+    @Test
+    fun `a quiet brief reconnect hides the attention dot on the options button`() {
+        assertNull(chatMenuAttentionDotColor(ConnectionStatus(recovering = true, hidesBriefReconnect = true)))
+    }
+
+    @Test
+    fun `a visible reconnect shows the orange attention dot on the options button`() {
+        assertEquals(orange, chatMenuAttentionDotColor(ConnectionStatus(recovering = true)))
+    }
+
+    @Test
+    fun `a disconnected chat shows the red attention dot on the options button`() {
+        assertEquals(red, chatMenuAttentionDotColor(ConnectionStatus()))
     }
 
     // --- the menu's status word (iOS `statusWord`) ---

@@ -1,13 +1,26 @@
 package app.conduit.android.ui
 
-import app.conduit.android.data.tr
-import app.conduit.android.data.trf
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -15,34 +28,86 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.rounded.AccountTree
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Archive
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.ChatBubbleOutline
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Dashboard
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Inbox
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.PlayCircleOutline
+import androidx.compose.material.icons.rounded.RadioButtonUnchecked
+import androidx.compose.material.icons.rounded.RateReview
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.SwapHoriz
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.ViewColumn
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import app.conduit.android.data.KanbanApi
 import app.conduit.android.data.KanbanBoard
@@ -53,12 +118,35 @@ import app.conduit.android.data.KanbanRequests
 import app.conduit.android.data.KanbanStatusPresentation
 import app.conduit.android.data.KanbanTask
 import app.conduit.android.data.KanbanTaskDetail
+import app.conduit.android.data.tr
+import app.conduit.android.data.trf
 import app.conduit.android.net.dashboardErrorMessage
+import app.conduit.android.ui.theme.AccentButtonStyle
+import app.conduit.android.ui.theme.AppearanceSettings
+import app.conduit.android.ui.theme.ClampedFontScale
+import app.conduit.android.ui.theme.ConduitAccentButton
+import app.conduit.android.ui.theme.ConduitAddButton
+import app.conduit.android.ui.theme.ConduitCapsuleIconButton
 import app.conduit.android.ui.theme.ConduitColors
+import app.conduit.android.ui.theme.ConduitControlCapsule
+import app.conduit.android.ui.theme.ConduitEmptyState
+import app.conduit.android.ui.theme.ConduitGlassControl
+import app.conduit.android.ui.theme.ConduitHairlineDivider
+import app.conduit.android.ui.theme.ConduitMotion
+import app.conduit.android.ui.theme.ConduitRadius
+import app.conduit.android.ui.theme.ConduitSectionHeader
+import app.conduit.android.ui.theme.ConduitSettingsCard
+import app.conduit.android.ui.theme.ConduitSheetHeader
+import app.conduit.android.ui.theme.ConduitSpacing
+import app.conduit.android.ui.theme.ConfirmationDialog
+import app.conduit.android.ui.theme.LocalShellBottomChrome
+import app.conduit.android.ui.theme.SettingsNoticeBanner
+import app.conduit.android.ui.theme.SettingsStatusPill
+import app.conduit.android.ui.theme.conduitPressable
+import app.conduit.android.ui.theme.conduitSoftEdgeFade
+import app.conduit.android.ui.theme.rememberReduceMotion
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
-
-private val Destructive = Color(0xFFFF453A)
 
 /** What the Tasks board shows: its own reads and writes, one at a time (iOS `KanbanStore`, trimmed to the board). */
 private class TasksController(private val api: KanbanApi?) {
@@ -118,73 +206,308 @@ private class TasksController(private val api: KanbanApi?) {
     private fun describe(e: Throwable): String = dashboardErrorMessage(e)
 }
 
+private enum class TasksWorkspace {
+    KANBAN,
+    SCHEDULED,
+}
+
+private data class KanbanLaneStyle(
+    val icon: ImageVector,
+    val tint: Color,
+)
+
+private fun kanbanLaneStyle(rawStatus: String): KanbanLaneStyle = when (rawStatus) {
+    "triage" -> KanbanLaneStyle(Icons.Rounded.Inbox, ConduitColors.TextSecondary)
+    "todo" -> KanbanLaneStyle(Icons.Rounded.RadioButtonUnchecked, ConduitColors.Accent)
+    "scheduled" -> KanbanLaneStyle(Icons.Rounded.Schedule, ConduitColors.Scheduled)
+    "ready" -> KanbanLaneStyle(Icons.Rounded.PlayCircleOutline, ConduitColors.AuraText)
+    "running" -> KanbanLaneStyle(Icons.Rounded.Bolt, ConduitColors.Aura)
+    "blocked" -> KanbanLaneStyle(Icons.Rounded.WarningAmber, ConduitColors.Attention)
+    "review" -> KanbanLaneStyle(Icons.Rounded.RateReview, ConduitColors.Voice)
+    "done" -> KanbanLaneStyle(Icons.Rounded.CheckCircle, ConduitColors.Success)
+    "archived" -> KanbanLaneStyle(Icons.Rounded.Archive, ConduitColors.TextTertiary)
+    else -> KanbanLaneStyle(Icons.Rounded.Lock, ConduitColors.TextTertiary)
+}
+
 /**
- * The Tasks tab's Board page, copied from iOS `V2TasksView` / `KanbanView`
- * (columns layout): one column per lane side by side, a card per task, a
- * task's detail with its moves, comments and Delete, New task, and the board
- * actions menu with Board Settings / New Board ([KanbanBoardEditorSheet]).
- * The Scheduled page is [ScheduledJobsScreen]. Bulk actions and the other
- * detail panels are not ported yet (Plan 8).
+ * The Tasks tab combining Kanban and Scheduled Jobs in the unified V2 workspace chrome:
+ * rich `Tasks` header with live/profile subtitle, glass action capsule and circular `+` button,
+ * `48.dp` sliding glass segmented switcher (`Kanban` / `Scheduled Jobs` with tabular counts),
+ * `304.dp` `ConduitSettingsCard` Kanban lanes with quick-move, subtask progress, and meta pills.
  */
 @Composable
 fun TasksScreen(connection: ConduitConnection) {
     val api = remember(connection) { connection.kanbanApi() }
     val controller = remember(api) { TasksController(api) }
+    val profile = remember(connection) { connection.savedCredentials()?.profile ?: "default" }
     val scope = rememberCoroutineScope()
-    var segment by remember { mutableStateOf(0) }
+    val view = LocalView.current
+    val reduceMotion = rememberReduceMotion()
+    val layoutDirection = LocalLayoutDirection.current
+
+    var activeWorkspace by rememberSaveable { mutableStateOf(TasksWorkspace.KANBAN) }
     var openTask by remember { mutableStateOf<KanbanTask?>(null) }
     var newTaskLane by remember { mutableStateOf<String?>(null) }
     var boardEditor by remember { mutableStateOf<KanbanBoardEditorTarget?>(null) }
+    var showSearchBar by rememberSaveable { mutableStateOf(false) }
+    var searchQuery by rememberSaveable { mutableStateOf("") }
+    var showAdminMenu by remember { mutableStateOf(false) }
+    var showBoardMenu by remember { mutableStateOf(false) }
+
+    // Triggers forwarded to ScheduledJobsScreen from the unified header bar.
+    var cronCreateTrigger by remember { mutableIntStateOf(0) }
+    var cronBlueprintTrigger by remember { mutableIntStateOf(0) }
+    var cronRefreshTrigger by remember { mutableIntStateOf(0) }
+    var activeCronCount by remember { mutableIntStateOf(0) }
 
     LaunchedEffect(controller) { controller.load() }
 
+    val openKanbanCount = remember(controller.board) {
+        controller.board?.columns
+            ?.filter { it.name != "done" && it.name != "archived" }
+            ?.sumOf { it.tasks.size }
+            ?: 0
+    }
+    val currentBoardInfo = remember(controller.boards, controller.boardSlug) {
+        controller.boards.firstOrNull { it.slug == controller.boardSlug }
+    }
+
     Column(modifier = Modifier.fillMaxSize()) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            SegmentChip(tr("Board"), segment == 0) { segment = 0 }
-            SegmentChip(tr("Scheduled"), segment == 1) { segment = 1 }
-            Spacer(Modifier.weight(1f))
-            if (segment == 0) {
-                BoardPicker(controller) { slug ->
-                    controller.boardSlug = slug
-                    scope.launch { controller.load(refreshBoards = false) }
-                }
-                KanbanBoardActionsMenu(
-                    board = controller.boards.firstOrNull { it.slug == controller.boardSlug },
-                    enabled = !controller.busy,
-                    onBoardSettings = { boardEditor = KanbanBoardEditorTarget.Settings(it) },
-                    onNewBoard = { boardEditor = KanbanBoardEditorTarget.New },
-                )
-                TextButton(onClick = { newTaskLane = KanbanDraft.initialStatus(null) }) { Text(tr("New task")) }
-            }
-        }
-        if (segment == 1) {
-            ScheduledJobsScreen(connection)
-            return@Column
-        }
-        controller.error?.let {
+        // Unified V2 Tasks header bar
+        ClampedFontScale(maxFontScale = 1.35f) {
             Row(
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .padding(horizontal = ConduitSpacing.ScreenHorizontal, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Text(
-                    it,
-                    color = Destructive,
-                    style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.weight(1f),
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = tr("Tasks"),
+                        style = MaterialTheme.typography.headlineMedium,
+                        color = ConduitColors.TextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.semantics { heading() },
+                    )
+                    if (activeWorkspace == TasksWorkspace.KANBAN) {
+                        val synced = controller.board != null && controller.error == null
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(if (synced) ConduitColors.Success else ConduitColors.TextTertiary),
+                            )
+                            Text(
+                                text = currentBoardInfo?.displayName ?: if (synced) tr("Board synced") else tr("Polling sync"),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (synced) ConduitColors.Success else ConduitColors.TextSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    } else {
+                        Text(
+                            text = "@$profile",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = ConduitColors.TextSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+
+                ConduitControlCapsule {
+                    if (activeWorkspace == TasksWorkspace.KANBAN) {
+                        ConduitCapsuleIconButton(
+                            icon = Icons.Rounded.Search,
+                            contentDescription = tr("Search tasks"),
+                            tint = if (showSearchBar || searchQuery.isNotBlank()) ConduitColors.Accent else null,
+                            dotColor = if (searchQuery.isNotBlank()) ConduitColors.Accent else null,
+                            onClick = {
+                                Haptics.tap(view)
+                                showSearchBar = !showSearchBar
+                                if (!showSearchBar && searchQuery.isNotBlank()) {
+                                    searchQuery = ""
+                                }
+                            },
+                        )
+                        ConduitCapsuleIconButton(
+                            icon = Icons.Rounded.Refresh,
+                            contentDescription = tr("Refresh board"),
+                            enabled = !controller.loading,
+                            onClick = {
+                                Haptics.tap(view)
+                                scope.launch { controller.load(refreshBoards = true) }
+                            },
+                        )
+                        Box {
+                            ConduitCapsuleIconButton(
+                                icon = Icons.Rounded.MoreVert,
+                                contentDescription = tr("Kanban board actions"),
+                                enabled = !controller.busy,
+                                onClick = {
+                                    Haptics.tap(view)
+                                    showAdminMenu = true
+                                },
+                            )
+                            DropdownMenu(
+                                expanded = showAdminMenu,
+                                onDismissRequest = { showAdminMenu = false },
+                            ) {
+                                DropdownMenuItem(
+                                    leadingIcon = {
+                                        Icon(Icons.Rounded.Tune, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    },
+                                    text = { Text(tr("Board Settings…")) },
+                                    enabled = currentBoardInfo != null,
+                                    onClick = {
+                                        showAdminMenu = false
+                                        currentBoardInfo?.let { boardEditor = KanbanBoardEditorTarget.Settings(it) }
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    leadingIcon = {
+                                        Icon(Icons.Rounded.Dashboard, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    },
+                                    text = { Text(tr("New Board…")) },
+                                    onClick = {
+                                        showAdminMenu = false
+                                        boardEditor = KanbanBoardEditorTarget.New
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    leadingIcon = {
+                                        Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    },
+                                    text = { Text(tr("Refresh Board")) },
+                                    onClick = {
+                                        showAdminMenu = false
+                                        scope.launch { controller.load(refreshBoards = true) }
+                                    },
+                                )
+                            }
+                        }
+                    } else {
+                        ConduitCapsuleIconButton(
+                            icon = Icons.Rounded.AutoAwesome,
+                            contentDescription = tr("From a blueprint"),
+                            tint = ConduitColors.Scheduled,
+                            onClick = {
+                                Haptics.tap(view)
+                                cronBlueprintTrigger += 1
+                            },
+                        )
+                        ConduitCapsuleIconButton(
+                            icon = Icons.Rounded.Refresh,
+                            contentDescription = tr("Refresh scheduled jobs"),
+                            onClick = {
+                                Haptics.tap(view)
+                                cronRefreshTrigger += 1
+                            },
+                        )
+                    }
+                }
+
+                ConduitAddButton(
+                    contentDescription = if (activeWorkspace == TasksWorkspace.KANBAN) {
+                        tr("New task")
+                    } else {
+                        tr("New job")
+                    },
+                    enabled = if (activeWorkspace == TasksWorkspace.KANBAN) !controller.busy else true,
+                    onClick = {
+                        Haptics.tap(view)
+                        if (activeWorkspace == TasksWorkspace.KANBAN) {
+                            newTaskLane = KanbanDraft.initialStatus(null)
+                        } else {
+                            cronCreateTrigger += 1
+                        }
+                    },
                 )
-                TextButton(onClick = { scope.launch { controller.load() } }) { Text(tr("Try Again")) }
             }
         }
-        val board = controller.board
-        when {
-            board == null && controller.loading -> Box(Modifier.fillMaxSize(), Alignment.Center) { CircularProgressIndicator() }
-            board == null -> EmptyState(tr("No board to show."))
-            board.columns.all { it.tasks.isEmpty() } -> EmptyState(tr("No tasks yet. Create one with New task."))
-            else -> BoardColumns(board, onOpen = { openTask = it })
+
+        // Full-width 48.dp sliding glass segmented switcher (Kanban / Scheduled Jobs)
+        TasksWorkspaceSegmentedControl(
+            selectedWorkspace = activeWorkspace,
+            openKanbanCount = openKanbanCount,
+            activeCronCount = activeCronCount,
+            onSelect = { next ->
+                if (next != activeWorkspace) {
+                    Haptics.tap(view)
+                    activeWorkspace = next
+                }
+            },
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = ConduitSpacing.ScreenHorizontal, vertical = 4.dp),
+        )
+
+        Spacer(Modifier.height(4.dp))
+
+        AnimatedContent(
+            targetState = activeWorkspace,
+            transitionSpec = {
+                if (reduceMotion) {
+                    fadeIn(ConduitMotion.settleSpec(reduceMotion = true)) togetherWith
+                        fadeOut(ConduitMotion.settleSpec(reduceMotion = true))
+                } else {
+                    val rtlSign = if (layoutDirection == LayoutDirection.Rtl) -1 else 1
+                    val forward = targetState == TasksWorkspace.SCHEDULED
+                    val dir = (if (forward) 1 else -1) * rtlSign
+                    (slideInHorizontally(ConduitMotion.easeSpec()) { it / 4 * dir } +
+                        fadeIn(ConduitMotion.settleSpec())) togetherWith
+                        (slideOutHorizontally(ConduitMotion.easeSpec()) { -it / 4 * dir } +
+                            fadeOut(ConduitMotion.settleSpec()))
+                }
+            },
+            label = "tasksWorkspaceSwitch",
+            modifier = Modifier.weight(1f),
+        ) { workspace ->
+            when (workspace) {
+                TasksWorkspace.SCHEDULED -> ScheduledJobsScreen(
+                    connection = connection,
+                    createTrigger = cronCreateTrigger,
+                    blueprintTrigger = cronBlueprintTrigger,
+                    refreshTrigger = cronRefreshTrigger,
+                    onActiveCountChanged = { activeCronCount = it },
+                )
+
+                TasksWorkspace.KANBAN -> KanbanWorkspaceBody(
+                    controller = controller,
+                    currentBoardInfo = currentBoardInfo,
+                    showBoardMenu = showBoardMenu,
+                    onShowBoardMenuChange = { showBoardMenu = it },
+                    showSearchBar = showSearchBar,
+                    searchQuery = searchQuery,
+                    onSearchQueryChange = { searchQuery = it },
+                    onCloseSearch = {
+                        showSearchBar = false
+                        searchQuery = ""
+                    },
+                    onSelectBoard = { slug ->
+                        controller.boardSlug = slug
+                        scope.launch { controller.load(refreshBoards = false) }
+                    },
+                    onOpenBoardSettings = { currentBoardInfo?.let { boardEditor = KanbanBoardEditorTarget.Settings(it) } },
+                    onOpenNewBoard = { boardEditor = KanbanBoardEditorTarget.New },
+                    onRetry = { scope.launch { controller.load(refreshBoards = true) } },
+                    onAddTask = { lane -> newTaskLane = KanbanDraft.initialStatus(lane) },
+                    onOpenTask = { openTask = it },
+                    onQuickMoveTask = { task, dest ->
+                        scope.launch {
+                            controller.mutate { a, slug -> a.move(task.id, slug, dest) }
+                        }
+                    },
+                )
+            }
         }
     }
 
@@ -197,8 +520,6 @@ fun TasksScreen(connection: ConduitConnection) {
         )
     }
     newTaskLane?.let { lane ->
-        // The chip row is this board's creatable lanes, in workflow order; a
-        // board that omits the landing lane still offers it first.
         val boardLanes = controller.board?.let { b ->
             KanbanStatusPresentation.orderedColumns(b.columns)
                 .map { KanbanStatusPresentation.forStatus(it.name) }
@@ -209,14 +530,13 @@ fun TasksScreen(connection: ConduitConnection) {
         } else {
             boardLanes
         }
-        val boardInfo = controller.boards.firstOrNull { it.slug == controller.boardSlug }
         TaskComposerSheet(
             api = api,
             editingTask = null,
             initialLane = lane,
             lanes = lanes,
-            boardDefaultWorkspaceKind = boardInfo?.defaultWorkspaceKind,
-            boardDefaultWorkdir = boardInfo?.defaultWorkdir,
+            boardDefaultWorkspaceKind = currentBoardInfo?.defaultWorkspaceKind,
+            boardDefaultWorkdir = currentBoardInfo?.defaultWorkdir,
             busy = controller.busy,
             errorText = controller.error,
             onDismiss = { newTaskLane = null },
@@ -238,8 +558,6 @@ fun TasksScreen(connection: ConduitConnection) {
             target = target,
             onDismiss = { boardEditor = null },
             onSaved = { createdSlug ->
-                // A new board is opened here (local selection only); board
-                // settings stay open and the board list refreshes underneath.
                 if (createdSlug != null) {
                     boardEditor = null
                     controller.boardSlug = createdSlug
@@ -251,100 +569,812 @@ fun TasksScreen(connection: ConduitConnection) {
 }
 
 @Composable
-private fun SegmentChip(label: String, selected: Boolean, onClick: () -> Unit) {
-    Text(
-        tr(label),
-        color = if (selected) ConduitColors.TextPrimary else ConduitColors.TextSecondary,
-        style = MaterialTheme.typography.labelLarge,
-        modifier = Modifier
-            .background(
-                if (selected) ConduitColors.SurfaceVariant else Color.Transparent,
-                RoundedCornerShape(16.dp),
-            )
-            .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 7.dp),
-    )
-}
+private fun TasksWorkspaceSegmentedControl(
+    selectedWorkspace: TasksWorkspace,
+    openKanbanCount: Int,
+    activeCronCount: Int,
+    onSelect: (TasksWorkspace) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val isDark = AppearanceSettings.isDark
+    val reduceMotion = rememberReduceMotion()
+    val layoutDirection = LocalLayoutDirection.current
 
-@Composable
-private fun BoardPicker(controller: TasksController, onPick: (String) -> Unit) {
-    if (controller.boards.size < 2) return
-    var open by remember { mutableStateOf(false) }
-    val current = controller.boards.firstOrNull { it.slug == controller.boardSlug }
-    Box {
-        TextButton(onClick = { open = true }) { Text(current?.displayName ?: tr("Board")) }
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-            controller.boards.forEach { b ->
-                DropdownMenuItem(
-                    text = { Text(tr(b.displayName)) },
-                    onClick = { open = false; onPick(b.slug) },
+    ClampedFontScale(maxFontScale = 1.35f) {
+        ConduitGlassControl(
+            modifier = modifier.height(48.dp),
+            cornerRadius = ConduitRadius.SegmentedControl,
+        ) {
+            BoxWithConstraints(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(4.dp),
+            ) {
+                val segmentWidth = maxWidth / 2
+                val targetIndex = if (selectedWorkspace == TasksWorkspace.KANBAN) 0 else 1
+                val visualIndex = if (layoutDirection == LayoutDirection.Rtl) 1 - targetIndex else targetIndex
+                val pillOffset by animateDpAsState(
+                    targetValue = segmentWidth * visualIndex,
+                    animationSpec = ConduitMotion.overshootSpec(reduceMotion = reduceMotion),
+                    label = "tasksSegmentOffset",
                 )
+
+                val pillShape = RoundedCornerShape(17.dp)
+                Box(
+                    modifier = Modifier
+                        .offset { IntOffset(pillOffset.roundToPx(), 0) }
+                        .width(segmentWidth)
+                        .fillMaxHeight()
+                        .clip(pillShape)
+                        .background(ConduitColors.Accent.copy(alpha = if (isDark) 0.22f else 0.14f))
+                        .border(1.dp, ConduitColors.Accent.copy(alpha = 0.36f), pillShape),
+                )
+
+                Row(modifier = Modifier.fillMaxSize()) {
+                    TasksSegmentItem(
+                        label = tr("Kanban"),
+                        count = openKanbanCount,
+                        icon = Icons.Rounded.ViewColumn,
+                        isSelected = selectedWorkspace == TasksWorkspace.KANBAN,
+                        onClick = { onSelect(TasksWorkspace.KANBAN) },
+                        modifier = Modifier.weight(1f).fillMaxHeight(),
+                    )
+                    TasksSegmentItem(
+                        label = tr("Scheduled Jobs"),
+                        count = activeCronCount,
+                        icon = Icons.Rounded.Schedule,
+                        isSelected = selectedWorkspace == TasksWorkspace.SCHEDULED,
+                        onClick = { onSelect(TasksWorkspace.SCHEDULED) },
+                        modifier = Modifier.weight(1f).fillMaxHeight(),
+                    )
+                }
             }
         }
     }
 }
 
 @Composable
-private fun BoardColumns(board: KanbanBoard, onOpen: (KanbanTask) -> Unit) {
-    val columns = KanbanStatusPresentation.orderedColumns(board.columns)
+private fun TasksSegmentItem(
+    label: String,
+    count: Int,
+    icon: ImageVector,
+    isSelected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val reduceMotion = rememberReduceMotion()
+    val interactionSource = remember { MutableInteractionSource() }
+    val contentColor = if (isSelected) ConduitColors.Accent else ConduitColors.TextSecondary
+    val shape = RoundedCornerShape(17.dp)
+
+    Row(
+        modifier = modifier
+            .conduitPressable(interactionSource = interactionSource, reduceMotion = reduceMotion)
+            .clip(shape)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = ripple(bounded = true, color = ConduitColors.Accent.copy(alpha = 0.12f)),
+                role = Role.Tab,
+                onClick = onClick,
+            )
+            .semantics { selected = isSelected }
+            .padding(horizontal = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center,
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = contentColor,
+            modifier = Modifier.size(17.dp),
+        )
+        Spacer(Modifier.width(6.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+            color = if (isSelected) ConduitColors.TextPrimary else ConduitColors.TextSecondary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        if (count > 0) {
+            Spacer(Modifier.width(5.dp))
+            Text(
+                text = count.toString(),
+                style = MaterialTheme.typography.labelSmall.tabularNumbers(),
+                color = contentColor,
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(contentColor.copy(alpha = 0.14f))
+                    .padding(horizontal = 6.dp, vertical = 1.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun KanbanWorkspaceBody(
+    controller: TasksController,
+    currentBoardInfo: KanbanBoardInfo?,
+    showBoardMenu: Boolean,
+    onShowBoardMenuChange: (Boolean) -> Unit,
+    showSearchBar: Boolean,
+    searchQuery: String,
+    onSearchQueryChange: (String) -> Unit,
+    onCloseSearch: () -> Unit,
+    onSelectBoard: (String) -> Unit,
+    onOpenBoardSettings: () -> Unit,
+    onOpenNewBoard: () -> Unit,
+    onRetry: () -> Unit,
+    onAddTask: (String?) -> Unit,
+    onOpenTask: (KanbanTask) -> Unit,
+    onQuickMoveTask: (KanbanTask, String) -> Unit,
+) {
+    val view = LocalView.current
+    val bottomChrome = LocalShellBottomChrome.current
+
+    val filteredColumns = remember(controller.board, searchQuery) {
+        val ordered = controller.board?.let { KanbanStatusPresentation.orderedColumns(it.columns) }.orEmpty()
+        val q = searchQuery.trim().lowercase()
+        if (q.isEmpty()) {
+            ordered
+        } else {
+            ordered.map { col ->
+                col.copy(
+                    tasks = col.tasks.filter { task ->
+                        task.title.lowercase().contains(q) ||
+                            (task.latestSummary?.lowercase()?.contains(q) == true) ||
+                            (task.assignee?.lowercase()?.contains(q) == true)
+                    },
+                )
+            }
+        }
+    }
+    val totalTasks = remember(filteredColumns) { filteredColumns.sumOf { it.tasks.size } }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        // Board selector pill row when boards are available
+        if (controller.boards.isNotEmpty()) {
+            LazyRow(
+                modifier = Modifier.fillMaxWidth(),
+                contentPadding = PaddingValues(horizontal = ConduitSpacing.ScreenHorizontal, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                item(key = "board_selector") {
+                    Box {
+                        val boardTitle = currentBoardInfo?.displayName ?: controller.boardSlug ?: tr("Board")
+                        ConduitGlassControl(
+                            cornerRadius = 18.dp,
+                            onClick = {
+                                Haptics.tap(view)
+                                onShowBoardMenuChange(true)
+                            },
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(start = 12.dp, end = 8.dp, top = 7.dp, bottom = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Dashboard,
+                                    contentDescription = null,
+                                    tint = ConduitColors.Accent,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Text(
+                                    text = boardTitle,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = ConduitColors.TextPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = totalTasks.toString(),
+                                    style = MaterialTheme.typography.labelSmall.tabularNumbers(),
+                                    color = ConduitColors.TextSecondary,
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(ConduitColors.TextPrimary.copy(alpha = 0.08f))
+                                        .padding(horizontal = 6.dp, vertical = 1.dp),
+                                )
+                                Icon(
+                                    imageVector = Icons.Rounded.KeyboardArrowDown,
+                                    contentDescription = null,
+                                    tint = ConduitColors.TextSecondary,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        }
+
+                        DropdownMenu(
+                            expanded = showBoardMenu,
+                            onDismissRequest = { onShowBoardMenuChange(false) },
+                        ) {
+                            controller.boards.forEach { b ->
+                                DropdownMenuItem(
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Dashboard,
+                                            contentDescription = null,
+                                            tint = if (b.slug == controller.boardSlug) ConduitColors.Accent else ConduitColors.TextSecondary,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    },
+                                    text = {
+                                        Text(
+                                            text = b.displayName,
+                                            fontWeight = if (b.slug == controller.boardSlug) FontWeight.SemiBold else FontWeight.Normal,
+                                        )
+                                    },
+                                    onClick = {
+                                        onShowBoardMenuChange(false)
+                                        onSelectBoard(b.slug)
+                                    },
+                                )
+                            }
+                            HorizontalDivider(color = ConduitColors.Divider)
+                            if (currentBoardInfo != null) {
+                                DropdownMenuItem(
+                                    leadingIcon = {
+                                        Icon(Icons.Rounded.Tune, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    },
+                                    text = { Text(tr("Board Settings…")) },
+                                    onClick = {
+                                        onShowBoardMenuChange(false)
+                                        onOpenBoardSettings()
+                                    },
+                                )
+                            }
+                            DropdownMenuItem(
+                                leadingIcon = {
+                                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                                },
+                                text = { Text(tr("New Board…")) },
+                                onClick = {
+                                    onShowBoardMenuChange(false)
+                                    onOpenNewBoard()
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Expandable frosted search field
+        AnimatedVisibility(
+            visible = showSearchBar,
+            enter = expandVertically() + fadeIn(),
+            exit = shrinkVertically() + fadeOut(),
+        ) {
+            val shape = RoundedCornerShape(22.dp)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = ConduitSpacing.ScreenHorizontal, vertical = 4.dp)
+                    .clip(shape)
+                    .background(ConduitColors.ComposerSurface, shape)
+                    .border(1.dp, ConduitColors.ComposerStroke, shape)
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Search,
+                    contentDescription = null,
+                    tint = ConduitColors.TextSecondary,
+                    modifier = Modifier.size(18.dp),
+                )
+                Box(modifier = Modifier.weight(1f)) {
+                    if (searchQuery.isEmpty()) {
+                        Text(
+                            text = tr("Search tasks"),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = ConduitColors.TextSecondary,
+                        )
+                    }
+                    BasicTextField(
+                        value = searchQuery,
+                        onValueChange = onSearchQueryChange,
+                        singleLine = true,
+                        textStyle = MaterialTheme.typography.bodyMedium.copy(color = ConduitColors.TextPrimary),
+                        cursorBrush = SolidColor(ConduitColors.Accent),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .size(28.dp)
+                        .clip(CircleShape)
+                        .clickable(role = Role.Button, onClick = onCloseSearch)
+                        .semantics { contentDescription = tr("Clear search") },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = null,
+                        tint = ConduitColors.TextSecondary,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+            }
+        }
+
+        controller.error?.let { err ->
+            SettingsNoticeBanner(
+                message = err,
+                isError = true,
+                modifier = Modifier.padding(horizontal = ConduitSpacing.ScreenHorizontal, vertical = 4.dp),
+                trailing = {
+                    TextButton(onClick = onRetry) {
+                        Text(tr("Try Again"), color = ConduitColors.Accent, fontWeight = FontWeight.SemiBold)
+                    }
+                },
+            )
+        }
+
+        val board = controller.board
+        when {
+            board == null && controller.loading -> {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(color = ConduitColors.Accent, strokeWidth = 2.dp)
+                }
+            }
+            board == null -> {
+                ConduitEmptyState(
+                    icon = Icons.Rounded.ViewColumn,
+                    title = tr("No board to show"),
+                    description = tr("Connect to Hermes to load your Kanban board."),
+                    actionLabel = tr("Try Again"),
+                    actionIcon = Icons.Rounded.Refresh,
+                    onAction = onRetry,
+                )
+            }
+            board.columns.all { it.tasks.isEmpty() } -> {
+                ConduitEmptyState(
+                    icon = Icons.Rounded.ViewColumn,
+                    title = tr("No tasks yet"),
+                    description = tr("Create your first Kanban task to start tracking work."),
+                    actionLabel = tr("New task"),
+                    actionIcon = Icons.Rounded.Add,
+                    onAction = { onAddTask(null) },
+                )
+            }
+            else -> {
+                LazyRow(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(
+                        start = ConduitSpacing.ScreenHorizontal,
+                        end = ConduitSpacing.ScreenHorizontal,
+                        top = 4.dp,
+                        bottom = if (bottomChrome > 0.dp) bottomChrome + 12.dp else 16.dp,
+                    ),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    items(filteredColumns, key = { it.name }) { column ->
+                        KanbanLaneCard(
+                            column = column,
+                            canMoveTasks = !controller.busy,
+                            onAddTask = { onAddTask(column.name) },
+                            onClickTask = onOpenTask,
+                            onQuickMoveTask = onQuickMoveTask,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun KanbanLaneCard(
+    column: KanbanColumn,
+    canMoveTasks: Boolean,
+    onAddTask: () -> Unit,
+    onClickTask: (KanbanTask) -> Unit,
+    onQuickMoveTask: (KanbanTask, String) -> Unit,
+) {
+    val view = LocalView.current
+    val pres = KanbanStatusPresentation.forStatus(column.name)
+    val style = kanbanLaneStyle(column.name)
+    val isLocked = KanbanStatusPresentation.isLockedDestination(column.name)
+    val canCreateHere = KanbanStatusPresentation.canCreateTask(column.name)
+
+    ConduitSettingsCard(
+        modifier = Modifier
+            .width(304.dp)
+            .fillMaxHeight(),
+        cornerRadius = ConduitRadius.SettingsCard,
+    ) {
+        Column(modifier = Modifier.fillMaxSize().padding(12.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(28.dp)
+                        .clip(CircleShape)
+                        .background(style.tint.copy(alpha = 0.15f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = style.icon,
+                        contentDescription = null,
+                        tint = style.tint,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+                Text(
+                    text = pres.displayName,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = ConduitColors.TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = column.tasks.size.toString(),
+                    style = MaterialTheme.typography.labelMedium.tabularNumbers(),
+                    color = ConduitColors.TextSecondary,
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(ConduitColors.TextPrimary.copy(alpha = 0.07f))
+                        .padding(horizontal = 7.dp, vertical = 1.dp),
+                )
+                if (isLocked) {
+                    LockedLanePill(tint = style.tint)
+                }
+                Spacer(Modifier.weight(1f))
+                if (canCreateHere) {
+                    Box(
+                        modifier = Modifier
+                            .size(32.dp)
+                            .clip(CircleShape)
+                            .background(ConduitColors.Accent.copy(alpha = 0.12f))
+                            .clickable(role = Role.Button) {
+                                Haptics.tap(view)
+                                onAddTask()
+                            }
+                            .semantics { contentDescription = trf("Add task to %s", pres.displayName) },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Add,
+                            contentDescription = null,
+                            tint = ConduitColors.Accent,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(10.dp))
+            HorizontalDivider(thickness = 0.5.dp, color = ConduitColors.Divider)
+            Spacer(Modifier.height(10.dp))
+
+            if (column.tasks.isEmpty()) {
+                Box(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = if (isLocked) {
+                            tr("Hermes moves tasks here automatically")
+                        } else {
+                            trf("No tasks in %s", pres.displayName)
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = ConduitColors.TextTertiary,
+                    )
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .conduitSoftEdgeFade(bottom = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    contentPadding = PaddingValues(bottom = 12.dp),
+                ) {
+                    items(column.tasks, key = { it.id }) { task ->
+                        KanbanTaskCard(
+                            task = task,
+                            laneStyle = style,
+                            canQuickMove = canMoveTasks,
+                            onClick = { onClickTask(task) },
+                            onQuickMove = { dest -> onQuickMoveTask(task, dest) },
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LockedLanePill(tint: Color) {
     Row(
         modifier = Modifier
-            .fillMaxSize()
-            .horizontalScroll(rememberScrollState())
-            .padding(horizontal = 12.dp),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+            .clip(CircleShape)
+            .background(tint.copy(alpha = 0.12f))
+            .padding(horizontal = 6.dp, vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
     ) {
-        columns.forEach { column -> ColumnLane(column, onOpen) }
+        Icon(
+            imageVector = Icons.Rounded.Lock,
+            contentDescription = null,
+            tint = tint,
+            modifier = Modifier.size(10.dp),
+        )
+        Text(
+            text = tr("Locked"),
+            style = MaterialTheme.typography.labelSmall,
+            color = tint,
+            maxLines = 1,
+        )
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun ColumnLane(column: KanbanColumn, onOpen: (KanbanTask) -> Unit) {
-    val presentation = KanbanStatusPresentation.forStatus(column.name)
-    Column(modifier = Modifier.width(280.dp).fillMaxHeight()) {
-        Row(
-            modifier = Modifier.padding(horizontal = 4.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(tr(presentation.displayName), color = ConduitColors.TextPrimary, style = MaterialTheme.typography.titleSmall)
-            Spacer(Modifier.width(8.dp))
-            Text("${column.tasks.size}", color = ConduitColors.TextSecondary, style = MaterialTheme.typography.labelMedium)
-        }
-        LazyColumn(
-            verticalArrangement = Arrangement.spacedBy(9.dp),
-            modifier = Modifier.navigationBarsPadding(),
-        ) {
-            items(column.tasks, key = { it.id }) { task -> TaskCard(task) { onOpen(task) } }
-        }
-    }
-}
+private fun KanbanTaskCard(
+    task: KanbanTask,
+    laneStyle: KanbanLaneStyle,
+    canQuickMove: Boolean,
+    onClick: () -> Unit,
+    onQuickMove: (String) -> Unit,
+) {
+    val view = LocalView.current
+    val reduceMotion = rememberReduceMotion()
+    val interactionSource = remember { MutableInteractionSource() }
+    var showMoveMenu by remember { mutableStateOf(false) }
 
-@Composable
-private fun TaskCard(task: KanbanTask, onClick: () -> Unit) {
-    Column(
+    val cardTint = when {
+        task.status == "blocked" || !task.lastFailureError.isNullOrBlank() -> ConduitColors.Attention.copy(alpha = 0.08f)
+        task.status == "running" -> ConduitColors.Aura.copy(alpha = 0.07f)
+        else -> Color.Transparent
+    }
+    val shape = RoundedCornerShape(16.dp)
+
+    Box(
         modifier = Modifier
             .fillMaxWidth()
-            .background(ConduitColors.Surface, RoundedCornerShape(14.dp))
-            .clickable(onClick = onClick)
-            .padding(12.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+            .conduitPressable(interactionSource = interactionSource, reduceMotion = reduceMotion)
+            .clip(shape)
+            .background(if (cardTint == Color.Transparent) ConduitColors.CardFill else cardTint)
+            .border(width = 0.5.dp, color = ConduitColors.CardStroke, shape = shape)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = ripple(bounded = true, color = ConduitColors.TextPrimary.copy(alpha = 0.10f)),
+                role = Role.Button,
+                onClick = onClick,
+            ),
     ) {
-        Text(tr(task.title), color = ConduitColors.TextPrimary, style = MaterialTheme.typography.bodyMedium, maxLines = 3, overflow = TextOverflow.Ellipsis)
-        task.latestSummary?.takeIf { it.isNotBlank() }?.let {
-            Text(it, color = ConduitColors.TextSecondary, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        }
-        val meta = listOfNotNull(
-            task.assignee,
-            task.progressTotal?.takeIf { it > 0 }?.let { "${task.progressDone ?: 0}/$it" },
-            task.commentCount?.takeIf { it > 0 }?.let { if (it == 1) "1 comment" else "$it comments" },
-        )
-        if (meta.isNotEmpty()) {
-            Text(meta.joinToString(" · "), color = ConduitColors.TextTertiary, style = MaterialTheme.typography.labelSmall)
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.Top,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(
+                    text = task.title,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = ConduitColors.TextPrimary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+
+                if (canQuickMove) {
+                    Box {
+                        Box(
+                            modifier = Modifier
+                                .size(28.dp)
+                                .clip(CircleShape)
+                                .clickable(role = Role.Button) {
+                                    Haptics.tap(view)
+                                    showMoveMenu = true
+                                }
+                                .semantics { contentDescription = trf("Move %s", task.title) },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.SwapHoriz,
+                                contentDescription = null,
+                                tint = ConduitColors.TextSecondary,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+
+                        DropdownMenu(
+                            expanded = showMoveMenu,
+                            onDismissRequest = { showMoveMenu = false },
+                        ) {
+                            KanbanStatusPresentation.manuallySelectableStatuses
+                                .filter { it.rawValue != task.status }
+                                .forEach { dest ->
+                                    val destStyle = kanbanLaneStyle(dest.rawValue)
+                                    DropdownMenuItem(
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = destStyle.icon,
+                                                contentDescription = null,
+                                                tint = destStyle.tint,
+                                                modifier = Modifier.size(18.dp),
+                                            )
+                                        },
+                                        text = { Text(trf("Move to %s", dest.displayName)) },
+                                        onClick = {
+                                            showMoveMenu = false
+                                            Haptics.tap(view)
+                                            onQuickMove(dest.rawValue)
+                                        },
+                                    )
+                                }
+                            HorizontalDivider(color = ConduitColors.Divider)
+                            DropdownMenuItem(
+                                enabled = false,
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Lock,
+                                        contentDescription = null,
+                                        tint = ConduitColors.TextTertiary,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                },
+                                text = {
+                                    Text(
+                                        text = tr("Scheduled, Running & Review are Hermes-controlled"),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = ConduitColors.TextTertiary,
+                                    )
+                                },
+                                onClick = {},
+                            )
+                        }
+                    }
+                }
+            }
+
+            task.latestSummary?.takeIf { it.isNotBlank() }?.let { summary ->
+                Text(
+                    text = summary,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = ConduitColors.TextSecondary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+
+            val total = task.progressTotal ?: 0
+            if (total > 0) {
+                val done = (task.progressDone ?: 0).coerceIn(0, total)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    LinearProgressIndicator(
+                        progress = { (done.toFloat() / total.toFloat()).coerceIn(0f, 1f) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(4.dp)
+                            .clip(CircleShape),
+                        color = if (done >= total) ConduitColors.Success else laneStyle.tint,
+                        trackColor = ConduitColors.TextPrimary.copy(alpha = 0.08f),
+                    )
+                    Text(
+                        text = "$done/$total",
+                        style = MaterialTheme.typography.labelSmall.tabularNumbers(),
+                        color = ConduitColors.TextSecondary,
+                    )
+                }
+            }
+
+            val linkTotal = task.parentCount + task.childCount
+            val hasMeta = !task.assignee.isNullOrBlank() ||
+                (task.priority ?: 0) > 0 ||
+                (task.commentCount ?: 0) > 0 ||
+                linkTotal > 0
+
+            if (hasMeta) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    task.assignee?.takeIf { it.isNotBlank() }?.let { assignee ->
+                        TaskMetaPill(text = "@$assignee", tint = ConduitColors.Accent)
+                    }
+                    task.priority?.takeIf { it > 0 }?.let { priority ->
+                        TaskMetaPill(
+                            text = "P$priority",
+                            tint = if (priority >= 3) ConduitColors.Error else ConduitColors.Attention,
+                        )
+                    }
+                    task.commentCount?.takeIf { it > 0 }?.let { count ->
+                        TaskMetaPill(
+                            text = count.toString(),
+                            icon = Icons.Rounded.ChatBubbleOutline,
+                            tint = ConduitColors.TextSecondary,
+                        )
+                    }
+                    if (linkTotal > 0) {
+                        TaskMetaPill(
+                            text = linkTotal.toString(),
+                            icon = Icons.Rounded.AccountTree,
+                            tint = ConduitColors.TextSecondary,
+                        )
+                    }
+                }
+            }
+
+            if (!task.lastFailureError.isNullOrBlank()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(ConduitColors.Attention.copy(alpha = 0.12f))
+                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.Top,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.WarningAmber,
+                        contentDescription = null,
+                        tint = ConduitColors.Attention,
+                        modifier = Modifier.size(14.dp).padding(top = 1.dp),
+                    )
+                    Text(
+                        text = task.lastFailureError,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = ConduitColors.Attention,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
         }
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun TaskMetaPill(
+    text: String,
+    tint: Color,
+    icon: ImageVector? = null,
+) {
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(50))
+            .background(tint.copy(alpha = 0.12f))
+            .padding(horizontal = 7.dp, vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
+    ) {
+        if (icon != null) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = tint,
+                modifier = Modifier.size(11.dp),
+            )
+        }
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelSmall.tabularNumbers(),
+            color = tint,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 private fun TaskDetailSheet(
     api: KanbanApi?,
@@ -373,95 +1403,223 @@ private fun TaskDetailSheet(
     LaunchedEffect(task.id) { reload() }
 
     val shown = detail?.task ?: task
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(horizontal = 20.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Text(tr(shown.title), color = ConduitColors.TextPrimary, style = MaterialTheme.typography.titleMedium)
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    KanbanStatusPresentation.forStatus(shown.status).displayName,
-                    color = ConduitColors.Accent,
-                    style = MaterialTheme.typography.labelLarge,
-                )
-                shown.assignee?.let { Text(it, color = ConduitColors.TextSecondary, style = MaterialTheme.typography.labelMedium) }
-                Spacer(Modifier.weight(1f))
-                Box {
-                    TextButton(enabled = !controller.busy, onClick = { moveOpen = true }) { Text("Move to…") }
-                    DropdownMenu(expanded = moveOpen, onDismissRequest = { moveOpen = false }) {
-                        KanbanStatusPresentation.manuallySelectableStatuses
-                            .filter { it.rawValue != shown.status }
-                            .forEach { status ->
-                                DropdownMenuItem(
-                                    text = { Text(trf("Move to %s", status.displayName)) },
-                                    onClick = {
-                                        moveOpen = false
-                                        scope.launch {
-                                            controller.mutate { a, slug -> a.move(task.id, slug, status.rawValue) }
-                                            reload()
-                                        }
-                                    },
-                                )
-                            }
+    val statusPresentation = KanbanStatusPresentation.forStatus(shown.status)
+    val laneStyle = kanbanLaneStyle(shown.status)
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = ConduitColors.Background,
+    ) {
+        Column(modifier = Modifier.fillMaxWidth().navigationBarsPadding()) {
+            ConduitSheetHeader(
+                title = shown.title,
+                subtitle = statusPresentation.displayName,
+                onDismiss = onDismiss,
+            )
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = ConduitSpacing.ScreenHorizontal, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    SettingsStatusPill(label = statusPresentation.displayName, color = laneStyle.tint)
+                    shown.assignee?.takeIf { it.isNotBlank() }?.let { assignee ->
+                        SettingsStatusPill(label = "@$assignee", color = ConduitColors.Accent)
+                    }
+                    shown.priority?.takeIf { it > 0 }?.let { priority ->
+                        SettingsStatusPill(
+                            label = "P$priority",
+                            color = if (priority >= 3) ConduitColors.Error else ConduitColors.Attention,
+                        )
                     }
                 }
-                TextButton(enabled = !controller.busy, onClick = { editOpen = true }) { Text(tr("Edit task")) }
-            }
-            shown.body?.takeIf { it.isNotBlank() }?.let {
-                Text(it, color = ConduitColors.TextPrimary, style = MaterialTheme.typography.bodyMedium)
-            }
-            shown.result?.takeIf { it.isNotBlank() }?.let {
-                SectionLabel(tr("Result"))
-                Text(it, color = ConduitColors.TextSecondary, style = MaterialTheme.typography.bodyMedium)
-            }
-            shown.lastFailureError?.takeIf { it.isNotBlank() }?.let {
-                Text(it, color = Destructive, style = MaterialTheme.typography.bodySmall)
-            }
-            failure?.let {
-                Text(it, color = Destructive, style = MaterialTheme.typography.bodySmall)
-                TextButton(onClick = { scope.launch { reload() } }) { Text(tr("Try Again")) }
-            }
-            detail?.comments?.takeIf { it.isNotEmpty() }?.let { comments ->
-                SectionLabel(tr("Comments"))
-                comments.forEach { c ->
-                    Column {
-                        Text(c.author, color = ConduitColors.TextSecondary, style = MaterialTheme.typography.labelSmall)
-                        Text(c.body, color = ConduitColors.TextPrimary, style = MaterialTheme.typography.bodyMedium)
-                    }
-                }
-            }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                OutlinedTextField(
-                    value = comment,
-                    onValueChange = { comment = it },
-                    placeholder = { Text("Add a comment") },
-                    modifier = Modifier.weight(1f),
-                )
-                TextButton(
-                    enabled = comment.isNotBlank() && !controller.busy,
-                    onClick = {
-                        val text = comment
-                        comment = ""
-                        scope.launch {
-                            controller.mutate { a, slug -> a.addComment(task.id, slug, text) }
-                            reload()
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Box(modifier = Modifier.weight(1f)) {
+                        ConduitAccentButton(
+                            label = tr("Move to…"),
+                            icon = Icons.Rounded.SwapHoriz,
+                            style = AccentButtonStyle.TONAL,
+                            enabled = !controller.busy,
+                            onClick = { moveOpen = true },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        DropdownMenu(expanded = moveOpen, onDismissRequest = { moveOpen = false }) {
+                            KanbanStatusPresentation.manuallySelectableStatuses
+                                .filter { it.rawValue != shown.status }
+                                .forEach { status ->
+                                    val destStyle = kanbanLaneStyle(status.rawValue)
+                                    DropdownMenuItem(
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = destStyle.icon,
+                                                contentDescription = null,
+                                                tint = destStyle.tint,
+                                                modifier = Modifier.size(18.dp),
+                                            )
+                                        },
+                                        text = { Text(trf("Move to %s", status.displayName)) },
+                                        onClick = {
+                                            moveOpen = false
+                                            scope.launch {
+                                                controller.mutate { a, slug -> a.move(task.id, slug, status.rawValue) }
+                                                reload()
+                                            }
+                                        },
+                                    )
+                                }
                         }
-                    },
-                ) { Text(tr("Send")) }
+                    }
+                    ConduitAccentButton(
+                        label = tr("Edit task"),
+                        icon = Icons.Rounded.Edit,
+                        style = AccentButtonStyle.TONAL,
+                        enabled = !controller.busy,
+                        onClick = { editOpen = true },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+
+                shown.body?.takeIf { it.isNotBlank() }?.let { body ->
+                    ConduitSettingsCard(modifier = Modifier.fillMaxWidth()) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Text(
+                                text = tr("Description"),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = ConduitColors.TextSecondary,
+                            )
+                            Text(
+                                text = body,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = ConduitColors.TextPrimary,
+                            )
+                        }
+                    }
+                }
+
+                shown.result?.takeIf { it.isNotBlank() }?.let { result ->
+                    ConduitSettingsCard(modifier = Modifier.fillMaxWidth()) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Text(
+                                text = tr("Result"),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = ConduitColors.Success,
+                            )
+                            Text(
+                                text = result,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = ConduitColors.TextSecondary,
+                            )
+                        }
+                    }
+                }
+
+                shown.lastFailureError?.takeIf { it.isNotBlank() }?.let { lastErr ->
+                    SettingsNoticeBanner(message = lastErr, isError = true)
+                }
+
+                failure?.let { err ->
+                    SettingsNoticeBanner(
+                        message = err,
+                        isError = true,
+                        trailing = {
+                            TextButton(onClick = { scope.launch { reload() } }) {
+                                Text(tr("Try Again"), color = ConduitColors.Accent)
+                            }
+                        },
+                    )
+                }
+
+                ConduitSectionHeader(
+                    title = tr("Comments"),
+                    count = detail?.comments?.size,
+                    horizontalPadding = 2.dp,
+                )
+                detail?.comments?.takeIf { it.isNotEmpty() }?.let { comments ->
+                    ConduitSettingsCard(modifier = Modifier.fillMaxWidth()) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            comments.forEachIndexed { index, c ->
+                                if (index > 0) {
+                                    ConduitHairlineDivider(insetStart = 14.dp, insetEnd = 14.dp)
+                                }
+                                Column(
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                                ) {
+                                    Text(
+                                        text = c.author,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = ConduitColors.Accent,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                    Text(
+                                        text = c.body,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = ConduitColors.TextPrimary,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    OutlinedTextField(
+                        value = comment,
+                        onValueChange = { comment = it },
+                        placeholder = { Text(tr("Add a comment")) },
+                        colors = editorFieldColors(),
+                        modifier = Modifier.weight(1f),
+                    )
+                    ConduitAccentButton(
+                        label = tr("Send"),
+                        icon = Icons.AutoMirrored.Rounded.Send,
+                        style = AccentButtonStyle.PRIMARY,
+                        enabled = comment.isNotBlank() && !controller.busy,
+                        onClick = {
+                            val text = comment
+                            comment = ""
+                            scope.launch {
+                                controller.mutate { a, slug -> a.addComment(task.id, slug, text) }
+                                reload()
+                            }
+                        },
+                    )
+                }
+
+                ConduitAccentButton(
+                    label = tr("Delete task"),
+                    icon = Icons.Rounded.DeleteOutline,
+                    style = AccentButtonStyle.DESTRUCTIVE,
+                    enabled = !controller.busy,
+                    onClick = { confirmDelete = true },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(12.dp))
             }
-            TextButton(enabled = !controller.busy, onClick = { confirmDelete = true }) {
-                Text("Delete task", color = Destructive)
-            }
-            Spacer(Modifier.height(16.dp))
         }
     }
+
     if (editOpen) {
-        // The same form as New task, seeded from this task: a lane Hermes sets
-        // itself stays listed (unpickable) while the task is in it.
         val lanes = KanbanStatusPresentation.manuallySelectableStatuses.toMutableList().apply {
             if (none { it.rawValue == shown.status }) add(0, KanbanStatusPresentation.forStatus(shown.status))
         }
@@ -482,9 +1640,6 @@ private fun TaskDetailSheet(
                     ok = controller.mutate { a, slug -> a.updateTask(task.id, slug, patch) }
                 }
                 if (ok) {
-                    // Reassignment goes through its dedicated endpoint, never the
-                    // patch (iOS parity): in edit the choices are profiles or
-                    // unassigned, so Parked reads as no profile either way.
                     val newAssignee = draft.assignee.requestValue("")
                     val oldAssignee = shown.assignee?.trim()?.takeIf { it.isNotEmpty() }
                     if (newAssignee != oldAssignee) {
@@ -496,25 +1651,20 @@ private fun TaskDetailSheet(
             },
         )
     }
+
     if (confirmDelete) {
-        AlertDialog(
-            onDismissRequest = { confirmDelete = false },
-            title = { Text("Delete task?") },
-            text = { Text("This permanently deletes “${shown.title}” and cannot be undone.") },
-            confirmButton = {
-                TextButton(onClick = {
-                    confirmDelete = false
-                    scope.launch {
-                        if (controller.mutate { a, slug -> a.deleteTask(task.id, slug) }) onDismiss()
-                    }
-                }) { Text(tr("Delete"), color = Destructive) }
+        ConfirmationDialog(
+            title = tr("Delete task?"),
+            message = trf("This permanently deletes “%s” and cannot be undone.", shown.title),
+            confirmLabel = tr("Delete"),
+            isDestructive = true,
+            onConfirm = {
+                confirmDelete = false
+                scope.launch {
+                    if (controller.mutate { a, slug -> a.deleteTask(task.id, slug) }) onDismiss()
+                }
             },
-            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text(tr("Cancel")) } },
+            onDismiss = { confirmDelete = false },
         )
     }
-}
-
-@Composable
-private fun SectionLabel(text: String) {
-    Text(text, color = ConduitColors.TextSecondary, style = MaterialTheme.typography.labelMedium)
 }

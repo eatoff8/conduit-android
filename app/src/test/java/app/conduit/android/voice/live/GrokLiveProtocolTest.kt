@@ -151,7 +151,7 @@ class GrokLiveProtocolTest {
     @Test fun grokClientAsksTheHostsStatusAndCarriesTheModelAndVoice() = runBlocking {
         val fake = Fake { Json.parseToJsonElement("""{"ok":true,"available":true,"model":"grok-x","voice":"eve","auth":"subscription"}""").jsonObject }
         val client = GeminiLiveTokenClient(fake, DirectLiveProvider.Grok) { "p" }
-        assertEquals(GeminiLiveAvailability.Available("grok-x"), client.availability())
+        assertEquals(GeminiLiveAvailability.Available("grok-x", auth = "subscription", voice = "eve"), client.availability())
         val t = client.freshToken()
         assertEquals(DirectLiveProvider.Grok, t.provider); assertEquals("grok-x", t.model); assertEquals("eve", t.voice)
         assertEquals(listOf("GET /api/plugins/conduit_push/grok-live/status", "GET /api/plugins/conduit_push/grok-live/status"), fake.calls)

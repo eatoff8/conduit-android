@@ -24,6 +24,7 @@ import app.conduit.android.ui.AppNav
 import app.conduit.android.ui.ConduitTheme
 import app.conduit.android.ui.ConnectLink
 import app.conduit.android.ui.ConnectLinkBus
+import app.conduit.android.ui.UpdateInstallPermissionDialog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
@@ -60,6 +61,7 @@ class MainActivity : FragmentActivity() {
                     // Read when the app opens, after any unlock: a sign-in that
                     // was cleared at the lock screen starts at Sign in.
                     AppNav(app = app, startSignedIn = app.conduitConnection.savedCredentials() != null)
+                    UpdateInstallPermissionDialog(controller = app.appUpdater)
                 }
             }
         }
@@ -117,6 +119,7 @@ class MainActivity : FragmentActivity() {
             connection.returnedFromBackground()
         }
         connection.foregrounded()
+        app.appUpdater.onAppResumed()
         // A cold launch asks at once; later returns keep the unlock (iOS holds it while running).
         if (app.appLock.locked.value) promptUnlock()
     }

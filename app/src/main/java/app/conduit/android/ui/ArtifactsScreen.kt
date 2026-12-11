@@ -1,35 +1,63 @@
 package app.conduit.android.ui
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.text.format.DateFormat
+import android.text.format.Formatter
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Apps
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.CollectionsBookmark
+import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.GridView
+import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.PlayCircleOutline
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.SearchOff
+import androidx.compose.material.icons.rounded.ViewAgenda
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material.icons.rounded.Web
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
@@ -39,24 +67,31 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import app.conduit.android.data.ArtifactFilter
 import app.conduit.android.data.ArtifactItem
 import app.conduit.android.data.ArtifactKind
 import app.conduit.android.data.ArtifactLogic
 import app.conduit.android.data.ArtifactOpenKind
 import app.conduit.android.data.ArtifactParse
+import app.conduit.android.data.ArtifactSource
 import app.conduit.android.data.ArtifactsApi
 import app.conduit.android.data.DataURLLimits
 import app.conduit.android.data.HtmlPreviewDocument
@@ -64,24 +99,31 @@ import app.conduit.android.data.tr
 import app.conduit.android.net.dashboardErrorMessage
 import app.conduit.android.proto.WorkspaceEntry
 import app.conduit.android.ui.theme.ConduitBackdrop
+import app.conduit.android.ui.theme.ConduitCapsuleIconButton
 import app.conduit.android.ui.theme.ConduitColors
+import app.conduit.android.ui.theme.ConduitControlCapsule
+import app.conduit.android.ui.theme.ConduitEmptyState
+import app.conduit.android.ui.theme.ConduitGlassControl
+import app.conduit.android.ui.theme.ConduitRadius
+import app.conduit.android.ui.theme.ConduitSectionHeader
+import app.conduit.android.ui.theme.ConduitSettingsCard
+import app.conduit.android.ui.theme.ConduitSpacing
+import app.conduit.android.ui.theme.ConduitTopBar
+import app.conduit.android.ui.theme.LocalShellBottomChrome
+import app.conduit.android.ui.theme.conduitSoftEdgeFade
 import coil3.ImageLoader
-import java.util.Locale
+import coil3.compose.AsyncImage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.util.Date
 
 /**
- * Artifacts: what a chat (or the profile's every chat) produced, as the
- * host's notifier plugin lists them (iOS `ArtifactsList`, the chat-scoped
- * half of `V2ArtifactsViews.swift`). Kind chips, a search, day sections with
- * a grid for pictures and videos and rows for the rest; a tap opens the
- * entry the chat uses — the picture viewer, a full-screen page, the text
- * reader, or the file in whatever app takes it.
- *
- * Not ported: Saved artifacts with their notes and kept copies, Live Pages,
- * other combined dashboards' stores, Show in Chat (the transcript has no
- * scroll-to-a-message route), and inline audio playback.
+ * Artifacts browser with `ConduitTopBar`, 2-tab glass switcher
+ * (`Artifacts` / `Folder`), grounded search pill + Grid/List toggle, icon filter chips,
+ * `ConduitSectionHeader` day headers, and `ConduitSettingsCard` rows while preserving
+ * `PictureViewer`, `PullToRefreshBox`, auto-pagination, `Copy Link`/`Copy Path`, `Save to Files`,
+ * `Share`, and external open.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -104,7 +146,8 @@ fun ArtifactsScreen(
     }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val clipboard = LocalClipboardManager.current
+    val view = LocalView.current
+    val bottomChrome = LocalShellBottomChrome.current
     val chatIsOpen = chatScoped && sessionIds.isNotEmpty()
 
     val imageLoader = remember(api, profile, context) {
@@ -117,6 +160,7 @@ fun ArtifactsScreen(
             .build()
     }
 
+    var preferGrid by rememberSaveable { mutableStateOf(true) }
     var viewing by remember { mutableStateOf<WorkspaceEntry?>(null) }
     var gallery by remember { mutableStateOf<ArtifactGalleryRequest?>(null) }
     var pageView by remember { mutableStateOf<ArtifactPageView?>(null) }
@@ -180,11 +224,11 @@ fun ArtifactsScreen(
                 failure = tr("Couldn't save the file. Try again.")
                 return@readBytes
             }
-            val view = Intent(Intent.ACTION_VIEW).apply {
+            val intent = Intent(Intent.ACTION_VIEW).apply {
                 setDataAndType(uri, ArtifactLogic.mimeType(item.name))
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
-            runCatching { context.startActivity(Intent.createChooser(view, tr("Open"))) }
+            runCatching { context.startActivity(Intent.createChooser(intent, tr("Open"))) }
                 .onFailure { failure = tr("Couldn't open the share sheet. Try again.") }
         }
     }
@@ -195,7 +239,6 @@ fun ArtifactsScreen(
     }
 
     fun open(item: ArtifactItem) {
-        // A web address with no file opens in the browser, as iOS' does.
         if (item.url != null && item.path == null) {
             openWeb(item.url)
             return
@@ -266,65 +309,174 @@ fun ArtifactsScreen(
 
     fun copy(item: ArtifactItem) {
         val text = item.url ?: item.path.orEmpty()
-        if (text.isNotEmpty()) clipboard.setText(AnnotatedString(text))
+        if (text.isNotEmpty()) {
+            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+            clipboard?.setPrimaryClip(ClipData.newPlainText(item.name, text))
+        }
     }
 
-    // Typing settles before the host is asked (iOS sleeps 350 ms while a
-    // list is up and its words changed).
     LaunchedEffect(controller, controller.filter, controller.query, controller.showMissing) {
         if (controller.loaded && controller.query != controller.loadedQuery) delay(350)
         controller.reload()
     }
 
     ConduitBackdrop {
-        Column(modifier = Modifier.fillMaxSize()) {
-            ArtifactsHeader(
-                chatFolder = chatFolder,
+        Column(modifier = Modifier.fillMaxSize().navigationBarsPadding()) {
+            ConduitTopBar(
+                title = tr("Artifacts"),
                 onBack = onBack,
-                onOpenFolder = onOpenFolder,
+                actions = {
+                    ConduitControlCapsule {
+                        ConduitCapsuleIconButton(
+                            icon = Icons.Rounded.FolderOpen,
+                            contentDescription = tr("Folder"),
+                            onClick = {
+                                Haptics.tap(view)
+                                onOpenFolder(chatFolder)
+                            },
+                        )
+                    }
+                },
             )
-            ArtifactsSearch(query = controller.query, onQuery = { controller.query = it })
 
+            // 2-tab glass switcher chrome (Artifacts / Folder)
+            WorkspaceModeBar(
+                selectedFolder = false,
+                onSelectArtifacts = {},
+                onSelectFolder = { onOpenFolder(chatFolder) },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = ConduitSpacing.ScreenHorizontal, vertical = 4.dp),
+            )
+
+            // Grounded Search Pill + Grid/List Toggle
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = ConduitSpacing.ScreenHorizontal, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                val searchShape = RoundedCornerShape(ConduitRadius.Composer)
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 42.dp)
+                        .clip(searchShape)
+                        .background(ConduitColors.ComposerSurface, searchShape)
+                        .border(1.dp, ConduitColors.ComposerStroke, searchShape)
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Search,
+                        contentDescription = null,
+                        tint = ConduitColors.TextSecondary,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Box(modifier = Modifier.weight(1f)) {
+                        if (controller.query.isEmpty()) {
+                            Text(
+                                text = tr("Search names and chats"),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = ConduitColors.TextSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        BasicTextField(
+                            value = controller.query,
+                            onValueChange = { controller.query = it },
+                            singleLine = true,
+                            textStyle = MaterialTheme.typography.bodyMedium.copy(color = ConduitColors.TextPrimary),
+                            cursorBrush = SolidColor(ConduitColors.Accent),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                    if (controller.query.isNotEmpty()) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = tr("Clear search"),
+                            tint = ConduitColors.TextSecondary,
+                            modifier = Modifier
+                                .size(18.dp)
+                                .clickable(role = Role.Button) { controller.query = "" },
+                        )
+                    }
+                }
+
+                ConduitGlassControl(
+                    cornerRadius = 18.dp,
+                    onClick = {
+                        Haptics.tap(view)
+                        preferGrid = !preferGrid
+                    },
+                    modifier = Modifier
+                        .size(42.dp)
+                        .semantics {
+                            contentDescription = if (preferGrid) tr("Switch to list view") else tr("Switch to thumbnail grid")
+                        },
+                ) {
+                    Icon(
+                        imageVector = if (preferGrid) Icons.Rounded.ViewAgenda else Icons.Rounded.GridView,
+                        contentDescription = null,
+                        tint = ConduitColors.TextPrimary,
+                        modifier = Modifier.size(19.dp),
+                    )
+                }
+            }
+
+            // Icon filter chips + Show Missing Files toggle
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp, vertical = 6.dp),
+                    .padding(horizontal = ConduitSpacing.ScreenHorizontal, vertical = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 for (option in ArtifactFilter.legacy) {
-                    ArtifactChip(
+                    ArtifactPillChip(
                         title = option.title,
+                        icon = filterIcon(option),
                         isOn = controller.filter == option,
                         onClick = {
+                            Haptics.tap(view)
                             if (controller.filter != option) controller.filter = option
                         },
                     )
                 }
-                ArtifactChip(
+                ArtifactPillChip(
                     title = tr("Show Missing Files"),
+                    icon = if (controller.showMissing) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff,
                     isOn = controller.showMissing,
-                    onClick = { controller.showMissing = !controller.showMissing },
+                    onClick = {
+                        Haptics.tap(view)
+                        controller.showMissing = !controller.showMissing
+                    },
                 )
             }
 
             PullToRefreshBox(
                 isRefreshing = controller.loading && controller.loaded,
                 onRefresh = { scope.launch { controller.reload() } },
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier.weight(1f).fillMaxWidth(),
             ) {
                 when {
                     !controller.loaded -> Box(
-                        Modifier.fillMaxSize(),
+                        modifier = Modifier.fillMaxSize(),
                         contentAlignment = Alignment.Center,
                     ) {
-                        CircularProgressIndicator(color = ConduitColors.TextSecondary)
+                        CircularProgressIndicator(color = ConduitColors.Accent, strokeWidth = 2.dp)
                     }
-                    controller.items.isEmpty() && controller.error != null -> ArtifactsUnavailable(
+                    controller.items.isEmpty() && controller.error != null -> ConduitEmptyState(
+                        icon = Icons.Rounded.CollectionsBookmark,
                         title = tr("Artifacts couldn't load"),
-                        detail = controller.error.orEmpty(),
-                        onRetry = { scope.launch { controller.reload() } },
+                        description = controller.error.orEmpty(),
+                        actionLabel = tr("Try Again"),
+                        actionIcon = Icons.Rounded.Refresh,
+                        onAction = { scope.launch { controller.reload() } },
                     )
                     controller.items.isEmpty() -> {
                         val narrowed = controller.query.isNotBlank() || controller.filter != ArtifactFilter.All
@@ -333,9 +485,10 @@ fun ArtifactsScreen(
                         } else {
                             " " + tr("Files no longer on your Hermes host are hidden.")
                         }
-                        ArtifactsUnavailable(
+                        ConduitEmptyState(
+                            icon = if (narrowed) Icons.Rounded.SearchOff else Icons.Rounded.CollectionsBookmark,
                             title = if (narrowed) tr("No Results") else tr("No Artifacts Yet"),
-                            detail = when {
+                            description = when {
                                 narrowed -> tr("Nothing here matches.") + hiddenNote
                                 chatScoped && sessionIds.isEmpty() ->
                                     tr("Files, pages and links from this chat show up here once Hermes has saved it.") + hiddenNote
@@ -345,20 +498,83 @@ fun ArtifactsScreen(
                             },
                         )
                     }
-                    else -> LazyColumn(modifier = Modifier.fillMaxSize()) {
+                    else -> LazyColumn(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .conduitSoftEdgeFade(top = 8.dp, bottom = 16.dp),
+                        contentPadding = PaddingValues(
+                            start = ConduitSpacing.ScreenHorizontal,
+                            end = ConduitSpacing.ScreenHorizontal,
+                            top = 4.dp,
+                            bottom = if (bottomChrome > 0.dp) bottomChrome + 24.dp else 24.dp,
+                        ),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
                         for (day in ArtifactParse.days(controller.items)) {
-                            item(key = "day-${day.day}") {
-                                ArtifactDaySection(
-                                    title = ArtifactLogic.dayTitle(day.day).uppercase(Locale.getDefault()),
-                                    items = day.items,
-                                    chatIsOpen = chatIsOpen,
-                                    imageLoader = imageLoader,
-                                    busyId = busyId,
-                                    onOpen = { open(it) },
-                                    onSave = { saveToFiles(it) },
-                                    onShare = { share(it) },
-                                    onCopy = { copy(it) },
+                            item(key = "day-header-${day.day}") {
+                                ConduitSectionHeader(
+                                    title = ArtifactLogic.dayTitle(day.day),
+                                    count = day.items.size,
+                                    horizontalPadding = 2.dp,
+                                    modifier = Modifier.padding(top = 6.dp),
                                 )
+                            }
+                            if (preferGrid) {
+                                val visual = day.items.filter { it.isVisual }
+                                if (visual.isNotEmpty()) {
+                                    item(key = "day-grid-${day.day}") {
+                                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            for (row in visual.chunked(3)) {
+                                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                    for (item in row) {
+                                                        Box(modifier = Modifier.weight(1f)) {
+                                                            ArtifactTile(
+                                                                item = item,
+                                                                imageLoader = imageLoader,
+                                                                busy = busyId == item.id,
+                                                                onOpen = { open(item) },
+                                                                onSave = { saveToFiles(item) },
+                                                                onShare = { share(item) },
+                                                                onCopy = { copy(item) },
+                                                            )
+                                                        }
+                                                    }
+                                                    repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                val listItems = day.items.filter { !it.isVisual }
+                                listItems.forEach { item ->
+                                    item(key = "row-${day.day}-${item.id}") {
+                                        ArtifactCardRow(
+                                            item = item,
+                                            detail = artifactDetailLine(context, item, chatIsOpen),
+                                            imageLoader = imageLoader,
+                                            busy = busyId == item.id,
+                                            onOpen = { open(item) },
+                                            onSave = { saveToFiles(item) },
+                                            onShare = { share(item) },
+                                            onCopy = { copy(item) },
+                                        )
+                                    }
+                                }
+                            } else {
+                                day.items.forEach { item ->
+                                    item(key = "list-${day.day}-${item.id}") {
+                                        ArtifactCardRow(
+                                            item = item,
+                                            detail = artifactDetailLine(context, item, chatIsOpen),
+                                            imageLoader = imageLoader,
+                                            busy = busyId == item.id,
+                                            onOpen = { open(item) },
+                                            onSave = { saveToFiles(item) },
+                                            onShare = { share(item) },
+                                            onCopy = { copy(item) },
+                                        )
+                                    }
+                                }
                             }
                         }
                         controller.nextBefore?.let { before ->
@@ -407,17 +623,21 @@ fun ArtifactsScreen(
     missing?.let { item ->
         AlertDialog(
             onDismissRequest = { missing = null },
+            shape = RoundedCornerShape(24.dp),
+            containerColor = MaterialTheme.colorScheme.surface,
             confirmButton = { AlertTextButton(tr("OK")) { missing = null } },
-            title = { Text(tr("This file is no longer on your Hermes host.")) },
-            text = { Text(item.path.orEmpty()) },
+            title = { Text(tr("This file is no longer on your Hermes host."), style = MaterialTheme.typography.titleMedium) },
+            text = { Text(item.path.orEmpty(), style = MaterialTheme.typography.bodySmall) },
         )
     }
 
     failure?.let { message ->
         AlertDialog(
             onDismissRequest = { failure = null },
+            shape = RoundedCornerShape(24.dp),
+            containerColor = MaterialTheme.colorScheme.surface,
             confirmButton = { AlertTextButton(tr("OK")) { failure = null } },
-            text = { Text(message) },
+            text = { Text(message, style = MaterialTheme.typography.bodySmall) },
         )
     }
 }
@@ -429,19 +649,12 @@ private fun AlertTextButton(title: String, onClick: () -> Unit) {
     }
 }
 
-/** What the picture viewer shows, and which picture was tapped. */
 private data class ArtifactGalleryRequest(val pictures: List<Picture>, val index: Int)
 
-/** An artifact's page, drawn full screen. */
 private data class ArtifactPageView(val name: String, val html: String)
 
-/** Bytes waiting for the Save picker's place, and the name it suggests. */
 private data class ArtifactSaveRequest(val bytes: ByteArray, val name: String)
 
-/**
- * The list's reads: a filter, a search and whether missing files show, each
- * a fresh read of the host's first page; [loadMore] pages from the cursor.
- */
 private class ArtifactsController(
     private val api: ArtifactsApi?,
     private val profile: String,
@@ -464,21 +677,16 @@ private class ArtifactsController(
 
     var filter by mutableStateOf(ArtifactFilter.All)
     var query by mutableStateOf("")
-    /** Off by default, as iOS' `artifacts.showMissing` is (`Artifacts.swift:392`). */
     var showMissing by mutableStateOf(false)
 
-    /** The words the list on screen was read for. */
     val loadedQuery: String get() = loadedKey?.query.orEmpty()
 
-    /** What the rows on screen were read for: a failed read for another key clears them. */
     private data class ListKey(val filter: ArtifactFilter, val query: String, val showMissing: Boolean)
 
     private var loadedKey by mutableStateOf<ListKey?>(null)
     private var generation = 0
 
     suspend fun reload() {
-        // A chat that isn't saved yet has nothing to read, and is not the
-        // profile's list (iOS' `sessionIDs.isEmpty` content, V2ArtifactsViews.swift:146-160).
         if (chatScoped && sessionIds.isEmpty()) {
             items = emptyList()
             nextBefore = null
@@ -510,8 +718,6 @@ private class ArtifactsController(
             throw t
         } catch (t: Throwable) {
             if (ticket != generation) return
-            // A failed refresh keeps the list it was refreshing; a read for
-            // another chip or search starts empty (iOS `reload`).
             if (loadedKey != key) {
                 items = emptyList()
                 nextBefore = null
@@ -548,132 +754,205 @@ private class ArtifactsController(
     private fun message(t: Throwable): String = dashboardErrorMessage(t)
 }
 
-@Composable
-private fun ArtifactsHeader(chatFolder: String?, onBack: () -> Unit, onOpenFolder: (String?) -> Unit) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .statusBarsPadding()
-            .padding(horizontal = 12.dp, vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        GlassCircleButton(contentDescription = tr("Back"), onClick = onBack) {
-            Icon(
-                ConduitIcons.ChevronBack,
-                contentDescription = null,
-                tint = ConduitColors.TextPrimary,
-                modifier = Modifier.size(18.dp),
-            )
-        }
-        Text(
-            text = tr("Artifacts"),
-            color = ConduitColors.TextPrimary,
-            fontSize = 17.sp,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
-        )
-        GlassCircleButton(contentDescription = tr("Folder"), onClick = { onOpenFolder(chatFolder) }) {
-            Icon(
-                ConduitIcons.Folder,
-                contentDescription = null,
-                tint = ConduitColors.TextPrimary,
-                modifier = Modifier.size(17.dp),
-            )
-        }
-    }
+private fun filterIcon(filter: ArtifactFilter): ImageVector = when (filter) {
+    ArtifactFilter.All -> Icons.Rounded.Apps
+    ArtifactFilter.Images -> Icons.Rounded.Image
+    ArtifactFilter.Videos -> Icons.Rounded.PlayCircleOutline
+    ArtifactFilter.Audios -> Icons.Rounded.GraphicEq
+    ArtifactFilter.Pages -> Icons.Rounded.Web
+    ArtifactFilter.Files -> Icons.Rounded.Description
+    ArtifactFilter.Links -> Icons.Rounded.Link
 }
 
-/** The search field, as the Chats list draws one (iOS' page search). */
+private fun artifactKindIcon(kind: ArtifactKind): ImageVector = when (kind) {
+    ArtifactKind.Image -> Icons.Rounded.Image
+    ArtifactKind.Video -> Icons.Rounded.PlayCircleOutline
+    ArtifactKind.Audio -> Icons.Rounded.GraphicEq
+    ArtifactKind.Page -> Icons.Rounded.Web
+    ArtifactKind.Document, ArtifactKind.File -> Icons.Rounded.Description
+    ArtifactKind.Link -> Icons.Rounded.Link
+}
+
+private fun artifactKindTint(kind: ArtifactKind): Color = when (kind) {
+    ArtifactKind.Page -> ConduitColors.Accent
+    ArtifactKind.Document, ArtifactKind.File -> ConduitColors.Error
+    ArtifactKind.Audio -> ConduitColors.Aura
+    ArtifactKind.Image, ArtifactKind.Video -> ConduitColors.Voice
+    ArtifactKind.Link -> ConduitColors.TextSecondary
+}
+
+private fun artifactDetailLine(context: Context, item: ArtifactItem, chatIsOpen: Boolean): String {
+    val parts = ArrayList<String>()
+    parts += item.kind.title
+    if (item.source == ArtifactSource.Attached) parts += tr("You sent")
+    if (!item.exists) {
+        parts += tr("No longer on the host")
+    } else if (item.kind != ArtifactKind.Link) {
+        item.size?.let { parts += Formatter.formatShortFileSize(context, it) }
+    }
+    if (item.kind == ArtifactKind.Link) item.host?.let { parts += it }
+    if (chatIsOpen) {
+        parts += DateFormat.getTimeFormat(context).format(Date((item.date * 1000).toLong()))
+    } else {
+        item.sessionTitle.takeIf { it.isNotBlank() }?.let { parts += it }
+    }
+    return parts.joinToString(" · ")
+}
+
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ArtifactsSearch(query: String, onQuery: (String) -> Unit) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 2.dp)
-            .heightIn(min = 40.dp)
-            .background(ConduitColors.Surface.copy(alpha = 0.78f), RoundedCornerShape(20.dp))
-            .border(1.dp, ConduitColors.overlay(0.16f), RoundedCornerShape(20.dp))
-            .padding(start = 14.dp, end = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(
-            ConduitIcons.Search,
-            contentDescription = null,
-            tint = ConduitColors.TextSecondary,
-            modifier = Modifier.size(15.dp),
-        )
-        Spacer(Modifier.width(8.dp))
-        BasicTextField(
-            value = query,
-            onValueChange = onQuery,
-            modifier = Modifier.weight(1f),
-            singleLine = true,
-            textStyle = TextStyle(color = ConduitColors.TextPrimary, fontSize = 15.sp, lineHeight = 18.sp),
-            decorationBox = { inner ->
-                Box {
-                    if (query.isEmpty()) {
-                        Text(
-                            text = tr("Search names and chats"),
-                            color = ConduitColors.TextSecondary,
-                            fontSize = 15.sp,
-                            lineHeight = 18.sp,
+private fun ArtifactCardRow(
+    item: ArtifactItem,
+    detail: String,
+    imageLoader: ImageLoader,
+    busy: Boolean,
+    onOpen: () -> Unit,
+    onSave: () -> Unit,
+    onShare: () -> Unit,
+    onCopy: () -> Unit,
+) {
+    var menuOpen by remember { mutableStateOf(false) }
+    val tint = artifactKindTint(item.kind)
+    val thumbShape = RoundedCornerShape(11.dp)
+    val model = item.openPath ?: item.url
+
+    Box {
+        ConduitSettingsCard(
+            modifier = Modifier.fillMaxWidth(),
+            cornerRadius = ConduitRadius.GlassSurface,
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 64.dp)
+                    .combinedClickable(onClick = onOpen, onLongClick = { menuOpen = true })
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                if (item.kind == ArtifactKind.Image && model != null) {
+                    AsyncImage(
+                        model = model,
+                        contentDescription = null,
+                        imageLoader = imageLoader,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(thumbShape)
+                            .background(ConduitColors.CardFill, thumbShape),
+                    )
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(thumbShape)
+                            .background(tint.copy(alpha = 0.14f), thumbShape)
+                            .border(0.5.dp, tint.copy(alpha = 0.25f), thumbShape),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = artifactKindIcon(item.kind),
+                            contentDescription = null,
+                            tint = tint,
+                            modifier = Modifier.size(20.dp),
                         )
                     }
-                    inner()
                 }
-            },
-        )
-        if (query.isNotEmpty()) {
-            Box(
-                modifier = Modifier
-                    .size(32.dp)
-                    .clickable { onQuery("") },
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    ConduitIcons.Xmark,
-                    contentDescription = tr("Clear search"),
-                    tint = ConduitColors.TextSecondary,
-                    modifier = Modifier.size(14.dp),
-                )
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = item.name,
+                        color = ConduitColors.TextPrimary,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = detail,
+                        color = ConduitColors.TextSecondary,
+                        style = MaterialTheme.typography.labelSmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                if (busy) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        color = ConduitColors.Accent,
+                        strokeWidth = 2.dp,
+                    )
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .clickable(role = Role.Button) { menuOpen = true },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.MoreVert,
+                            contentDescription = tr("More"),
+                            tint = ConduitColors.TextSecondary,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
             }
         }
+        ArtifactMenu(
+            item = item,
+            expanded = menuOpen,
+            onDismiss = { menuOpen = false },
+            onOpen = onOpen,
+            onSave = onSave,
+            onShare = onShare,
+            onCopy = onCopy,
+        )
     }
 }
 
-/** A kind chip (iOS `chip`, V2ArtifactsViews.swift:560-590). */
 @Composable
-private fun ArtifactChip(title: String, isOn: Boolean, onClick: () -> Unit) {
+private fun ArtifactPillChip(
+    title: String,
+    icon: ImageVector,
+    isOn: Boolean,
+    onClick: () -> Unit,
+) {
     Row(
         modifier = Modifier
             .heightIn(min = 36.dp)
+            .clip(CircleShape)
             .background(
-                if (isOn) ConduitColors.Accent.copy(alpha = 0.18f) else ConduitColors.overlay(0.06f),
+                if (isOn) ConduitColors.Accent.copy(alpha = 0.16f) else ConduitColors.CardFill,
                 CircleShape,
             )
             .border(
-                1.dp,
-                if (isOn) ConduitColors.Accent.copy(alpha = 0.45f) else ConduitColors.overlay(0.08f),
-                CircleShape,
+                width = if (isOn) 1.dp else 0.5.dp,
+                color = if (isOn) ConduitColors.Accent.copy(alpha = 0.50f) else ConduitColors.CardStroke,
+                shape = CircleShape,
             )
-            .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 8.dp),
+            .clickable(role = Role.Tab, onClick = onClick)
+            .semantics { selected = isOn }
+            .padding(horizontal = 12.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = if (isOn) ConduitColors.Accent else ConduitColors.TextSecondary,
+            modifier = Modifier.size(15.dp),
+        )
         Text(
             text = title,
-            color = if (isOn) ConduitColors.Accent else ConduitColors.TextPrimary.copy(alpha = 0.75f),
-            fontSize = 15.sp,
-            fontWeight = FontWeight.SemiBold,
+            color = if (isOn) ConduitColors.Accent else ConduitColors.TextPrimary,
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = if (isOn) FontWeight.SemiBold else FontWeight.Medium,
             maxLines = 1,
         )
     }
 }
 
-/** The spinner (or a Try Again) under the list's last page. */
 @Composable
 private fun ArtifactsLoadMore(
     before: Int,
@@ -687,60 +966,20 @@ private fun ArtifactsLoadMore(
         contentAlignment = Alignment.Center,
     ) {
         when {
-            error != null -> Text(
-                text = tr("Try Again"),
-                color = ConduitColors.Accent,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.clickable(onClick = onRetry).padding(12.dp),
-            )
+            error != null -> TextButton(onClick = onRetry) {
+                Text(
+                    text = tr("Try Again"),
+                    color = ConduitColors.Accent,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
             loading -> CircularProgressIndicator(
-                modifier = Modifier.size(18.dp),
-                color = ConduitColors.TextSecondary,
-                strokeWidth = 1.5.dp,
+                modifier = Modifier.size(20.dp),
+                color = ConduitColors.Accent,
+                strokeWidth = 2.dp,
             )
             else -> LaunchedEffect(before) { onLoad() }
-        }
-    }
-}
-
-/** An empty or failed list, with Try Again (iOS `unavailable`). */
-@Composable
-private fun ArtifactsUnavailable(title: String, detail: String, onRetry: (() -> Unit)? = null) {
-    Column(
-        modifier = Modifier.fillMaxSize().padding(24.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
-    ) {
-        Icon(
-            ConduitIcons.Grid,
-            contentDescription = null,
-            tint = ConduitColors.TextSecondary,
-            modifier = Modifier.size(28.dp),
-        )
-        Spacer(Modifier.height(10.dp))
-        Text(
-            text = title,
-            color = ConduitColors.TextPrimary,
-            fontSize = 17.sp,
-            fontWeight = FontWeight.SemiBold,
-            textAlign = TextAlign.Center,
-        )
-        Text(
-            text = detail,
-            color = ConduitColors.TextSecondary,
-            fontSize = 14.sp,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.padding(top = 4.dp),
-        )
-        if (onRetry != null) {
-            Text(
-                text = tr("Try Again"),
-                color = ConduitColors.Accent,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.padding(top = 12.dp).clickable(onClick = onRetry),
-            )
         }
     }
 }

@@ -10,7 +10,9 @@ import app.conduit.android.proto.Parse
 import app.conduit.android.proto.ReactionTarget
 import app.conduit.android.proto.RedirectOutcome
 import app.conduit.android.proto.StreamEvent
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
@@ -74,7 +76,7 @@ class ConnectionTest {
     @After
     fun tearDown() {
         connections.forEach { runCatching { it.signOut() } }
-        fakeServers.forEach { it.closeServerSocket() }
+        fakeServers.forEach { it.closeServerSocketIfOpen() }
         scope.cancel()
         runCatching { server.shutdown() }
     }
@@ -89,15 +91,28 @@ class ConnectionTest {
         val frameSignal = Channel<String>(Channel.UNLIMITED)
 
         @Volatile var socket: WebSocket? = null
+        private val opened = CompletableDeferred<WebSocket>()
 
         init { fakeServers += this }
 
-        fun closeServerSocket() {
+        /** Waits until MockWebServer's server-side `onOpen` has run on its own thread. */
+        suspend fun awaitSocket(timeoutMs: Long = 5_000): WebSocket =
+            withTimeout(timeoutMs) { opened.await() }
+
+        /** Waits for the server-side socket to open, then closes it deterministically. */
+        suspend fun closeServerSocket() {
+            val ws = awaitSocket()
+            runCatching { ws.close(1000, null) }
+        }
+
+        /** Non-blocking cleanup for `@After` when a test may never have connected. */
+        fun closeServerSocketIfOpen() {
             runCatching { socket?.close(1000, null) }
         }
 
         override fun onOpen(webSocket: WebSocket, response: Response) {
             socket = webSocket
+            opened.complete(webSocket)
             webSocket.send(GATEWAY_READY)
         }
 
@@ -203,12 +218,12 @@ class ConnectionTest {
         conn.signIn(tokenCreds())
 
         val collected = CopyOnWriteArrayList<StreamEvent>()
-        val job = scope.launch { conn.events.collect { collected += it } }
-        delay(200) // subscription active
+        val job = scope.launch(start = CoroutineStart.UNDISPATCHED) { conn.events.collect { collected += it } }
 
-        listener.socket!!.send("""{"jsonrpc":"2.0","method":"event","params":{"type":"message.delta","session_id":"e7d5f071","payload":{"text":"hi"}}}""")
-        listener.socket!!.send("""{"jsonrpc":"2.0","method":"event","params":{"type":"totally.unknown","session_id":"e7d5f071","payload":{}}}""")
-        listener.socket!!.send("""{"jsonrpc":"2.0","method":"event","params":{"type":"message.start","session_id":"e7d5f071","payload":{}}}""")
+        val serverSocket = listener.awaitSocket()
+        serverSocket.send("""{"jsonrpc":"2.0","method":"event","params":{"type":"message.delta","session_id":"e7d5f071","payload":{"text":"hi"}}}""")
+        serverSocket.send("""{"jsonrpc":"2.0","method":"event","params":{"type":"totally.unknown","session_id":"e7d5f071","payload":{}}}""")
+        serverSocket.send("""{"jsonrpc":"2.0","method":"event","params":{"type":"message.start","session_id":"e7d5f071","payload":{}}}""")
 
         withTimeout(5_000) { while (collected.size < 2) delay(10) }
         job.cancel()
@@ -582,17 +597,17 @@ class ConnectionTest {
         conn.signIn(Credentials(baseUrl = baseUrl(), mode = AuthMode.Password("u", "p"), profile = "default"))
         assertEquals(SocketState.Open, conn.state.value)
 
-        val reconnected = async { conn.reconnected.first() }
+        val reconnected = async(start = CoroutineStart.UNDISPATCHED) { conn.reconnected.first() }
 
-        // server drops the socket
-        firstWs.closeServerSocket()
-
-        // reconnect re-runs connect: login again + fresh ticket
+        // Enqueue reconnect responses before closing so the fast retry never races the queue.
         server.enqueue(MockResponse().setBody("""{"providers":[{"name":"basic","supports_password":true}]}""")) // providers
         server.enqueue(MockResponse().setResponseCode(200).addHeader("Set-Cookie", "hermes_session=abc; Path=/")) // login again
         server.enqueue(MockResponse().setResponseCode(200).setBody("""{"ticket":"T2"}""")) // fresh ticket
         val secondWs = FakeServer(respond = autoRespond())
         enqueueWs(secondWs)
+
+        // server drops the socket
+        firstWs.closeServerSocket()
 
         withTimeout(5_000) { reconnected.await() }
         assertEquals(SocketState.Open, conn.state.value)
@@ -607,14 +622,14 @@ class ConnectionTest {
         val conn = connection(delays = { 10 })
         conn.signIn(Credentials(baseUrl = baseUrl(), mode = null, profile = "default"))
 
-        val reconnected = async { conn.reconnected.first() }
+        val reconnected = async(start = CoroutineStart.UNDISPATCHED) { conn.reconnected.first() }
 
-        firstWs.closeServerSocket()
-
-        // reconnect scrape returns a fresh token
+        // Enqueue reconnect responses before closing so the fast retry never races the queue.
         server.enqueue(MockResponse().setResponseCode(200).setBody("""window.__HERMES_SESSION_TOKEN__="tok2";"""))
         val secondWs = FakeServer(respond = autoRespond())
         enqueueWs(secondWs)
+
+        firstWs.closeServerSocket()
 
         withTimeout(5_000) { reconnected.await() }
         assertEquals(SocketState.Open, conn.state.value)
@@ -668,9 +683,9 @@ class ConnectionTest {
         conn.signIn(Credentials(baseUrl = baseUrl(), mode = AuthMode.Password("u", "p"), profile = "default"))
 
         // drop; on reconnect, login now fails 401 -> BadCredentials stops loop
-        firstWs.closeServerSocket()
         server.enqueue(MockResponse().setBody("""{"providers":[{"name":"basic","supports_password":true}]}""")) // providers
         server.enqueue(MockResponse().setResponseCode(401)) // reconnect login fails
+        firstWs.closeServerSocket()
 
         withTimeout(5_000) { while (conn.lastError.value !is AuthError.BadCredentials) delay(10) }
 
@@ -691,8 +706,8 @@ class ConnectionTest {
         conn.signIn(Credentials(baseUrl = baseUrl(), mode = null, profile = "default"))
 
         // drop; on reconnect, page has no loopback token -> NotHermes stops loop
-        firstWs.closeServerSocket()
         server.enqueue(MockResponse().setResponseCode(200).setBody("<html><body>no token here</body></html>")) // no loopback token
+        firstWs.closeServerSocket()
 
         withTimeout(5_000) { while (conn.lastError.value !is AuthError.BadCredentials) delay(10) }
 
@@ -715,7 +730,7 @@ class ConnectionTest {
         server.enqueue(MockResponse().setResponseCode(503))
 
         // subscribe BEFORE resumeSaved so the reconnect emission is not missed
-        val reconnected = async { conn.reconnected.first() }
+        val reconnected = async(start = CoroutineStart.UNDISPATCHED) { conn.reconnected.first() }
 
         conn.resumeSaved(creds)
         assertEquals(creds, store.load())
@@ -933,9 +948,7 @@ class ConnectionTest {
         val conn = connection()
         conn.signIn(tokenCreds())
 
-        // signIn returns on the client's onOpen; the fake server sets its socket on its own thread.
-        withTimeout(5_000) { while (listener.socket == null) delay(10) }
-        listener.socket!!.send(
+        listener.awaitSocket().send(
             """{"jsonrpc":"2.0","method":"event","params":{"type":"gateway.ready","payload":{"session_authority":true}}}""",
         )
         withTimeout(5_000) { while (!conn.speaksSessionAuthority) delay(10) }
@@ -1077,10 +1090,9 @@ class ConnectionTest {
         conn.signIn(tokenCreds())
 
         val collected = CopyOnWriteArrayList<StreamEvent>()
-        val job = scope.launch { conn.events.collect { collected += it } }
-        delay(200) // subscription active
+        val job = scope.launch(start = CoroutineStart.UNDISPATCHED) { conn.events.collect { collected += it } }
 
-        listener.socket!!.send(
+        listener.awaitSocket().send(
             """
             {"jsonrpc":"2.0","id":"srq-0a1b2c","method":"clarify","params":{
               "session_id":"e7d5f071",
@@ -1168,11 +1180,10 @@ class ConnectionTest {
         match: (StreamEvent) -> Boolean,
     ): StreamEvent = withTimeout(5_000) {
         val found = AtomicReference<StreamEvent?>(null)
-        val job = scope.launch {
+        val job = scope.launch(start = CoroutineStart.UNDISPATCHED) {
             conn.events.collect { event -> if (match(event) && found.get() == null) found.set(event) }
         }
-        delay(200)  // subscription active before the frame goes out
-        listener.socket!!.send(frame)
+        listener.awaitSocket().send(frame)
         while (found.get() == null) delay(10)
         job.cancel()
         found.get()!!
@@ -1228,10 +1239,9 @@ class ConnectionTest {
         conn.signIn(tokenCreds())
 
         val collected = CopyOnWriteArrayList<StreamEvent>()
-        val job = scope.launch { conn.events.collect { collected += it } }
-        delay(200)
+        val job = scope.launch(start = CoroutineStart.UNDISPATCHED) { conn.events.collect { collected += it } }
 
-        listener.socket!!.send(
+        listener.awaitSocket().send(
             """{"jsonrpc":"2.0","id":"srq-bad","method":"approval","params":{"request_id":"req-1","command":"rm -rf /"}}""",
         )
 

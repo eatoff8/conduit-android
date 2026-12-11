@@ -1,112 +1,237 @@
 package app.conduit.android.ui
 
-import app.conduit.android.ConduitApp
-import app.conduit.android.data.BotCategoryOps
-import app.conduit.android.data.BotOrderSync
-import app.conduit.android.data.BotWorkFeed
-import app.conduit.android.data.ChatListSections
-import app.conduit.android.data.InstallationId
-import app.conduit.android.data.tr
-import androidx.compose.runtime.rememberCoroutineScope
-import kotlinx.coroutines.launch
-import app.conduit.android.data.trf
+import android.net.Uri
+import android.os.Build
+import android.text.format.DateFormat
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.Logout
-import androidx.compose.material.icons.outlined.Build
-import androidx.compose.material.icons.outlined.Call
-import androidx.compose.material.icons.outlined.Chat
-import androidx.compose.material.icons.outlined.CheckCircle
-import androidx.compose.material.icons.outlined.Contrast
-import androidx.compose.material.icons.outlined.Dns
-import androidx.compose.material.icons.outlined.Extension
-import androidx.compose.material.icons.outlined.FavoriteBorder
-import androidx.compose.material.icons.outlined.Group
-import androidx.compose.material.icons.outlined.HelpOutline
-import androidx.compose.material.icons.outlined.LocationOn
-import androidx.compose.material.icons.outlined.Memory
-import androidx.compose.material.icons.outlined.Mic
-import androidx.compose.material.icons.outlined.Notifications
-import androidx.compose.material.icons.outlined.Person
-import androidx.compose.material.icons.outlined.Psychology
-import androidx.compose.material.icons.outlined.SettingsInputAntenna
-import androidx.compose.material.icons.outlined.Storage
-import androidx.compose.material.icons.outlined.VerifiedUser
+import androidx.compose.material.icons.automirrored.rounded.Chat
+import androidx.compose.material.icons.automirrored.rounded.Logout
+import androidx.compose.material.icons.rounded.AccountCircle
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Archive
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.CloudDone
+import androidx.compose.material.icons.rounded.CollectionsBookmark
+import androidx.compose.material.icons.rounded.Computer
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Dns
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Extension
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FilterList
+import androidx.compose.material.icons.rounded.Fingerprint
+import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.Forum
+import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Groups
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Hub
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.Language
+import androidx.compose.material.icons.rounded.LocationOn
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.MoreHoriz
+import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.Pending
+import androidx.compose.material.icons.rounded.PhoneInTalk
+import androidx.compose.material.icons.rounded.Psychology
+import androidx.compose.material.icons.rounded.PushPin
+import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.SettingsEthernet
+import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.SmartToy
+import androidx.compose.material.icons.rounded.SwapVert
+import androidx.compose.material.icons.rounded.SystemUpdate
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.VerifiedUser
+import androidx.compose.material.icons.rounded.WbSunny
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.Surface
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
-import app.conduit.android.data.username
+import app.conduit.android.ConduitApp
+import app.conduit.android.data.AppLanguages
+import app.conduit.android.data.BotCategoryOps
+import app.conduit.android.data.BotOrderSync
+import app.conduit.android.data.BotPortraitStatus
+import app.conduit.android.data.BotWorkFeed
+import app.conduit.android.data.ChatListSections
+import app.conduit.android.data.InstallationId
 import app.conduit.android.data.ProfileSettingsPage
-import app.conduit.android.push.PushPairingClient
 import app.conduit.android.data.SessionsFilter
+import app.conduit.android.data.tr
+import app.conduit.android.data.trf
 import app.conduit.android.net.SocketState
+import app.conduit.android.proto.BotMode
+import app.conduit.android.proto.BotProfile
+import app.conduit.android.proto.ProjectSummary
 import app.conduit.android.proto.SessionSummary
+import app.conduit.android.push.PushPairingClient
+import app.conduit.android.ui.theme.AccentChoice
+import app.conduit.android.ui.theme.AppearanceSettings
+import app.conduit.android.ui.theme.BottomActionMode
+import app.conduit.android.ui.theme.ClampedFontScale
 import app.conduit.android.ui.theme.ConduitBackdrop
+import app.conduit.android.ui.theme.ConduitCapsuleIconButton
 import app.conduit.android.ui.theme.ConduitColors
+import app.conduit.android.ui.theme.ConduitControlCapsule
+import app.conduit.android.ui.theme.ConduitEmptyState
+import app.conduit.android.ui.theme.ConduitGlassControl
+import app.conduit.android.ui.theme.ConduitHairlineDivider
+import app.conduit.android.ui.theme.ConduitMotion
+import app.conduit.android.ui.theme.ConduitRadius
+import app.conduit.android.ui.theme.ConduitReadableWidth
+import app.conduit.android.ui.theme.ConduitSectionHeader
+import app.conduit.android.ui.theme.ConduitSettingsCard
+import app.conduit.android.ui.theme.ConduitSheetHeader
+import app.conduit.android.ui.theme.ConduitSourceCircle
+import app.conduit.android.ui.theme.ConduitSpacing
+import app.conduit.android.ui.theme.ConduitTopBar
+import app.conduit.android.ui.theme.ConduitUnreadDot
+import app.conduit.android.ui.theme.CustomAccentColorPick
+import app.conduit.android.ui.theme.LocalShellBottomChrome
+import app.conduit.android.ui.theme.NeedsYouCountBadge
+import app.conduit.android.ui.theme.NeedsYouDot
+import app.conduit.android.ui.theme.ProfileGlowAssignment
+import app.conduit.android.ui.theme.ProfileGlowColors
+import app.conduit.android.ui.theme.ProfileGlowRgb
+import app.conduit.android.ui.theme.ReadableContentWidth
+import app.conduit.android.ui.theme.SettingsBadgeRow
+import app.conduit.android.ui.theme.SettingsBottomClearance
+import app.conduit.android.ui.theme.SettingsNoticeBanner
+import app.conduit.android.ui.theme.SettingsStatusPill
+import app.conduit.android.ui.theme.SettingsSubpageScaffold
+import app.conduit.android.ui.theme.ShellBottomChrome
+import app.conduit.android.ui.theme.V2CapsuleTabBar
+import app.conduit.android.ui.theme.V2Tab
+import app.conduit.android.ui.theme.conduitSoftEdgeFade
+import app.conduit.android.ui.theme.rememberReduceMotion
+import app.conduit.android.update.AppRelease
+import app.conduit.android.update.AppUpdateController
+import app.conduit.android.update.UpdateState
+import app.conduit.android.update.hasPendingUpdate
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
+/** Local UI refinement over [SessionsFilter] for Pinned and Unread slices without altering the ViewModel. */
+private enum class LocalChatFilter(private val labelEn: String) {
+    None(""),
+    Pinned("Pinned"),
+    Unread("Needs you"),
+    ;
+
+    val label: String get() = tr(labelEn)
+}
+
 /**
- * Sessions list, copied from iOS V2: the profile strip and its trailing
- * capsule of controls (`V2TopBar.swift:17-117`), the search field, the day
- * sections (`V2ChatsView.swift:2491`), the row (`V2SessionRow.swift:190-300`)
- * and the four tabs with the gold voice circle (`V2Shell.swift:1314`).
+ * Main V2 App Shell, Chats tab (`V2ChatsView`), and Settings Hub (`SettingsHome`),
+ * built on floating glass chrome (`ShellBottomChrome`, `V2CapsuleTabBar`,
+ * `V2ProfileStrip`, `ConduitTopBar`, `ConduitSettingsCard`, `SettingsBadgeRow`).
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -118,46 +243,62 @@ fun SessionsScreen(
     onSignOut: () -> Unit,
     onProjects: () -> Unit = {},
     onPulse: () -> Unit = {},
+    onPulseSettings: () -> Unit = onPulse,
     socketState: SocketState = SocketState.Open,
     dashboardUrl: String = "",
     pushClient: PushPairingClient? = null,
+    appUpdater: AppUpdateController? = null,
     /** A saved dashboard was opened: the app reloads on it. */
     onSwitched: () -> Unit = {},
     /** Add Dashboard: the app goes to an empty sign-in, the open dashboard stays saved. */
     onAddDashboard: () -> Unit = {},
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
-    var selectedTab by rememberSaveable { mutableStateOf(0) }
-    var searchQuery by remember { mutableStateOf("") }
+    val stateHolder = rememberSaveableStateHolder()
+    var selectedTabToken by rememberSaveable { mutableStateOf(V2Tab.BOTS.token) }
+    val selectedTab = V2Tab.fromToken(selectedTabToken) ?: V2Tab.BOTS
+
+    var searchQuery by rememberSaveable { mutableStateOf("") }
+    var searchExpanded by rememberSaveable { mutableStateOf(false) }
+    var localFilterName by rememberSaveable { mutableStateOf(LocalChatFilter.None.name) }
+    val localFilter = LocalChatFilter.entries.firstOrNull { it.name == localFilterName } ?: LocalChatFilter.None
+
     var profileSheetOpen by remember { mutableStateOf(false) }
-    // The Chats list's open/closed sections are kept on this phone, as iOS
-    // keeps them in UserDefaults (ChatListSections), so a relaunch opens as
-    // the last one closed; a first launch closes Last 7 days and Older.
+    var needsYouSheetOpen by remember { mutableStateOf(false) }
     val prefsContext = LocalContext.current.applicationContext
     val collapsedSections = remember { mutableStateOf(ChatListSections.load(prefsContext)) }
     val profileSheetState = rememberModalBottomSheetState()
+    val needsYouSheetState = rememberModalBottomSheetState()
 
-    // Chat management (Plan 2, task 2.2)
+    // Chat management dialogs
     var renameTarget by remember { mutableStateOf<SessionSummary?>(null) }
     var deleteTarget by remember { mutableStateOf<SessionSummary?>(null) }
     var reorderOpen by remember { mutableStateOf(false) }
-    // The Settings rows that open a config-driven page (Chat, Memory & delegation, …).
-    var openSettingsPage by rememberSaveable { mutableStateOf<ProfileSettingsPage?>(null) }
 
+    // Settings & shell sub-screens
+    var openSettingsPage by rememberSaveable { mutableStateOf<ProfileSettingsPage?>(null) }
     var openNotifications by rememberSaveable { mutableStateOf(false) }
-    // Settings pages that are not config-driven: "help", "connection", "dashboards", "skills", "appearance", "setup", "calls".
     var openInfoPage by rememberSaveable { mutableStateOf<String?>(null) }
     var openVoice by rememberSaveable { mutableStateOf(false) }
-    var biometricOn by remember { mutableStateOf(viewModel.requiresBiometric()) }
     var openGroups by rememberSaveable { mutableStateOf(false) }
-    // Bots tab: New Bot / Edit Bot and Reorder Bots (their ViewModel is the Bots tab's).
+    var openWorkspace by rememberSaveable { mutableStateOf(false) }
+    var workspaceInitialPath by rememberSaveable { mutableStateOf<String?>(null) }
+    var openArtifacts by rememberSaveable { mutableStateOf(false) }
+    var openScheduledJobs by rememberSaveable { mutableStateOf(false) }
+    var openAppLanguage by rememberSaveable { mutableStateOf(false) }
+    var biometricOn by remember { mutableStateOf(viewModel.requiresBiometric()) }
+    val updateState by (appUpdater?.state?.collectAsStateWithLifecycle() ?: remember { mutableStateOf<UpdateState>(UpdateState.Idle) })
+    val hasAvailableUpdate by (appUpdater?.hasAvailableUpdate?.collectAsStateWithLifecycle() ?: remember { mutableStateOf(false) })
+
+    // Bots tab editors & modals
     var botEditor by remember { mutableStateOf<BotEditorTarget?>(null) }
     var botReorderOpen by remember { mutableStateOf(false) }
-    var screenBot by remember { mutableStateOf<app.conduit.android.proto.BotProfile?>(null) }
-    var holdsBot by remember { mutableStateOf<app.conduit.android.proto.BotProfile?>(null) }
+    var screenBot by remember { mutableStateOf<BotProfile?>(null) }
+    var holdsBot by remember { mutableStateOf<BotProfile?>(null) }
     var botNotice by remember { mutableStateOf<String?>(null) }
+
     val botContext = LocalContext.current
-    val botsVm: BotsViewModel = androidx.lifecycle.viewmodel.compose.viewModel(
+    val botsVm: BotsViewModel = viewModel(
         key = "bots",
         factory = viewModelFactory {
             initializer {
@@ -165,14 +306,13 @@ fun SessionsScreen(
                 BotsViewModel(
                     connection,
                     DeviceBotOrderStore(botContext),
-                    // The bots' order is shared with the host as `bots.order` (iOS synced preferences).
                     orderSync = BotOrderSync(
                         request = { method, path, body ->
                             val profile = connection.savedCredentials()?.profile ?: "default"
                             app.connection.dashboardPluginRequest(method, path, profile, emptyList(), body)
                         },
                         installationId = { InstallationId.of(botContext) },
-                        deviceName = android.os.Build.MODEL.orEmpty(),
+                        deviceName = Build.MODEL.orEmpty(),
                     ),
                     orderLedger = DeviceBotOrderLedger(botContext),
                     categoryStore = DeviceBotCategoryStore(botContext),
@@ -182,11 +322,10 @@ fun SessionsScreen(
                             app.connection.dashboardPluginRequest(method, path, profile, emptyList(), body)
                         },
                         installationId = { InstallationId.of(botContext) },
-                        deviceName = android.os.Build.MODEL.orEmpty(),
+                        deviceName = Build.MODEL.orEmpty(),
                         key = BotCategoryOps.SYNC_KEY,
                     ),
                     categoryLedger = DeviceBotCategoryLedger(botContext),
-                    // Each bot's workstreams feed its status pill.
                     workFeed = { bot ->
                         app.connection.dashboardPluginRequest("GET", BotWorkFeed.PATH, bot, emptyList(), null)
                     },
@@ -194,6 +333,98 @@ fun SessionsScreen(
             }
         },
     )
+
+    val botsState by botsVm.state.collectAsStateWithLifecycle()
+    val profilePictures = rememberBotPictures { name -> connection.botAvatar(name) }
+    val botsByName = remember(botsState.roster) { botsState.roster.associateBy { it.name } }
+    val stripProfiles = remember(state.profiles, state.currentProfile, botsState.order.names) {
+        orderProfilesForStrip(
+            profiles = state.profiles.ifEmpty { listOf(state.currentProfile) },
+            customOrder = botsState.order.names,
+        )
+    }
+    val activeBot = botsByName[state.currentProfile]
+        ?: if (BotMode.isDefaultProfile(state.currentProfile)) {
+            botsState.roster.firstOrNull { it.isDefault || BotMode.isDefaultProfile(it.name) }
+        } else {
+            null
+        }
+    val activePicture = botsState.pictures[state.currentProfile]
+        ?: profilePictures.pictures[state.currentProfile]
+        ?: activeBot?.let { botsState.pictures[it.name] ?: profilePictures.pictures[it.name] }
+    val activeDashboardName = viewModel.savedDashboards()
+        .firstOrNull { it.id == viewModel.activeDashboardId() }
+        ?.displayName
+        .orEmpty()
+
+    // Inline Projects shelf for V2ChatsView: cached per profile & debounced so rapid profile
+    // switches do not flood `projects.tree` RPCs.
+    val projectsByProfile = remember(dashboardUrl) { mutableStateMapOf<String, List<ProjectSummary>>() }
+    val projects = projectsByProfile[state.currentProfile].orEmpty()
+    LaunchedEffect(state.currentProfile, socketState) {
+        if (socketState != SocketState.Open) return@LaunchedEffect
+        val targetProfile = state.currentProfile
+        if (projectsByProfile.containsKey(targetProfile)) return@LaunchedEffect
+        delay(180L)
+        val fetched = try {
+            connection.projects(targetProfile).filterNot { it.isHome }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            null
+        }
+        if (fetched != null) {
+            projectsByProfile[targetProfile] = fetched
+        }
+    }
+
+    val activeAvatarGlow by produceState<ProfileGlowRgb?>(
+        initialValue = null,
+        key1 = state.currentProfile,
+        key2 = activePicture,
+    ) {
+        val img = activePicture
+        value = if (img == null) {
+            null
+        } else {
+            withContext(Dispatchers.Default) {
+                runCatching {
+                    ProfileGlowColors.extractPalette(img.asAndroidBitmap()).firstOrNull()
+                }.getOrNull()
+            }
+        }
+    }
+    val botGlowHex = remember(activeBot) {
+        val raw = if (activeBot != null && !activeBot.isDefault && !BotMode.isDefaultProfile(activeBot.name)) {
+            activeBot.shownColor
+        } else {
+            activeBot?.appearanceColor
+        }
+        raw?.let { css ->
+            botColorOf(css)?.let { color ->
+                ProfileGlowRgb(color.red.toDouble(), color.green.toDouble(), color.blue.toDouble()).hex
+            } ?: css
+        }
+    }
+    val backdropGlowTint = ProfileGlowAssignment.resolveGlowColor(
+        pickedHex = null,
+        assignedFromAvatar = activeAvatarGlow,
+        botColorHex = botGlowHex,
+        fallbackAccent = ConduitColors.Accent,
+    )
+
+    // Needs-you aggregate across bots + unread chats in the active profile.
+    val needsYouBots = remember(botsState.statuses) {
+        botsState.statuses.entries.mapNotNull { (profile, status) ->
+            (status as? BotPortraitStatus.NeedsYou)?.takeIf { it.count > 0 }?.let { profile to it.count }
+        }
+    }
+    val unreadSessions = remember(state.sessions) {
+        state.sessions.filter { it.unread == true }
+    }
+    val totalNeedsYou = remember(needsYouBots, unreadSessions) {
+        needsYouBots.sumOf { it.second } + unreadSessions.size
+    }
 
     fun perform(session: SessionSummary, action: SessionAction) {
         when (action) {
@@ -207,264 +438,591 @@ fun SessionsScreen(
         }
     }
 
-    ConduitBackdrop {
+    val openPage = openSettingsPage
+    val editor = botEditor
+    val hasSubscreen = editor != null ||
+        botReorderOpen ||
+        openGroups ||
+        openVoice ||
+        (openNotifications && pushClient != null) ||
+        openWorkspace ||
+        openArtifacts ||
+        openScheduledJobs ||
+        openAppLanguage ||
+        openInfoPage != null ||
+        openPage != null
+
+    // Return to default Bots tab when pressing Back from another root tab.
+    BackHandler(enabled = !hasSubscreen && selectedTab != V2Tab.BOTS) {
+        selectedTabToken = V2Tab.BOTS.token
+    }
+
+    // Dynamic trailing 56.dp action button following the V2 shell rule:
+    // Voice on Bots/Settings/Pulse/Artifacts/Tasks, or New Chat when user switches to New Chat mode.
+    val actionMode = when (selectedTab) {
+        V2Tab.CHATS -> BottomActionMode.NEW_CHAT
+        else -> BottomActionMode.VOICE
+    }
+
+    ConduitBackdrop(drifts = true, glowTint = backdropGlowTint) {
         Box(modifier = Modifier.fillMaxSize()) {
-            val openPage = openSettingsPage
-            val editor = botEditor
-            if (editor != null) {
-                BotEditorScreen(
-                    viewModel = botsVm,
-                    connection = connection,
-                    target = editor,
-                    onClose = { notice ->
-                        botEditor = null
-                        botNotice = notice
-                    },
-                    onOpenChat = onOpenChat,
-                )
-            } else if (botReorderOpen) {
-                BotReorderScreen(viewModel = botsVm, onBack = { botReorderOpen = false })
-            } else if (openGroups) {
-                GroupChatsScreen(connection = connection, onBack = { openGroups = false })
-            } else if (openVoice) {
-                VoiceSettingsScreen(onBack = { openVoice = false })
-            } else if (openNotifications && pushClient != null) {
-                PairingScreen(
-                    pairing = pushClient,
-                    profile = state.currentProfile,
-                    onBack = { openNotifications = false },
-                )
-            } else if (openInfoPage == "help") {
-                HelpPrivacyScreen(
-                    profileName = profileDisplayName(state.currentProfile),
-                    onDeleteSavedChats = viewModel::deleteSavedChats,
-                    onBack = { openInfoPage = null },
-                )
-            } else if (openInfoPage == "connection") {
-                ConnectionSettingsScreen(
-                    server = dashboardUrl,
-                    socketState = socketState,
-                    onReconnect = { connection.savedCredentials()?.let { connection.resumeSaved(it) } },
-                    onSignOut = { openInfoPage = null; onSignOut() },
-                    onBack = { openInfoPage = null },
-                    useBiometrics = if (BiometricAuth.isAvailable(botContext)) biometricOn else null,
-                    onUseBiometrics = { biometricOn = it; viewModel.setRequireBiometric(it) },
-                    cfClientId = connection.savedCredentials()?.cfClientId.orEmpty(),
-                    cfHasSecret = connection.savedCredentials()?.cfClientSecret.orEmpty().isNotEmpty(),
-                    onSaveCloudflareAccess = { id, secret -> viewModel.setCloudflareAccess(id, secret) },
-                    onClearCloudflareAccess = { viewModel.clearCloudflareAccess() },
-                )
-            } else if (openInfoPage == "calls") {
-                CallsSettingsScreen(connection = connection, onBack = { openInfoPage = null })
-            } else if (openInfoPage == "health") {
-                HealthSettingsScreen(onBack = { openInfoPage = null })
-            } else if (openInfoPage == "location") {
-                LocationSettingsScreen(onBack = { openInfoPage = null })
-            } else if (openInfoPage == "skills") {
-                CapabilitiesScreen(connection = connection, onBack = { openInfoPage = null })
-            } else if (openInfoPage == "directory") {
-                BotDirectorySettingsScreen(connection = connection, onBack = { openInfoPage = null })
-            } else if (openInfoPage == "appearance") {
-                AppearanceSettingsScreen(onBack = { openInfoPage = null })
-            } else if (openInfoPage == "setup") {
-                ConnectionSetupScreen(
-                    connection = connection,
-                    dashboardUrl = dashboardUrl,
-                    socketState = socketState,
-                    onChangeConnection = { openInfoPage = null; onSignOut() },
-                    onBack = { openInfoPage = null },
-                )
-            } else if (openInfoPage == "dashboards") {
-                val appLock = (botContext.applicationContext as app.conduit.android.ConduitApp).appLock
-                val dashboardScope = rememberCoroutineScope()
-                var dashboardsVersion by remember { mutableStateOf(0) }
-                dashboardsVersion.let {
-                    SavedDashboardsScreen(
-                        dashboards = viewModel.savedDashboards(),
-                        activeId = viewModel.activeDashboardId(),
-                        socketState = socketState,
-                        onSwitch = { entry ->
-                            dashboardScope.launch {
-                                // A sign-in behind biometrics asks first, as iOS does on a switch
-                                // (one unlock holds for the rest of the launch).
-                                val guarded = entry.credentials()
-                                if (appLock.needsUnlock(guarded)) {
-                                    val activity = botContext.findFragmentActivity() ?: return@launch
-                                    if (!BiometricAuth.authenticate(activity, tr("Unlock Conduit"))) return@launch
-                                    appLock.unlocked()
-                                }
-                                openInfoPage = null
-                                if (viewModel.switchDashboard(entry.id)) onSwitched() else onAddDashboard()
+            when {
+                editor != null -> {
+                    BackHandler { botEditor = null }
+                    BotEditorScreen(
+                        viewModel = botsVm,
+                        connection = connection,
+                        target = editor,
+                        onClose = { notice ->
+                            botEditor = null
+                            botNotice = notice
+                        },
+                        onOpenChat = onOpenChat,
+                    )
+                }
+                botReorderOpen -> {
+                    BackHandler { botReorderOpen = false }
+                    BotReorderScreen(viewModel = botsVm, onBack = { botReorderOpen = false })
+                }
+                openGroups -> {
+                    GroupChatsScreen(connection = connection, onBack = { openGroups = false })
+                }
+                openVoice -> {
+                    BackHandler { openVoice = false }
+                    VoiceSettingsScreen(onBack = { openVoice = false })
+                }
+                openNotifications && pushClient != null -> {
+                    BackHandler { openNotifications = false }
+                    PairingScreen(
+                        pairing = pushClient,
+                        profile = state.currentProfile,
+                        onBack = { openNotifications = false },
+                    )
+                }
+                openWorkspace -> {
+                    BackHandler { openWorkspace = false; workspaceInitialPath = null }
+                    WorkspaceScreen(
+                        connection = connection,
+                        profile = state.currentProfile,
+                        initialPath = workspaceInitialPath,
+                        onBack = { openWorkspace = false; workspaceInitialPath = null },
+                        onOpenArtifacts = {
+                            openWorkspace = false
+                            workspaceInitialPath = null
+                            if (selectedTab != V2Tab.ARTIFACTS) {
+                                openArtifacts = true
                             }
                         },
-                        onRename = { id, name -> viewModel.renameDashboard(id, name); dashboardsVersion++ },
-                        onRemove = { entry ->
-                            if (viewModel.removeSavedDashboard(entry.id)) {
-                                openInfoPage = null
-                                onSignOut()
-                            } else {
-                                dashboardsVersion++
-                            }
+                    )
+                }
+                openArtifacts -> {
+                    BackHandler { openArtifacts = false }
+                    ArtifactsScreen(
+                        connection = connection,
+                        profile = state.currentProfile,
+                        sessionIds = emptyList(),
+                        chatFolder = null,
+                        onBack = { openArtifacts = false },
+                        onOpenFolder = { path ->
+                            workspaceInitialPath = path
+                            openArtifacts = false
+                            openWorkspace = true
                         },
-                        onAdd = {
-                            openInfoPage = null
-                            viewModel.addDashboard()
-                            onAddDashboard()
-                        },
+                        chatScoped = false,
+                    )
+                }
+                openScheduledJobs -> {
+                    BackHandler { openScheduledJobs = false }
+                    Column(modifier = Modifier.fillMaxSize()) {
+                        ConduitTopBar(
+                            title = tr("Scheduled Jobs"),
+                            subtitle = profileDisplayName(state.currentProfile, botsByName),
+                            onBack = { openScheduledJobs = false },
+                        )
+                        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                            ScheduledJobsScreen(connection = connection)
+                        }
+                    }
+                }
+                openAppLanguage -> {
+                    BackHandler { openAppLanguage = false }
+                    AppLanguageSubpage(onBack = { openAppLanguage = false })
+                }
+                openInfoPage == "help" -> {
+                    BackHandler { openInfoPage = null }
+                    HelpPrivacyScreen(
+                        profileName = profileDisplayName(state.currentProfile, botsByName),
+                        onDeleteSavedChats = viewModel::deleteSavedChats,
                         onBack = { openInfoPage = null },
                     )
                 }
-            } else if (openPage != null) {
-                ProfileSettingsScreen(
-                    connection = connection,
-                    page = openPage,
-                    onBack = { openSettingsPage = null },
-                )
-            } else {
-                Column(modifier = Modifier.fillMaxSize()) {
-                    when (selectedTab) {
-                        0 -> ChatsHeader(
-                            profile = state.currentProfile,
-                            onProfile = { profileSheetOpen = true },
-                            filter = state.filter,
-                            onFilter = viewModel::setFilter,
-                            onNewChat = onNewChat,
-                            onProjects = onProjects,
-                            onPulse = onPulse,
-                        )
-                        3 -> SettingsHeader(
-                            profile = state.currentProfile,
-                            onProfile = { profileSheetOpen = true },
-                        )
-                        else -> SimpleHeader(title = tabTitle(selectedTab))
-                    }
-
-                    Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                        when (selectedTab) {
-                            0 -> ChatsTab(
-                                state = state,
-                                searchQuery = searchQuery,
-                                onSearch = { searchQuery = it },
-                                collapsedSections = collapsedSections.value,
-                                onToggleSection = { key ->
-                                    val next = collapseToggle(collapsedSections.value, key)
-                                    collapsedSections.value = next
-                                    ChatListSections.save(prefsContext, next)
-                                },
-                                onOpenChat = onOpenChat,
-                                onAction = ::perform,
-                                onRefresh = viewModel::refresh,
-                                onClearError = viewModel::clearError,
-                            )
-                            1 -> TasksScreen(connection)
-                            2 -> {
-                                androidx.compose.runtime.LaunchedEffect(botNotice) {
-                                    botNotice?.let { botsVm.showNotice(it); botNotice = null }
+                openInfoPage == "connection" -> {
+                    BackHandler { openInfoPage = null }
+                    ConnectionSettingsScreen(
+                        server = dashboardUrl,
+                        socketState = socketState,
+                        onReconnect = { connection.savedCredentials()?.let { connection.resumeSaved(it) } },
+                        onSignOut = { openInfoPage = null; onSignOut() },
+                        onBack = { openInfoPage = null },
+                        useBiometrics = if (BiometricAuth.isAvailable(botContext)) biometricOn else null,
+                        onUseBiometrics = { biometricOn = it; viewModel.setRequireBiometric(it) },
+                        cfClientId = connection.savedCredentials()?.cfClientId.orEmpty(),
+                        cfHasSecret = connection.savedCredentials()?.cfClientSecret.orEmpty().isNotEmpty(),
+                        onSaveCloudflareAccess = { id, secret -> viewModel.setCloudflareAccess(id, secret) },
+                        onClearCloudflareAccess = { viewModel.clearCloudflareAccess() },
+                    )
+                }
+                openInfoPage == "calls" -> {
+                    BackHandler { openInfoPage = null }
+                    CallsSettingsScreen(connection = connection, onBack = { openInfoPage = null })
+                }
+                openInfoPage == "health" -> {
+                    BackHandler { openInfoPage = null }
+                    HealthSettingsScreen(onBack = { openInfoPage = null })
+                }
+                openInfoPage == "location" -> {
+                    BackHandler { openInfoPage = null }
+                    LocationSettingsScreen(onBack = { openInfoPage = null })
+                }
+                openInfoPage == "skills" -> {
+                    BackHandler { openInfoPage = null }
+                    CapabilitiesScreen(connection = connection, onBack = { openInfoPage = null })
+                }
+                openInfoPage == "directory" -> {
+                    BackHandler { openInfoPage = null }
+                    BotDirectorySettingsScreen(connection = connection, onBack = { openInfoPage = null })
+                }
+                openInfoPage == "appearance" -> {
+                    BackHandler { openInfoPage = null }
+                    AppearanceSettingsScreen(onBack = { openInfoPage = null })
+                }
+                openInfoPage == "updates" && appUpdater != null -> {
+                    BackHandler { openInfoPage = null }
+                    UpdatesSettingsScreen(
+                        controller = appUpdater,
+                        onBack = { openInfoPage = null },
+                    )
+                }
+                openInfoPage == "setup" -> {
+                    BackHandler { openInfoPage = null }
+                    ConnectionSetupScreen(
+                        connection = connection,
+                        dashboardUrl = dashboardUrl,
+                        socketState = socketState,
+                        onChangeConnection = { openInfoPage = null; onSignOut() },
+                        onBack = { openInfoPage = null },
+                    )
+                }
+                openInfoPage == "dashboards" -> {
+                    BackHandler { openInfoPage = null }
+                    val appLock = (botContext.applicationContext as ConduitApp).appLock
+                    val dashboardScope = rememberCoroutineScope()
+                    var dashboardsVersion by remember { mutableIntStateOf(0) }
+                    dashboardsVersion.let {
+                        SavedDashboardsScreen(
+                            dashboards = viewModel.savedDashboards(),
+                            activeId = viewModel.activeDashboardId(),
+                            socketState = socketState,
+                            onSwitch = { entry ->
+                                dashboardScope.launch {
+                                    val guarded = entry.credentials()
+                                    if (appLock.needsUnlock(guarded)) {
+                                        val activity = botContext.findFragmentActivity() ?: return@launch
+                                        if (!BiometricAuth.authenticate(activity, tr("Unlock Conduit"))) return@launch
+                                        appLock.unlocked()
+                                    }
+                                    openInfoPage = null
+                                    if (viewModel.switchDashboard(entry.id)) onSwitched() else onAddDashboard()
                                 }
-                                BotsScreen(
-                                    viewModel = botsVm,
-                                    onOpenChat = onOpenChat,
-                                    onOpenGroups = { openGroups = true },
-                                    onNewBot = { botEditor = BotEditorTarget.New },
-                                    onEditBot = { botEditor = BotEditorTarget.Edit(it.name) },
-                                    onReorder = { botReorderOpen = true },
-                                    onDirectory = { holdsBot = it },
-                                    onScreen = { screenBot = it },
-                                )
-                                screenBot?.let { bot ->
-                                    androidx.compose.ui.window.Dialog(
-                                        onDismissRequest = { screenBot = null },
-                                        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
-                                    ) {
-                                        Box(Modifier.fillMaxSize().background(ConduitColors.Background)) {
-                                            BotScreenScreen(connection, bot, onBack = { screenBot = null })
+                            },
+                            onRename = { id, name -> viewModel.renameDashboard(id, name); dashboardsVersion++ },
+                            onRemove = { entry ->
+                                if (viewModel.removeSavedDashboard(entry.id)) {
+                                    openInfoPage = null
+                                    onSignOut()
+                                } else {
+                                    dashboardsVersion++
+                                }
+                            },
+                            onAdd = {
+                                openInfoPage = null
+                                viewModel.addDashboard()
+                                onAddDashboard()
+                            },
+                            onBack = { openInfoPage = null },
+                        )
+                    }
+                }
+                openPage != null -> {
+                    BackHandler { openSettingsPage = null }
+                    ProfileSettingsScreen(
+                        connection = connection,
+                        page = openPage,
+                        onBack = { openSettingsPage = null },
+                    )
+                }
+                else -> {
+                    ShellBottomChrome(
+                        visible = true,
+                        bar = {
+                            V2CapsuleTabBar(
+                                tabs = V2Tab.standardOrder,
+                                selected = selectedTab,
+                                actionMode = actionMode,
+                                settingsHasUpdate = hasAvailableUpdate,
+                                onSelect = { tab -> selectedTabToken = tab.token },
+                                onAction = {
+                                    when (actionMode) {
+                                        BottomActionMode.NEW_CHAT -> onNewChat()
+                                        BottomActionMode.VOICE,
+                                        BottomActionMode.RESUME_CALL,
+                                        -> {
+                                            VoiceLaunch.request()
+                                            onNewChat()
                                         }
                                     }
+                                },
+                            )
+                        },
+                    ) {
+                        stateHolder.SaveableStateProvider(selectedTab.token) {
+                            when (selectedTab) {
+                                V2Tab.BOTS -> {
+                                    LaunchedEffect(botNotice) {
+                                        botNotice?.let { botsVm.showNotice(it); botNotice = null }
+                                    }
+                                    BotsScreen(
+                                        viewModel = botsVm,
+                                        onOpenChat = onOpenChat,
+                                        onOpenGroups = { openGroups = true },
+                                        onNewBot = { botEditor = BotEditorTarget.New },
+                                        onEditBot = { botEditor = BotEditorTarget.Edit(it.name) },
+                                        onReorder = { botReorderOpen = true },
+                                        onDirectory = { holdsBot = it },
+                                        onScreen = { screenBot = it },
+                                        onOpenPulse = onPulse,
+                                        onOpenArtifacts = { openArtifacts = true },
+                                    )
+                                    screenBot?.let { bot ->
+                                        Dialog(
+                                            onDismissRequest = { screenBot = null },
+                                            properties = DialogProperties(
+                                                usePlatformDefaultWidth = false,
+                                                decorFitsSystemWindows = false,
+                                            ),
+                                        ) {
+                                            Box(Modifier.fillMaxSize().background(ConduitColors.Background)) {
+                                                BotScreenScreen(connection, bot, onBack = { screenBot = null })
+                                            }
+                                        }
+                                    }
+                                    holdsBot?.let { bot ->
+                                        BotHoldsSheet(
+                                            connection = connection,
+                                            profile = bot.name,
+                                            botName = bot.displayLabel,
+                                            onDismiss = { holdsBot = null },
+                                        )
+                                    }
                                 }
-                                holdsBot?.let { bot ->
-                                    BotHoldsSheet(
+
+                                V2Tab.CHATS -> {
+                                    Box(modifier = Modifier.fillMaxSize()) {
+                                        V2ChatsTab(
+                                            state = state,
+                                            stripProfiles = stripProfiles,
+                                            botsByName = botsByName,
+                                            botStatuses = botsState.statuses,
+                                            botPictures = botsState.pictures,
+                                            profilePictures = profilePictures,
+                                            projects = projects,
+                                            searchQuery = searchQuery,
+                                            searchExpanded = searchExpanded,
+                                            localFilter = localFilter,
+                                            needsYouCount = totalNeedsYou,
+                                            collapsedSections = collapsedSections.value,
+                                            onPickProfile = { profile ->
+                                                if (profile == state.currentProfile) {
+                                                    profileSheetOpen = true
+                                                } else {
+                                                    viewModel.switchProfile(profile)
+                                                }
+                                            },
+                                            onOpenProfiles = { profileSheetOpen = true },
+                                            onOpenDashboards = { openInfoPage = "dashboards" },
+                                            onSelectFilter = { filter, local ->
+                                                viewModel.setFilter(filter)
+                                                localFilterName = local.name
+                                            },
+                                            onToggleSearch = {
+                                                searchExpanded = !searchExpanded
+                                                if (!searchExpanded) searchQuery = ""
+                                            },
+                                            onSearchChange = { searchQuery = it },
+                                            onOpenNeedsYou = { needsYouSheetOpen = true },
+                                            onOpenGroups = { openGroups = true },
+                                            onNewChat = onNewChat,
+                                            onPulse = onPulse,
+                                            onProjects = onProjects,
+                                            onOpenCapabilities = { openInfoPage = "skills" },
+                                            onOpenWorkspace = { openWorkspace = true },
+                                            onOpenArtifacts = { openArtifacts = true },
+                                            onOpenScheduledJobs = { openScheduledJobs = true },
+                                            onOpenReorderPinned = { reorderOpen = true },
+                                            onToggleSection = { key ->
+                                                val next = collapseToggle(collapsedSections.value, key)
+                                                collapsedSections.value = next
+                                                ChatListSections.save(prefsContext, next)
+                                            },
+                                            onOpenChat = onOpenChat,
+                                            onAction = ::perform,
+                                            onRefresh = viewModel::refresh,
+                                            onClearError = viewModel::clearError,
+                                        )
+                                        ChatListUpdatingPill(isUpdating = showsChatListUpdating(state, socketState))
+                                    }
+                                }
+
+                                V2Tab.TASKS -> {
+                                    TasksScreen(connection)
+                                }
+
+                                V2Tab.PULSE -> {
+                                    PulseScreen(
                                         connection = connection,
-                                        profile = bot.name,
-                                        botName = bot.displayLabel,
-                                        onDismiss = { holdsBot = null },
+                                        onBack = { selectedTabToken = V2Tab.BOTS.token },
+                                        onOpenChat = onOpenChat,
+                                        onNewChat = onNewChat,
+                                        showBackButton = false,
+                                    )
+                                }
+
+                                V2Tab.ARTIFACTS -> {
+                                    ArtifactsScreen(
+                                        connection = connection,
+                                        profile = state.currentProfile,
+                                        sessionIds = emptyList(),
+                                        chatFolder = null,
+                                        onBack = { selectedTabToken = V2Tab.BOTS.token },
+                                        onOpenFolder = { path ->
+                                            workspaceInitialPath = path
+                                            openWorkspace = true
+                                        },
+                                        chatScoped = false,
+                                    )
+                                }
+
+                                V2Tab.SETTINGS -> {
+                                    SettingsTab(
+                                        state = state,
+                                        botsByName = botsByName,
+                                        dashboardUrl = dashboardUrl,
+                                        activeDashboardName = activeDashboardName,
+                                        connected = socketState == SocketState.Open,
+                                        savedDashboardsCount = viewModel.savedDashboards().size,
+                                        biometricOn = biometricOn,
+                                        notificationsAvailable = pushClient != null,
+                                        updateState = updateState,
+                                        hasAvailableUpdate = hasAvailableUpdate,
+                                        currentVersionName = appUpdater?.currentVersionName.orEmpty(),
+                                        onDownloadUpdate = { release -> appUpdater?.downloadUpdate(release) },
+                                        onInstallUpdate = { appUpdater?.installReadyUpdate() },
+                                        onCancelUpdateDownload = { appUpdater?.cancelDownload() },
+                                        onOpenProfiles = { profileSheetOpen = true },
+                                        onSignOut = onSignOut,
+                                        onOpenPage = { openSettingsPage = it },
+                                        onOpenNotifications = { openNotifications = true },
+                                        onOpenInfo = { openInfoPage = it },
+                                        onOpenVoice = { openVoice = true },
+                                        onOpenPulse = onPulseSettings,
+                                        onOpenProjects = onProjects,
+                                        onOpenWorkspace = { openWorkspace = true },
+                                        onOpenArtifacts = { openArtifacts = true },
+                                        onOpenScheduledJobs = { openScheduledJobs = true },
+                                        onOpenAppLanguage = { openAppLanguage = true },
                                     )
                                 }
                             }
-                            else -> SettingsTab(
-                                state = state,
-                                dashboardUrl = dashboardUrl,
-                                connected = socketState == SocketState.Open,
-                                onOpenProfiles = { profileSheetOpen = true },
-                                onSignOut = onSignOut,
-                                onOpenPage = { openSettingsPage = it },
-                                onOpenNotifications = { openNotifications = true },
-                                onOpenInfo = { openInfoPage = it },
-                                onOpenVoice = { openVoice = true },
-                                onOpenPulse = onPulse,
-                            )
                         }
-                        // Rows that may be out of date say they're being read
-                        // again, as iOS's Chats list does (issue 2706,
-                        // V2ChatsView.swift:708): not a connection banner.
-                        if (selectedTab == 0) {
-                            ChatListUpdatingPill(isUpdating = showsChatListUpdating(state, socketState))
-                        }
+                        ComingSoonHost()
                     }
-
-                    BottomTabBar(
-                        selectedTab = selectedTab,
-                        onSelect = { selectedTab = it },
-                        // iOS opens the voice conversation in the current chat; there is
-                        // none here yet, so it opens in a new one.
-                        onVoice = { VoiceLaunch.request(); onNewChat() },
-                    )
                 }
-                ComingSoonHost()
             }
         }
 
+        // Profiles bottom sheet (accessible from Profile Strip & Settings > Edit Profile)
         if (profileSheetOpen) {
-            // The profiles' pictures: read as Bots Home reads a bot's (iOS
-            // ProfilePickerSheet's `ProfileAvatarView`), with the initials fallback.
-            val profilePictures = rememberBotPictures { name -> connection.botAvatar(name) }
-            var profileBots by remember { mutableStateOf<Map<String, app.conduit.android.proto.BotProfile>>(emptyMap()) }
-            LaunchedEffect(Unit) {
-                profileBots = try {
-                    connection.botRoster()?.bots.orEmpty().associateBy { it.name }
-                } catch (e: kotlinx.coroutines.CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    emptyMap()
+            var profileBots by remember(botsByName) { mutableStateOf(botsByName) }
+            LaunchedEffect(botsByName) {
+                if (botsByName.isNotEmpty()) {
+                    profileBots = botsByName
+                } else {
+                    profileBots = try {
+                        connection.botRoster()?.bots.orEmpty().associateBy { it.name }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        emptyMap()
+                    }
                 }
             }
-            ModalBottomSheet(onDismissRequest = { profileSheetOpen = false }, sheetState = profileSheetState) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Text(tr("Profiles"), color = ConduitColors.TextPrimary, style = MaterialTheme.typography.titleMedium)
+            ModalBottomSheet(
+                onDismissRequest = { profileSheetOpen = false },
+                sheetState = profileSheetState,
+                shape = RoundedCornerShape(topStart = ConduitRadius.Sheet, topEnd = ConduitRadius.Sheet),
+            ) {
+                Column(modifier = Modifier.fillMaxWidth().padding(bottom = 24.dp)) {
+                    ConduitSheetHeader(
+                        title = tr("Profiles"),
+                        subtitle = tr("Switch active Hermes profile"),
+                        onDismiss = { profileSheetOpen = false },
+                    )
                     Spacer(Modifier.height(8.dp))
-                    state.profiles.forEach { profile ->
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = if (profile == state.currentProfile) ConduitColors.Accent.copy(alpha = 0.15f) else ConduitColors.Surface,
-                            modifier = Modifier.fillMaxWidth().clickable {
-                                profileSheetOpen = false
-                                viewModel.switchProfile(profile)
-                            }.padding(vertical = 4.dp),
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.padding(12.dp),
-                            ) {
-                                val bot = profileBots[profile]
-                                if (bot != null) {
-                                    BotPictureFace(bot, size = 32.dp, pictures = profilePictures)
-                                } else {
-                                    NamedFace(profile, profileDisplayName(profile), size = 32.dp, pictures = profilePictures)
+                    ConduitSettingsCard(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = ConduitSpacing.ScreenHorizontal),
+                    ) {
+                        Column {
+                            stripProfiles.forEachIndexed { index, profile ->
+                                if (index > 0) ConduitHairlineDivider(insetStart = 60.dp, insetEnd = 14.dp)
+                                val isCurrent = profile == state.currentProfile
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            profileSheetOpen = false
+                                            viewModel.switchProfile(profile)
+                                        }
+                                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                                ) {
+                                    val bot = resolveBotProfile(profile, profileBots)
+                                    val loadedPicture = botsState.pictures[profile]
+                                        ?: profilePictures.pictures[profile]
+                                        ?: bot?.let { botsState.pictures[it.name] ?: profilePictures.pictures[it.name] }
+                                    Box(
+                                        modifier = Modifier
+                                            .size(34.dp)
+                                            .clip(CircleShape)
+                                            .then(
+                                                if (isCurrent) Modifier.border(1.5.dp, ConduitColors.Accent, CircleShape)
+                                                else Modifier,
+                                            ),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        ProfileAvatarContent(
+                                            profile = profile,
+                                            bot = bot,
+                                            picture = loadedPicture,
+                                            pictures = profilePictures,
+                                            size = 34.dp,
+                                        )
+                                    }
+                                    Spacer(Modifier.width(12.dp))
+                                    Text(
+                                        text = profileDisplayName(profile, profileBots),
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Normal,
+                                        color = if (isCurrent) ConduitColors.Accent else ConduitColors.TextPrimary,
+                                        modifier = Modifier.weight(1f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    if (isCurrent) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Check,
+                                            contentDescription = null,
+                                            tint = ConduitColors.Accent,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    }
                                 }
-                                Spacer(Modifier.width(12.dp))
-                                Text(profileDisplayName(profile), color = ConduitColors.TextPrimary)
-                                if (profile == state.currentProfile) {
-                                    Spacer(Modifier.weight(1f))
-                                    Text("✓", color = ConduitColors.Accent)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Needs You modal bottom sheet (from Chats header NotificationsActive control)
+        if (needsYouSheetOpen) {
+            ModalBottomSheet(
+                onDismissRequest = { needsYouSheetOpen = false },
+                sheetState = needsYouSheetState,
+                shape = RoundedCornerShape(topStart = ConduitRadius.Sheet, topEnd = ConduitRadius.Sheet),
+            ) {
+                Column(modifier = Modifier.fillMaxWidth().padding(bottom = 24.dp)) {
+                    ConduitSheetHeader(
+                        title = tr("Needs you"),
+                        subtitle = if (totalNeedsYou > 0) trf("%d waiting", totalNeedsYou) else tr("All caught up"),
+                        onDismiss = { needsYouSheetOpen = false },
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    if (needsYouBots.isEmpty() && unreadSessions.isEmpty()) {
+                        ConduitEmptyState(
+                            icon = Icons.Rounded.NotificationsActive,
+                            title = tr("All caught up"),
+                            description = tr("Nothing is waiting for your approval or reply right now."),
+                        )
+                    } else {
+                        if (needsYouBots.isNotEmpty()) {
+                            ConduitSectionHeader(title = tr("Bots waiting"), count = needsYouBots.size)
+                            ConduitSettingsCard(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = ConduitSpacing.ScreenHorizontal),
+                            ) {
+                                Column {
+                                    needsYouBots.forEachIndexed { index, (profile, count) ->
+                                        if (index > 0) ConduitHairlineDivider(insetStart = 58.dp, insetEnd = 14.dp)
+                                        SettingsBadgeRow(
+                                            title = profileDisplayName(profile, botsByName),
+                                            subtitle = tr("Waiting for your input or approval"),
+                                            icon = Icons.Rounded.Shield,
+                                            iconTint = ConduitColors.Attention,
+                                            statusPill = {
+                                                SettingsStatusPill(
+                                                    label = trf("%d waiting", count),
+                                                    color = ConduitColors.Attention,
+                                                )
+                                            },
+                                            onClick = {
+                                                needsYouSheetOpen = false
+                                                val targetBot = botsByName[profile]
+                                                if (targetBot != null) {
+                                                    botsVm.openChat(targetBot, onOpenChat)
+                                                } else {
+                                                    viewModel.switchProfile(profile)
+                                                }
+                                            },
+                                        )
+                                    }
+                                }
+                            }
+                            Spacer(Modifier.height(8.dp))
+                        }
+                        if (unreadSessions.isNotEmpty()) {
+                            ConduitSectionHeader(title = tr("Unread chats"), count = unreadSessions.size)
+                            ConduitSettingsCard(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = ConduitSpacing.ScreenHorizontal),
+                            ) {
+                                Column {
+                                    unreadSessions.take(8).forEachIndexed { index, session ->
+                                        if (index > 0) ConduitHairlineDivider(insetStart = 58.dp, insetEnd = 14.dp)
+                                        SettingsBadgeRow(
+                                            title = session.title.ifBlank { tr("Untitled chat") },
+                                            subtitle = session.preview?.takeIf { it.isNotBlank() } ?: session.model,
+                                            icon = Icons.Rounded.Forum,
+                                            iconTint = ConduitColors.Accent,
+                                            onClick = {
+                                                needsYouSheetOpen = false
+                                                onOpenChat(session.id, session.profile)
+                                            },
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -474,7 +1032,7 @@ fun SessionsScreen(
         }
     }
 
-    // Rename (iOS RenameSheet.conversation)
+    // Rename dialog
     renameTarget?.let { session ->
         RenameSessionDialog(
             initialTitle = session.title,
@@ -486,7 +1044,7 @@ fun SessionsScreen(
         )
     }
 
-    // Delete confirmation (iOS "Delete conversation?")
+    // Delete confirmation
     deleteTarget?.let { session ->
         DeleteSessionDialog(
             onDismiss = { deleteTarget = null },
@@ -497,6 +1055,7 @@ fun SessionsScreen(
         )
     }
 
+    // Reorder pinned chats sheet
     if (reorderOpen) {
         ReorderPinnedSheet(
             pinned = state.pinnedAll,
@@ -506,313 +1065,397 @@ fun SessionsScreen(
     }
 }
 
-private fun tabTitle(tab: Int): String = when (tab) {
-    1 -> tr("Tasks")
-    2 -> tr("Bots")
-    else -> tr("Settings")
-}
-
-/** A header title for the tabs iOS keeps when no profile strip is needed. */
-@Composable
-private fun SimpleHeader(title: String) {
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .statusBarsPadding()
-            .padding(horizontal = 16.dp, vertical = 8.dp)
-            .height(44.dp),
-        contentAlignment = Alignment.CenterStart,
-    ) {
-        Text(tr(title), color = ConduitColors.TextPrimary, style = MaterialTheme.typography.titleLarge)
-    }
-}
+internal fun profileDisplayName(profile: String): String =
+    profileDisplayName(profile, emptyMap())
 
 /**
- * The Chats bar: the selected profile's glass chip, then the trailing capsule
- * with Folder, grid, Filter and New chat (iOS `V2TopBar` + `V2SessionsBarControls`,
- * V2TopBar.swift:17-117, V2ChatsView.swift:884-960).
+ * Resolves the user-facing display label for [profile] using the loaded [botsByName] roster
+ * (iOS `AppState.profileDisplayName`): prefers the bot's customized `botTitle` / `displayName`
+ * even for `"default"` (e.g. a primary bot named `"photon"`), falling back to `"Hermes"` only
+ * when no custom display name is set.
  */
-@Composable
-private fun ChatsHeader(
+internal fun profileDisplayName(
     profile: String,
-    onProfile: () -> Unit,
-    filter: SessionsFilter,
-    onFilter: (SessionsFilter) -> Unit,
-    onNewChat: () -> Unit,
-    onProjects: () -> Unit,
-    onPulse: () -> Unit,
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .statusBarsPadding()
-            .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 8.dp)
-            .heightIn(min = 52.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        ProfileChip(profile = profile, onProfile = onProfile)
-        Spacer(Modifier.weight(1f))
-        Surface(
-            shape = RoundedCornerShape(22.dp),
-            color = ConduitColors.Surface.copy(alpha = 0.78f),
-            border = androidx.compose.foundation.BorderStroke(1.dp, ConduitColors.overlay(0.16f)),
+    botsByName: Map<String, BotProfile>,
+): String {
+    val trimmed = profile.trim()
+    val isMain = trimmed.isEmpty() || trimmed.equals("default", ignoreCase = true)
+    val bot = resolveBotProfile(trimmed, botsByName)
+    if (bot != null) {
+        val title = bot.botTitle?.trim().orEmpty()
+        if (title.isNotEmpty() && !title.equals("default", ignoreCase = true)) {
+            return title
+        }
+        val shown = bot.displayName.trim()
+        if (
+            shown.isNotEmpty() &&
+            !shown.equals(bot.name, ignoreCase = true) &&
+            !shown.equals("default", ignoreCase = true)
         ) {
-            Row(modifier = Modifier.padding(horizontal = 2.dp)) {
-                // iOS `V2ChatsView.trailingControls` (V2ChatsView.swift:910-921): the
-                // folder button shows Projects, where it lists every project's chats.
-                // Pulse is its own tab on iOS (V2TabLayout); here the Chats bar's capsule carries it.
-                HeaderIconButton(ConduitIcons.Waveform, tr("Pulse"), onClick = onPulse)
-                HeaderIconButton(ConduitIcons.Folder, tr("Browse projects"), onClick = onProjects)
-                HeaderFilterButton(filter = filter, onFilter = onFilter)
-                HeaderIconButton(ConduitIcons.Compose, tr("New chat"), onClick = onNewChat)
-            }
+            return shown
+        }
+        if (isMain && !BotMode.isDefaultProfile(bot.name) && bot.name.isNotBlank()) {
+            return bot.name
         }
     }
-}
-
-internal fun profileDisplayName(profile: String): String {
-    val trimmed = profile.trim()
-    return if (trimmed.isEmpty() || trimmed.equals("default", true)) {
+    return if (isMain) {
         "Hermes"
     } else {
         trimmed.replaceFirstChar { it.uppercase() }
     }
 }
 
-/** The Settings tab's bar: the profile chip alone (iOS `V2SettingsTab` → `V2TopBar()`). */
-@Composable
-private fun SettingsHeader(profile: String, onProfile: () -> Unit) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .statusBarsPadding()
-            .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 8.dp)
-            .heightIn(min = 52.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        ProfileChip(profile = profile, onProfile = onProfile)
+private fun resolveBotProfile(
+    profile: String,
+    botsByName: Map<String, BotProfile>,
+): BotProfile? {
+    if (botsByName.isEmpty()) return null
+    val trimmed = profile.trim()
+    botsByName[trimmed]?.let { return it }
+    val isMain = trimmed.isEmpty() || trimmed.equals("default", ignoreCase = true)
+    if (isMain) {
+        botsByName["default"]?.let { return it }
+        botsByName.values.firstOrNull { it.isDefault || BotMode.isDefaultProfile(it.name) }?.let { return it }
     }
+    return botsByName.values.firstOrNull { it.name.equals(trimmed, ignoreCase = true) }
 }
 
-/** The selected profile's glass chip: 34 pt face, its name, 3/12 pt padding. */
-@Composable
-private fun ProfileChip(profile: String, onProfile: () -> Unit) {
-    Row(
-        modifier = Modifier
-            .background(ConduitColors.Surface.copy(alpha = 0.78f), RoundedCornerShape(22.dp))
-            .border(1.dp, ConduitColors.overlay(0.16f), RoundedCornerShape(22.dp))
-            .clickable(onClick = onProfile)
-            .padding(start = 3.dp, end = 12.dp, top = 3.dp, bottom = 3.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(
-            modifier = Modifier
-                .size(34.dp)
-                .background(ConduitColors.Surface, CircleShape)
-                .border(1.5.dp, ConduitColors.Accent, CircleShape),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(
-                text = profileDisplayName(profile).take(1).uppercase(),
-                color = ConduitColors.Accent,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.SemiBold,
-            )
-        }
-        Spacer(Modifier.width(7.dp))
-        Text(
-            text = profileDisplayName(profile),
-            color = ConduitColors.TextPrimary,
-            fontSize = 15.sp,
-            lineHeight = 18.sp,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
-        )
+/**
+ * Deterministic ordering for [V2ProfileStripRow] and the Profiles sheet: respects any saved
+ * user bot order first, then keeps `"default"` first followed by remaining profiles sorted
+ * case-insensitively. Selecting a profile never reorders the strip.
+ */
+internal fun orderProfilesForStrip(
+    profiles: List<String>,
+    customOrder: List<String> = emptyList(),
+): List<String> {
+    val canonical = SessionsViewModel.orderProfiles(profiles)
+    if (customOrder.isEmpty()) return canonical
+    val byLower = canonical.associateBy { it.lowercase(Locale.ROOT) }
+    val ordered = mutableListOf<String>()
+    val seen = HashSet<String>()
+    for (name in customOrder) {
+        val match = byLower[name.trim().lowercase(Locale.ROOT)] ?: continue
+        if (seen.add(match.lowercase(Locale.ROOT))) ordered += match
     }
+    for (name in canonical) {
+        if (seen.add(name.lowercase(Locale.ROOT))) ordered += name
+    }
+    return ordered
 }
 
-@Composable
-private fun HeaderIconButton(icon: ImageVector, label: String, onClick: () -> Unit) {
-    Box(
-        modifier = Modifier
-            .size(44.dp)
-            .combinedClickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = onClick,
-            ),
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(icon, contentDescription = label, tint = ConduitColors.TextPrimary, modifier = Modifier.size(16.dp))
-    }
-}
+// ---------------------------------------------------------------------------
+// Chats Tab (V2ChatsView 1:1)
+// ---------------------------------------------------------------------------
 
-@Composable
-private fun HeaderFilterButton(filter: SessionsFilter, onFilter: (SessionsFilter) -> Unit) {
-    var open by remember { mutableStateOf(false) }
-    Box {
-        Box(
-            modifier = Modifier
-                .size(44.dp)
-                .combinedClickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = { open = true },
-                ),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                ConduitIcons.Filter,
-                contentDescription = tr("Filter"),
-                tint = if (filter == SessionsFilter.All) ConduitColors.TextPrimary else ConduitColors.Accent,
-                modifier = Modifier.size(16.dp),
-            )
-        }
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-            SessionsFilter.entries.forEach { option ->
-                DropdownMenuItem(
-                    text = { Text(tr(option.label)) },
-                    trailingIcon = {
-                        if (option == filter) {
-                            Icon(ConduitIcons.CheckCircle, contentDescription = null, tint = ConduitColors.Accent)
-                        }
-                    },
-                    onClick = { open = false; onFilter(option) },
-                )
-            }
-        }
-    }
-}
-
-/** The search field and the list, as V2ChatsView draws them. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ChatsTab(
-    state: app.conduit.android.ui.SessionsUiState,
+private fun V2ChatsTab(
+    state: SessionsUiState,
+    stripProfiles: List<String>,
+    botsByName: Map<String, BotProfile>,
+    botStatuses: Map<String, BotPortraitStatus>,
+    botPictures: Map<String, ImageBitmap>,
+    profilePictures: BotPictureCache,
+    projects: List<ProjectSummary>,
     searchQuery: String,
-    onSearch: (String) -> Unit,
+    searchExpanded: Boolean,
+    localFilter: LocalChatFilter,
+    needsYouCount: Int,
     collapsedSections: Set<String>,
+    onPickProfile: (String) -> Unit,
+    onOpenProfiles: () -> Unit,
+    onOpenDashboards: () -> Unit,
+    onSelectFilter: (SessionsFilter, LocalChatFilter) -> Unit,
+    onToggleSearch: () -> Unit,
+    onSearchChange: (String) -> Unit,
+    onOpenNeedsYou: () -> Unit,
+    onOpenGroups: () -> Unit,
+    onNewChat: () -> Unit,
+    onPulse: () -> Unit,
+    onProjects: () -> Unit,
+    onOpenCapabilities: () -> Unit,
+    onOpenWorkspace: () -> Unit,
+    onOpenArtifacts: () -> Unit,
+    onOpenScheduledJobs: () -> Unit,
+    onOpenReorderPinned: () -> Unit,
     onToggleSection: (String) -> Unit,
     onOpenChat: (String, String?) -> Unit,
     onAction: (SessionSummary, SessionAction) -> Unit,
     onRefresh: () -> Unit,
     onClearError: () -> Unit,
 ) {
+    val bottomChrome = LocalShellBottomChrome.current
+    val bottomPadding = maxOf(bottomChrome + 16.dp, 96.dp)
+    val activeFilterLabel = if (localFilter != LocalChatFilter.None) localFilter.label else state.filter.label
+    val isFilterActive = state.filter != SessionsFilter.All || localFilter != LocalChatFilter.None
+    val currentStatus = botStatuses[state.currentProfile]
+    val profileHasUnread = remember(state.sessions) { state.sessions.any { it.unread == true } }
+
     Column(modifier = Modifier.fillMaxSize()) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 6.dp)
-                .heightIn(min = 40.dp)
-                .background(ConduitColors.Surface.copy(alpha = 0.78f), RoundedCornerShape(20.dp))
-                .border(1.dp, ConduitColors.overlay(0.16f), RoundedCornerShape(20.dp))
-                .padding(start = 14.dp, end = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(
-                ConduitIcons.Search,
-                contentDescription = null,
-                tint = ConduitColors.TextSecondary,
-                modifier = Modifier.size(15.dp),
-            )
-            Spacer(Modifier.width(8.dp))
-            BasicTextField(
+        // Exact 2-row V2TopBar: Row 1 = V2ProfileStrip, Row 2 = Filter pill + ConduitControlCapsule
+        V2ChatsTopBar(
+            profiles = stripProfiles,
+            currentProfile = state.currentProfile,
+            botsByName = botsByName,
+            botStatuses = botStatuses,
+            botPictures = botPictures,
+            profilePictures = profilePictures,
+            activeProfileHasUnread = profileHasUnread,
+            filter = state.filter,
+            localFilter = localFilter,
+            activeFilterLabel = activeFilterLabel,
+            isFilterActive = isFilterActive,
+            searchExpanded = searchExpanded,
+            searchQuery = searchQuery,
+            needsYouCount = needsYouCount,
+            canReorderPinned = state.pinnedAll.size > 1,
+            onPickProfile = onPickProfile,
+            onOpenProfiles = onOpenProfiles,
+            onOpenDashboards = onOpenDashboards,
+            onSelectFilter = onSelectFilter,
+            onToggleSearch = onToggleSearch,
+            onOpenNeedsYou = onOpenNeedsYou,
+            onOpenGroups = onOpenGroups,
+            onNewChat = onNewChat,
+            onPulse = onPulse,
+            onProjects = onProjects,
+            onOpenCapabilities = onOpenCapabilities,
+            onOpenWorkspace = onOpenWorkspace,
+            onOpenArtifacts = onOpenArtifacts,
+            onOpenScheduledJobs = onOpenScheduledJobs,
+            onOpenReorderPinned = onOpenReorderPinned,
+        )
+
+        // Collapsible Search Bar
+        AnimatedVisibility(visible = searchExpanded || searchQuery.isNotEmpty()) {
+            OutlinedTextField(
                 value = searchQuery,
-                onValueChange = onSearch,
-                modifier = Modifier.weight(1f),
-                singleLine = true,
-                textStyle = TextStyle(color = ConduitColors.TextPrimary, fontSize = 15.sp, lineHeight = 18.sp),
-                decorationBox = { inner ->
-                    Box {
-                        if (searchQuery.isEmpty()) {
-                            // The bot this profile chats with (iOS `Search <bot>`):
-                            // in a bot's profile the placeholder names that bot.
-                            Text(
-                                text = trf("Search %s", profileDisplayName(state.currentProfile)),
-                                color = ConduitColors.TextSecondary,
-                                fontSize = 15.sp,
-                                lineHeight = 18.sp,
+                onValueChange = onSearchChange,
+                placeholder = {
+                    Text(
+                        text = trf("Search %s", profileDisplayName(state.currentProfile, botsByName)),
+                        color = ConduitColors.TextSecondary,
+                    )
+                },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Rounded.Search,
+                        contentDescription = null,
+                        tint = ConduitColors.TextSecondary,
+                        modifier = Modifier.size(18.dp),
+                    )
+                },
+                trailingIcon = if (searchQuery.isNotEmpty()) {
+                    {
+                        IconButton(onClick = { onSearchChange("") }) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = tr("Clear search"),
+                                tint = ConduitColors.TextSecondary,
+                                modifier = Modifier.size(18.dp),
                             )
                         }
-                        inner()
                     }
+                } else {
+                    null
                 },
+                singleLine = true,
+                shape = RoundedCornerShape(ConduitRadius.GlassSurface),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = ConduitColors.Accent,
+                    unfocusedBorderColor = ConduitColors.CardStroke,
+                    focusedContainerColor = ConduitColors.CardFill,
+                    unfocusedContainerColor = ConduitColors.CardFill,
+                    focusedTextColor = ConduitColors.TextPrimary,
+                    unfocusedTextColor = ConduitColors.TextPrimary,
+                    cursorColor = ConduitColors.Accent,
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = ConduitSpacing.ScreenHorizontal, vertical = 4.dp),
             )
-            if (searchQuery.isNotEmpty()) {
-                Box(
-                    modifier = Modifier
-                        .size(32.dp)
-                        .clickable { onSearch("") },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        ConduitIcons.Xmark,
-                        contentDescription = tr("Clear search"),
-                        tint = ConduitColors.TextSecondary,
-                        modifier = Modifier.size(14.dp),
-                    )
-                }
-            }
         }
 
         state.error?.let { message ->
-            Text(
-                text = tr(message),
-                color = ConduitColors.Attention,
-                style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable(onClick = onClearError)
-                    .padding(horizontal = 20.dp, vertical = 4.dp),
+            SettingsNoticeBanner(
+                message = tr(message),
+                isError = true,
+                modifier = Modifier.padding(horizontal = ConduitSpacing.ScreenHorizontal, vertical = 4.dp),
+                trailing = {
+                    TextButton(onClick = onClearError) {
+                        Text(tr("Dismiss"), color = ConduitColors.Accent)
+                    }
+                },
             )
         }
 
         PullToRefreshBox(
             isRefreshing = state.refreshing,
             onRefresh = onRefresh,
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.weight(1f).fillMaxWidth(),
         ) {
             val matches: (SessionSummary) -> Boolean = { s ->
-                if (searchQuery.isBlank()) true
-                else (s.title.contains(searchQuery, ignoreCase = true) ||
-                    (s.preview?.contains(searchQuery, ignoreCase = true) == true))
+                val textOk = if (searchQuery.isBlank()) {
+                    true
+                } else {
+                    s.title.contains(searchQuery, ignoreCase = true) ||
+                        (s.preview?.contains(searchQuery, ignoreCase = true) == true) ||
+                        (s.profile?.contains(searchQuery, ignoreCase = true) == true)
+                }
+                val localOk = when (localFilter) {
+                    LocalChatFilter.None -> true
+                    LocalChatFilter.Pinned -> s.id in state.pinnedIds || s.pinned
+                    LocalChatFilter.Unread -> s.unread == true
+                }
+                textOk && localOk
             }
-            val pinnedRows = state.pinned.filter(matches)
-            val recentRows = state.recent.filter(matches)
-            if (pinnedRows.isEmpty() && recentRows.isEmpty()) {
-                EmptyState(
-                    if (state.loading) tr("Loading…")
-                    else filterEmptyState(state.filter, searchQuery.isNotBlank()),
-                )
+            val pinnedRows = if (localFilter == LocalChatFilter.Pinned) {
+                state.pinnedAll.filter(matches)
             } else {
-                LazyColumn(modifier = Modifier.fillMaxSize()) {
-                    if (pinnedRows.isNotEmpty()) {
-                        item {
-                            SectionHeader(
-                                title = tr("Pinned"),
-                                collapsed = collapsedSections.contains("pinned"),
-                                count = pinnedRows.size,
-                                onClick = { onToggleSection("pinned") },
+                state.pinned.filter(matches)
+            }
+            val recentRows = if (localFilter == LocalChatFilter.Pinned) {
+                emptyList()
+            } else {
+                state.recent.filter(matches)
+            }
+            val showProjectsShelf = projects.isNotEmpty() &&
+                state.filter == SessionsFilter.All &&
+                localFilter == LocalChatFilter.None &&
+                searchQuery.isBlank()
+
+            val activeProfileRunning = currentStatus is BotPortraitStatus.Working ||
+                currentStatus is BotPortraitStatus.Replying ||
+                currentStatus is BotPortraitStatus.Agents
+            val activeProfileNeedsApproval = currentStatus is BotPortraitStatus.NeedsYou
+
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .conduitSoftEdgeFade(top = 10.dp, bottom = 20.dp),
+                contentPadding = PaddingValues(top = 4.dp, bottom = bottomPadding),
+            ) {
+                // Inline collapsible Projects shelf right above day-grouped sessions
+                if (showProjectsShelf) {
+                    val projectsCollapsed = "projects_shelf" in collapsedSections
+                    item(key = "header-projects-shelf") {
+                        ConduitSectionHeader(
+                            title = tr("Projects"),
+                            count = projects.size,
+                            collapsed = projectsCollapsed,
+                            onToggleCollapse = { onToggleSection("projects_shelf") },
+                            trailing = {
+                                TextButton(onClick = onProjects) {
+                                    Text(
+                                        text = tr("Browse"),
+                                        color = ConduitColors.Accent,
+                                        style = MaterialTheme.typography.labelLarge,
+                                    )
+                                }
+                            },
+                        )
+                    }
+                    if (!projectsCollapsed) {
+                        items(items = projects, key = { "project-${it.listId}" }) { project ->
+                            ProjectSummaryShelfRow(project = project, onClick = onProjects)
+                        }
+                    }
+                }
+
+                if (pinnedRows.isEmpty() && recentRows.isEmpty()) {
+                    item(key = "empty-chats") {
+                        if (state.loading) {
+                            Box(
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 48.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                CircularProgressIndicator(color = ConduitColors.Accent)
+                            }
+                        } else {
+                            val isDefaultView = !isFilterActive && searchQuery.isBlank()
+                            val emptyTitle = when {
+                                searchQuery.isNotBlank() -> tr("No matching chats")
+                                localFilter == LocalChatFilter.Pinned -> tr("No pinned chats")
+                                localFilter == LocalChatFilter.Unread -> tr("All caught up")
+                                state.filter == SessionsFilter.All -> tr("No chats here yet.")
+                                else -> filterEmptyState(state.filter, searching = false).substringBefore('\n')
+                            }
+                            val emptyDesc = when {
+                                searchQuery.isNotBlank() -> tr("Try another filter or clear your search query.")
+                                localFilter == LocalChatFilter.Pinned -> tr("Touch and hold a chat to pin it to the top.")
+                                localFilter == LocalChatFilter.Unread -> tr("No unread chats in this profile right now.")
+                                state.filter == SessionsFilter.All -> trf(
+                                    "Start a conversation with %s or switch profiles above.",
+                                    profileDisplayName(state.currentProfile, botsByName),
+                                )
+                                else -> filterEmptyState(state.filter, searching = false)
+                                    .substringAfter('\n', tr("Try another filter or start a new chat."))
+                            }
+                            ConduitEmptyState(
+                                icon = if (isDefaultView) Icons.Rounded.Forum else Icons.Rounded.Search,
+                                title = emptyTitle,
+                                description = emptyDesc,
+                                actionLabel = if (isDefaultView) tr("New chat") else tr("Show all"),
+                                actionIcon = if (isDefaultView) Icons.Rounded.Add else Icons.Rounded.FilterList,
+                                onAction = {
+                                    if (isDefaultView) {
+                                        onNewChat()
+                                    } else {
+                                        onSelectFilter(SessionsFilter.All, LocalChatFilter.None)
+                                        onSearchChange("")
+                                    }
+                                },
                             )
                         }
-                        if (!collapsedSections.contains("pinned")) {
-                            items(items = pinnedRows, key = { it.id }) { session ->
+                    }
+                } else {
+                    if (pinnedRows.isNotEmpty()) {
+                        val pinnedCollapsed = "pinned" in collapsedSections
+                        item(key = "header-pinned") {
+                            ConduitSectionHeader(
+                                title = tr("Pinned"),
+                                count = pinnedRows.size,
+                                collapsed = pinnedCollapsed,
+                                onToggleCollapse = { onToggleSection("pinned") },
+                                trailing = if (pinnedRows.size > 1) {
+                                    {
+                                        TextButton(onClick = onOpenReorderPinned) {
+                                            Text(
+                                                text = tr("Reorder"),
+                                                color = ConduitColors.Accent,
+                                                style = MaterialTheme.typography.labelLarge,
+                                            )
+                                        }
+                                    }
+                                } else {
+                                    null
+                                },
+                            )
+                        }
+                        if (!pinnedCollapsed) {
+                            items(items = pinnedRows, key = { "pinned-${it.id}" }) { session ->
                                 SessionRowWithMenu(
                                     session = session,
                                     pinned = true,
                                     done = session.id in state.doneIds,
+                                    isRunning = activeProfileRunning && session.unread == true,
+                                    needsApproval = activeProfileNeedsApproval && session.unread == true,
                                     onOpen = { onOpenChat(session.id, session.profile) },
                                     onAction = { onAction(session, it) },
                                 )
                             }
                         }
                     }
-                    if (state.filter.isProgress) {
-                        items(items = recentRows, key = { it.id }) { session ->
+
+                    if (state.filter.isProgress || localFilter != LocalChatFilter.None) {
+                        items(items = recentRows, key = { "flat-${it.id}" }) { session ->
                             SessionRowWithMenu(
                                 session = session,
-                                pinned = false,
+                                pinned = session.id in state.pinnedIds || session.pinned,
                                 done = session.id in state.doneIds,
+                                isRunning = activeProfileRunning && session.unread == true,
+                                needsApproval = activeProfileNeedsApproval && session.unread == true,
                                 onOpen = { onOpenChat(session.id, session.profile) },
                                 onAction = { onAction(session, it) },
                             )
@@ -820,20 +1463,23 @@ private fun ChatsTab(
                     } else {
                         val grouped = groupByDay(recentRows)
                         grouped.forEach { (section, sessions) ->
-                            item {
-                                SectionHeader(
+                            val isCollapsed = section.key in collapsedSections
+                            item(key = "header-${section.key}") {
+                                ConduitSectionHeader(
                                     title = section.title,
-                                    collapsed = collapsedSections.contains(section.key),
                                     count = sessions.size,
-                                    onClick = { onToggleSection(section.key) },
+                                    collapsed = isCollapsed,
+                                    onToggleCollapse = { onToggleSection(section.key) },
                                 )
                             }
-                            if (!collapsedSections.contains(section.key)) {
-                                items(items = sessions, key = { it.id }) { session ->
+                            if (!isCollapsed) {
+                                items(items = sessions, key = { "${section.key}-${it.id}" }) { session ->
                                     SessionRowWithMenu(
                                         session = session,
                                         pinned = false,
                                         done = session.id in state.doneIds,
+                                        isRunning = activeProfileRunning && session.unread == true,
+                                        needsApproval = activeProfileNeedsApproval && session.unread == true,
                                         onOpen = { onOpenChat(session.id, session.profile) },
                                         onAction = { onAction(session, it) },
                                     )
@@ -847,68 +1493,711 @@ private fun ChatsTab(
     }
 }
 
-/** A row, with its touch-and-hold menu (iOS V2SessionActions). */
+@Composable
+private fun V2ChatsTopBar(
+    profiles: List<String>,
+    currentProfile: String,
+    botsByName: Map<String, BotProfile>,
+    botStatuses: Map<String, BotPortraitStatus>,
+    botPictures: Map<String, ImageBitmap>,
+    profilePictures: BotPictureCache,
+    activeProfileHasUnread: Boolean,
+    filter: SessionsFilter,
+    localFilter: LocalChatFilter,
+    activeFilterLabel: String,
+    isFilterActive: Boolean,
+    searchExpanded: Boolean,
+    searchQuery: String,
+    needsYouCount: Int,
+    canReorderPinned: Boolean,
+    onPickProfile: (String) -> Unit,
+    onOpenProfiles: () -> Unit,
+    onOpenDashboards: () -> Unit,
+    onSelectFilter: (SessionsFilter, LocalChatFilter) -> Unit,
+    onToggleSearch: () -> Unit,
+    onOpenNeedsYou: () -> Unit,
+    onOpenGroups: () -> Unit,
+    onNewChat: () -> Unit,
+    onPulse: () -> Unit,
+    onProjects: () -> Unit,
+    onOpenCapabilities: () -> Unit,
+    onOpenWorkspace: () -> Unit,
+    onOpenArtifacts: () -> Unit,
+    onOpenScheduledJobs: () -> Unit,
+    onOpenReorderPinned: () -> Unit,
+) {
+    var filterMenuOpen by remember { mutableStateOf(false) }
+    var overflowMenuOpen by remember { mutableStateOf(false) }
+
+    ClampedFontScale(maxFontScale = 1.35f) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .statusBarsPadding()
+                .padding(top = 4.dp, bottom = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            // Row 1: Full-bleed edge-faded horizontal profile strip (V2ProfileStrip 1:1)
+            V2ProfileStripRow(
+                profiles = profiles,
+                currentProfile = currentProfile,
+                botsByName = botsByName,
+                botStatuses = botStatuses,
+                botPictures = botPictures,
+                profilePictures = profilePictures,
+                activeProfileHasUnread = activeProfileHasUnread,
+                onPickProfile = onPickProfile,
+                onOpenAllProfiles = onOpenProfiles,
+                onLongPressActive = onOpenDashboards,
+            )
+
+            // Row 2: Leading labelled Filter dropdown pill + trailing ConduitControlCapsule
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = ConduitSpacing.ScreenHorizontal),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(modifier = Modifier.weight(1f, fill = false)) {
+                    ConduitGlassControl(
+                        cornerRadius = ConduitRadius.ControlCapsule,
+                        onClick = { filterMenuOpen = true },
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.FilterList,
+                                contentDescription = null,
+                                tint = if (isFilterActive) ConduitColors.Accent else ConduitColors.TextSecondary,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Text(
+                                text = activeFilterLabel,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = if (isFilterActive) ConduitColors.Accent else ConduitColors.TextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Icon(
+                                imageVector = Icons.Rounded.KeyboardArrowDown,
+                                contentDescription = tr("Filter chats"),
+                                tint = ConduitColors.TextSecondary,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                    }
+
+                    DropdownMenu(
+                        expanded = filterMenuOpen,
+                        onDismissRequest = { filterMenuOpen = false },
+                    ) {
+                        val options = listOf(
+                            Triple(tr("All"), Icons.Rounded.Forum, Pair(SessionsFilter.All, LocalChatFilter.None)),
+                            Triple(tr("Needs you"), Icons.Rounded.NotificationsActive, Pair(SessionsFilter.All, LocalChatFilter.Unread)),
+                            Triple(tr("Pinned"), Icons.Rounded.PushPin, Pair(SessionsFilter.All, LocalChatFilter.Pinned)),
+                            Triple(tr("In progress"), Icons.Rounded.Pending, Pair(SessionsFilter.InProgress, LocalChatFilter.None)),
+                            Triple(tr("Done"), Icons.Rounded.CheckCircle, Pair(SessionsFilter.Done, LocalChatFilter.None)),
+                            Triple(tr("Scheduled"), Icons.Rounded.Schedule, Pair(SessionsFilter.Scheduled, LocalChatFilter.None)),
+                        )
+                        options.forEach { (label, icon, target) ->
+                            val isSelected = target.first == filter && target.second == localFilter
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = label,
+                                        color = if (isSelected) ConduitColors.Accent else ConduitColors.TextPrimary,
+                                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = icon,
+                                        contentDescription = null,
+                                        tint = if (isSelected) ConduitColors.Accent else ConduitColors.TextSecondary,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                },
+                                trailingIcon = if (isSelected) {
+                                    {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Check,
+                                            contentDescription = null,
+                                            tint = ConduitColors.Accent,
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                    }
+                                } else {
+                                    null
+                                },
+                                onClick = {
+                                    filterMenuOpen = false
+                                    onSelectFilter(target.first, target.second)
+                                },
+                            )
+                        }
+                    }
+                }
+
+                Spacer(Modifier.weight(1f))
+
+                Box {
+                    ConduitControlCapsule {
+                        ConduitCapsuleIconButton(
+                            icon = Icons.Rounded.Search,
+                            contentDescription = tr("Search chats"),
+                            tint = if (searchExpanded || searchQuery.isNotEmpty()) ConduitColors.Accent else ConduitColors.TextPrimary,
+                            onClick = onToggleSearch,
+                        )
+                        ConduitCapsuleIconButton(
+                            icon = Icons.Rounded.NotificationsActive,
+                            contentDescription = if (needsYouCount > 0) trf("%d waiting", needsYouCount) else tr("Needs you"),
+                            tint = if (needsYouCount > 0) ConduitColors.Attention else ConduitColors.TextPrimary,
+                            dotColor = if (needsYouCount > 0) ConduitColors.Attention else null,
+                            onClick = onOpenNeedsYou,
+                        )
+                        ConduitCapsuleIconButton(
+                            icon = Icons.Rounded.Groups,
+                            contentDescription = tr("Group Chats"),
+                            onClick = onOpenGroups,
+                        )
+                        ConduitCapsuleIconButton(
+                            icon = Icons.Rounded.Add,
+                            contentDescription = tr("New chat"),
+                            onClick = onNewChat,
+                        )
+                        ConduitCapsuleIconButton(
+                            icon = Icons.Rounded.MoreHoriz,
+                            contentDescription = tr("More options"),
+                            onClick = { overflowMenuOpen = true },
+                        )
+                    }
+
+                    DropdownMenu(
+                        expanded = overflowMenuOpen,
+                        onDismissRequest = { overflowMenuOpen = false },
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text(tr("Pulse")) },
+                            leadingIcon = { Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                            onClick = { overflowMenuOpen = false; onPulse() },
+                        )
+                        DropdownMenuItem(
+                            text = { Text(tr("Projects")) },
+                            leadingIcon = { Icon(Icons.Rounded.Folder, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                            onClick = { overflowMenuOpen = false; onProjects() },
+                        )
+                        DropdownMenuItem(
+                            text = { Text(tr("Capabilities")) },
+                            leadingIcon = { Icon(Icons.Rounded.Hub, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                            onClick = { overflowMenuOpen = false; onOpenCapabilities() },
+                        )
+                        DropdownMenuItem(
+                            text = { Text(tr("Workspace")) },
+                            leadingIcon = { Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                            onClick = { overflowMenuOpen = false; onOpenWorkspace() },
+                        )
+                        DropdownMenuItem(
+                            text = { Text(tr("Artifacts")) },
+                            leadingIcon = { Icon(Icons.Rounded.CollectionsBookmark, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                            onClick = { overflowMenuOpen = false; onOpenArtifacts() },
+                        )
+                        DropdownMenuItem(
+                            text = { Text(tr("Scheduled Jobs")) },
+                            leadingIcon = { Icon(Icons.Rounded.Schedule, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                            onClick = { overflowMenuOpen = false; onOpenScheduledJobs() },
+                        )
+                        DropdownMenuItem(
+                            text = { Text(tr("Saved dashboards")) },
+                            leadingIcon = { Icon(Icons.Rounded.Dns, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                            onClick = { overflowMenuOpen = false; onOpenDashboards() },
+                        )
+                        if (canReorderPinned) {
+                            DropdownMenuItem(
+                                text = { Text(tr("Reorder pinned chats")) },
+                                leadingIcon = { Icon(Icons.Rounded.SwapVert, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                                onClick = { overflowMenuOpen = false; onOpenReorderPinned() },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun V2ProfileStripRow(
+    profiles: List<String>,
+    currentProfile: String,
+    botsByName: Map<String, BotProfile>,
+    botStatuses: Map<String, BotPortraitStatus>,
+    botPictures: Map<String, ImageBitmap>,
+    profilePictures: BotPictureCache,
+    activeProfileHasUnread: Boolean,
+    onPickProfile: (String) -> Unit,
+    onOpenAllProfiles: () -> Unit,
+    onLongPressActive: () -> Unit,
+) {
+    val view = LocalView.current
+    val reduceMotion = rememberReduceMotion()
+    val scrollState = rememberScrollState()
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalEdgeFade(fadeWidth = 16.dp)
+            .horizontalScroll(scrollState)
+            .padding(horizontal = ConduitSpacing.ScreenHorizontal, vertical = 2.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        // "All" stack pill when multiple profiles exist
+        if (profiles.size > 1) {
+            val allLabel = tr("All")
+            Box(
+                modifier = Modifier
+                    .heightIn(min = 44.dp)
+                    .semantics(mergeDescendants = true) { contentDescription = allLabel }
+                    .combinedClickable(
+                        onClick = {
+                            Haptics.tap(view)
+                            onOpenAllProfiles()
+                        },
+                    )
+                    .padding(3.dp)
+                    .alpha(0.76f),
+                contentAlignment = Alignment.Center,
+            ) {
+                AllProfilesAvatarStack(
+                    profiles = profiles.take(3),
+                    botsByName = botsByName,
+                    botPictures = botPictures,
+                    profilePictures = profilePictures,
+                )
+            }
+        }
+
+        profiles.forEach { profile ->
+            key(profile) {
+                val isActive = profile == currentProfile
+                val bot = resolveBotProfile(profile, botsByName)
+                val picture = botPictures[profile]
+                    ?: profilePictures.pictures[profile]
+                    ?: bot?.let { botPictures[it.name] ?: profilePictures.pictures[it.name] }
+                val waitingCount = (botStatuses[profile] as? BotPortraitStatus.NeedsYou)?.count ?: 0
+                val hasUnread = isActive && activeProfileHasUnread
+                val displayName = profileDisplayName(profile, botsByName)
+                val chipDescription = buildString {
+                    append(displayName)
+                    if (waitingCount > 0) append(", ").append(trf("%d waiting", waitingCount))
+                    if (hasUnread) append(", ").append(tr("Unread"))
+                }
+                val avatarAlpha by animateFloatAsState(
+                    targetValue = if (isActive) 1f else 0.66f,
+                    animationSpec = ConduitMotion.easeSpec(reduceMotion),
+                    label = "profileChipAlpha",
+                )
+                val pillFill by animateColorAsState(
+                    targetValue = if (isActive) ConduitColors.GlassBarFill else Color.Transparent,
+                    animationSpec = ConduitMotion.easeSpec(reduceMotion),
+                    label = "profileChipFill",
+                )
+                val pillShape = RoundedCornerShape(ConduitRadius.SettingsCard)
+
+                Box(
+                    modifier = Modifier
+                        .animateContentSize(animationSpec = ConduitMotion.overshootSpec(reduceMotion))
+                        .heightIn(min = 44.dp)
+                        .semantics(mergeDescendants = true) {
+                            contentDescription = chipDescription
+                            selected = isActive
+                        }
+                        .clip(pillShape)
+                        .background(pillFill, pillShape)
+                        .then(
+                            if (isActive) {
+                                Modifier.border(
+                                    width = 1.dp,
+                                    brush = ConduitColors.glassBorderBrush(),
+                                    shape = pillShape,
+                                )
+                            } else {
+                                Modifier
+                            },
+                        )
+                        .combinedClickable(
+                            onClick = {
+                                Haptics.tap(view)
+                                onPickProfile(profile)
+                            },
+                            onLongClickLabel = tr("Switch dashboard"),
+                            onLongClick = if (isActive) {
+                                {
+                                    Haptics.tap(view)
+                                    onLongPressActive()
+                                }
+                            } else {
+                                null
+                            },
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Row(
+                        modifier = Modifier.padding(3.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(modifier = Modifier.alpha(avatarAlpha)) {
+                            ProfileChipAvatar(
+                                profile = profile,
+                                bot = bot,
+                                picture = picture,
+                                pictures = profilePictures,
+                                isActive = isActive,
+                                waitingCount = waitingCount,
+                                hasUnread = hasUnread,
+                            )
+                        }
+                        AnimatedVisibility(
+                            visible = isActive,
+                            enter = expandHorizontally(ConduitMotion.overshootSpec(reduceMotion)) + fadeIn(),
+                            exit = shrinkHorizontally(ConduitMotion.easeSpec(reduceMotion)) + fadeOut(),
+                        ) {
+                            Text(
+                                text = displayName,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = ConduitColors.TextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(start = 7.dp, end = 9.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ProfileChipAvatar(
+    profile: String,
+    bot: BotProfile?,
+    picture: ImageBitmap?,
+    pictures: BotPictureCache,
+    isActive: Boolean,
+    waitingCount: Int,
+    hasUnread: Boolean,
+) {
+    Box(modifier = Modifier.size(34.dp), contentAlignment = Alignment.Center) {
+        Box(
+            modifier = Modifier
+                .size(34.dp)
+                .clip(CircleShape)
+                .then(
+                    if (isActive) Modifier.border(1.5.dp, ConduitColors.Accent, CircleShape)
+                    else Modifier,
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            ProfileAvatarContent(
+                profile = profile,
+                bot = bot,
+                picture = picture,
+                pictures = pictures,
+                size = 34.dp,
+            )
+        }
+        if (waitingCount > 0) {
+            NeedsYouCountBadge(
+                count = waitingCount,
+                contentDescription = null,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .offset(x = 5.dp, y = (-4).dp),
+            )
+        } else if (hasUnread) {
+            ConduitUnreadDot(
+                size = 9.dp,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .offset(x = 1.dp, y = (-1).dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun ProfileAvatarContent(
+    profile: String,
+    bot: BotProfile?,
+    picture: ImageBitmap?,
+    pictures: BotPictureCache,
+    size: Dp,
+) {
+    if (bot != null) {
+        val resolved = picture ?: pictures.pictures[bot.name]
+        if (bot.hasAvatar && resolved == null) {
+            LaunchedEffect(pictures, bot.name) { pictures.load(bot.name) }
+        }
+        BotFace(bot, size = size, picture = resolved)
+    } else {
+        NamedFace(profile, profileDisplayName(profile), size = size, pictures = pictures)
+    }
+}
+
+/** Up to 3 overlapping `22.dp` circular faces inside a `34.dp` ring for the Chats "All" chip. */
+@Composable
+private fun AllProfilesAvatarStack(
+    profiles: List<String>,
+    botsByName: Map<String, BotProfile>,
+    botPictures: Map<String, ImageBitmap>,
+    profilePictures: BotPictureCache,
+) {
+    val shown = profiles.take(3)
+    Box(
+        modifier = Modifier
+            .size(34.dp)
+            .clip(CircleShape)
+            .background(ConduitColors.CardFill)
+            .border(1.dp, ConduitColors.Accent.copy(alpha = 0.40f), CircleShape),
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        shown.forEachIndexed { index, profile ->
+            Box(
+                modifier = Modifier
+                    .offset(x = (index * 6).dp)
+                    .zIndex((shown.size - index).toFloat())
+                    .size(22.dp)
+                    .clip(CircleShape)
+                    .border(1.dp, ConduitColors.Background, CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                ProfileAvatarContent(
+                    profile = profile,
+                    bot = botsByName[profile],
+                    picture = botPictures[profile] ?: profilePictures.pictures[profile],
+                    pictures = profilePictures,
+                    size = 22.dp,
+                )
+            }
+        }
+    }
+}
+
+private fun Modifier.horizontalEdgeFade(fadeWidth: Dp): Modifier =
+    this
+        .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+        .drawWithContent {
+            drawContent()
+            val px = fadeWidth.toPx().coerceAtMost(size.width * 0.2f)
+            if (px > 0f) {
+                drawRect(
+                    brush = Brush.horizontalGradient(
+                        0.0f to Color.Transparent,
+                        1.0f to Color.Black,
+                        startX = 0f,
+                        endX = px,
+                    ),
+                    topLeft = Offset.Zero,
+                    size = Size(px, size.height),
+                    blendMode = BlendMode.DstIn,
+                )
+                drawRect(
+                    brush = Brush.horizontalGradient(
+                        0.0f to Color.Black,
+                        1.0f to Color.Transparent,
+                        startX = size.width - px,
+                        endX = size.width,
+                    ),
+                    topLeft = Offset(size.width - px, 0f),
+                    size = Size(px, size.height),
+                    blendMode = BlendMode.DstIn,
+                )
+            }
+        }
+
+@Composable
+private fun ProjectSummaryShelfRow(
+    project: ProjectSummary,
+    onClick: () -> Unit,
+) {
+    val tint = project.colorHex?.let { botColorOf(it) } ?: ConduitColors.Accent
+    ConduitSettingsCard(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = ConduitSpacing.ScreenHorizontal, vertical = 3.dp),
+        cornerRadius = ConduitRadius.RowHighlight,
+        onClick = onClick,
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            ConduitSourceCircle(
+                icon = if (project.isHome) Icons.Rounded.Home else Icons.Rounded.Folder,
+                tint = tint,
+                size = 34.dp,
+                iconSize = 18.dp,
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = project.title,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = ConduitColors.TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                project.primaryPath?.takeIf { it.isNotBlank() }?.let { path ->
+                    Text(
+                        text = path,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = ConduitColors.TextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            if (project.sessionCount > 0) {
+                Text(
+                    text = project.sessionCount.toString(),
+                    style = MaterialTheme.typography.labelLarge.tabularNumbers(),
+                    color = ConduitColors.TextTertiary,
+                )
+            }
+        }
+    }
+}
+
+/** A session row with its touch-and-hold `Icons.Rounded.*` menu. */
 @Composable
 private fun SessionRowWithMenu(
     session: SessionSummary,
     pinned: Boolean,
     done: Boolean,
+    isRunning: Boolean,
+    needsApproval: Boolean,
     onOpen: () -> Unit,
     onAction: (SessionAction) -> Unit,
 ) {
     var menuOpen by remember { mutableStateOf(false) }
+    val view = LocalView.current
     Box {
         SessionRow(
             session = session,
             done = done,
             onClick = onOpen,
-            onLongClick = { menuOpen = true },
-        )
-        SessionActionsMenu(
-            expanded = menuOpen,
-            onDismiss = { menuOpen = false },
+            onLongClick = {
+                Haptics.tap(view)
+                menuOpen = true
+            },
             pinned = pinned,
-            done = done,
-            onAction = onAction,
+            isRunning = isRunning,
+            needsApproval = needsApproval,
         )
-    }
-}
-
-/** A collapsible section header ("Today ⌄"), iOS `collapsibleHeader` (V2ChatsView.swift:2391). */
-@Composable
-private fun SectionHeader(title: String, collapsed: Boolean, count: Int, onClick: () -> Unit) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 44.dp)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp),
-    ) {
-        Text(
-            text = tr(title),
-            color = ConduitColors.TextSecondary,
-            fontSize = 13.sp,
-            lineHeight = 16.sp,
-            fontWeight = FontWeight.SemiBold,
-        )
-        Spacer(Modifier.width(6.dp))
-        Icon(
-            ConduitIcons.ChevronRight,
-            contentDescription = null,
-            tint = ConduitColors.TextSecondary,
-            modifier = Modifier
-                .size(11.dp)
-                .rotate(if (collapsed) 0f else 90f),
-        )
-        Spacer(Modifier.weight(1f))
-        if (collapsed) {
-            Text(
-                text = count.toString(),
-                color = ConduitColors.TextSecondary,
-                fontSize = 13.sp,
-                lineHeight = 16.sp,
-                fontWeight = FontWeight.SemiBold,
+        DropdownMenu(
+            expanded = menuOpen,
+            onDismissRequest = { menuOpen = false },
+        ) {
+            DropdownMenuItem(
+                text = { Text(if (pinned) tr("Unpin") else tr("Pin")) },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Rounded.PushPin,
+                        contentDescription = null,
+                        tint = ConduitColors.TextSecondary,
+                        modifier = Modifier.size(18.dp),
+                    )
+                },
+                onClick = {
+                    menuOpen = false
+                    onAction(if (pinned) SessionAction.Unpin else SessionAction.Pin)
+                },
+            )
+            if (pinned) {
+                DropdownMenuItem(
+                    text = { Text(tr("Reorder pinned chats")) },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Rounded.SwapVert,
+                            contentDescription = null,
+                            tint = ConduitColors.TextSecondary,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    },
+                    onClick = {
+                        menuOpen = false
+                        onAction(SessionAction.ReorderPinned)
+                    },
+                )
+            }
+            DropdownMenuItem(
+                text = { Text(if (done) tr("Mark active") else tr("Mark done")) },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Rounded.CheckCircle,
+                        contentDescription = null,
+                        tint = ConduitColors.TextSecondary,
+                        modifier = Modifier.size(18.dp),
+                    )
+                },
+                onClick = {
+                    menuOpen = false
+                    onAction(if (done) SessionAction.MarkNotDone else SessionAction.MarkDone)
+                },
+            )
+            DropdownMenuItem(
+                text = { Text(tr("Rename…")) },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Rounded.Edit,
+                        contentDescription = null,
+                        tint = ConduitColors.TextSecondary,
+                        modifier = Modifier.size(18.dp),
+                    )
+                },
+                onClick = {
+                    menuOpen = false
+                    onAction(SessionAction.Rename)
+                },
+            )
+            DropdownMenuItem(
+                text = { Text(tr("Archive")) },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Rounded.Archive,
+                        contentDescription = null,
+                        tint = ConduitColors.TextSecondary,
+                        modifier = Modifier.size(18.dp),
+                    )
+                },
+                onClick = {
+                    menuOpen = false
+                    onAction(SessionAction.Archive)
+                },
+            )
+            DropdownMenuItem(
+                text = { Text(tr("Delete"), color = ConduitColors.Error) },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Rounded.DeleteOutline,
+                        contentDescription = null,
+                        tint = ConduitColors.Error,
+                        modifier = Modifier.size(18.dp),
+                    )
+                },
+                onClick = {
+                    menuOpen = false
+                    onAction(SessionAction.Delete)
+                },
             )
         }
     }
@@ -918,185 +2207,217 @@ private fun collapseToggle(current: Set<String>, key: String): Set<String> =
     if (current.contains(key)) current - key else current + key
 
 /**
- * One chat row, copied from iOS `V2SessionRow` (V2SessionRow.swift:190-300):
- * 38 pt round source icon, a semibold title with the time at the end, a
- * one-line preview, 13 pt above and below, a 0.5 pt hairline inset to the
- * title's start (66 pt).
+ * One chat row in the V2 sessions list:
+ * `38.dp` [ConduitSourceCircle] source-tinted circular icon, unread/waiting corner dots,
+ * semibold title + pinned/done icons + tabular timestamp, live working/approve indicator +
+ * 1-line preview + trailing status word, and `0.5.dp` hairline divider inset `(66.dp, 16.dp)`.
+ *
+ * Signature preserves backward compatibility with `ProjectsScreen.kt` (4 required args).
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun SessionRow(
     session: SessionSummary,
     done: Boolean,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
+    pinned: Boolean = session.pinned,
+    isRunning: Boolean = false,
+    needsApproval: Boolean = false,
 ) {
     val context = LocalContext.current
-    // iOS `v2RowPreview`: the listing preview, else the model (AppState.swift).
     val preview = session.preview?.takeIf { it.isNotBlank() }
         ?: session.model?.takeIf { it.isNotBlank() }
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .combinedClickable(onClick = onClick, onLongClick = onLongClick),
-    ) {
+    val sourceTint = sessionSourceTint(session, pinned = pinned, needsApproval = needsApproval)
+    val sourceIcon = sessionSourceIcon(session)
+    val highlightShape = RoundedCornerShape(ConduitRadius.RowHighlight)
+
+    Column(modifier = Modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 16.dp, end = 16.dp, top = 13.dp, bottom = 13.dp),
+                .padding(horizontal = 6.dp, vertical = 1.dp)
+                .clip(highlightShape)
+                .combinedClickable(
+                    onClickLabel = tr("Open chat"),
+                    onLongClickLabel = tr("Chat actions"),
+                    onClick = onClick,
+                    onLongClick = onLongClick,
+                )
+                .padding(horizontal = 10.dp, vertical = 11.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Box(
-                modifier = Modifier
-                    .size(38.dp)
-                    .background(ConduitColors.TextSecondary.copy(alpha = 0.16f), CircleShape),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    ConduitIcons.Chat,
-                    contentDescription = null,
-                    tint = ConduitColors.TextSecondary.copy(alpha = if (done) 0.5f else 1f),
-                    modifier = Modifier.size(16.dp),
+            Box(modifier = Modifier.size(40.dp), contentAlignment = Alignment.Center) {
+                ConduitSourceCircle(
+                    icon = sourceIcon,
+                    tint = sourceTint.copy(alpha = if (done) 0.55f else 1f),
+                    size = 38.dp,
+                    iconSize = 19.dp,
                 )
-                // Hermes' shared read flag (plan2.md §12; iOS `V2SessionIcon`,
-                // V2SessionRow.swift:125-131): a gold dot on the row's icon.
                 if (session.unread == true) {
-                    Box(
+                    ConduitUnreadDot(
+                        size = 9.dp,
                         modifier = Modifier
                             .align(Alignment.TopEnd)
-                            .size(12.dp)
-                            .background(ConduitColors.Accent, CircleShape),
+                            .offset(x = 1.dp, y = (-1).dp)
+                            .semantics { stateDescription = tr("Unread") },
+                    )
+                }
+                if (needsApproval) {
+                    NeedsYouDot(
+                        size = 9.dp,
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .offset(x = 1.dp, y = 1.dp),
                     )
                 }
             }
+
             Spacer(Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+                // Row 1: Title + marks + tabular timestamp
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
                     Text(
                         text = session.title.ifBlank { tr("Untitled chat") },
-                        fontSize = 16.sp,
-                        lineHeight = 19.sp,
+                        style = MaterialTheme.typography.bodyMedium,
                         fontWeight = FontWeight.SemiBold,
-                        color = ConduitColors.TextPrimary.copy(alpha = if (done) 0.5f else 1f),
+                        color = ConduitColors.TextPrimary.copy(alpha = if (done) 0.50f else 1f),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
                     )
-                    if (done) {
-                        Spacer(Modifier.width(4.dp))
+                    if (pinned) {
                         Icon(
-                            ConduitIcons.CheckCircle,
-                            contentDescription = null,
-                            tint = ConduitColors.Success,
-                            modifier = Modifier.size(12.dp),
+                            imageVector = Icons.Rounded.PushPin,
+                            contentDescription = tr("Pinned"),
+                            tint = ConduitColors.Accent,
+                            modifier = Modifier.size(13.dp),
                         )
                     }
-                    session.updatedAt?.let {
-                        Spacer(Modifier.width(8.dp))
+                    if (done) {
+                        Icon(
+                            imageVector = Icons.Rounded.CheckCircle,
+                            contentDescription = tr("Done"),
+                            tint = ConduitColors.Success,
+                            modifier = Modifier.size(14.dp),
+                        )
+                    }
+                    session.updatedAt?.let { updatedAt ->
                         Text(
-                            text = sessionTime(context, it),
-                            color = ConduitColors.TextPrimary.copy(alpha = 0.45f),
-                            fontSize = 13.sp,
-                            lineHeight = 16.sp,
+                            text = sessionTime(context, updatedAt),
+                            style = MaterialTheme.typography.labelLarge.tabularNumbers(),
+                            color = ConduitColors.TextTertiary,
                             maxLines = 1,
                         )
                     }
                 }
-                // iOS draws this line for every row (`Text(preview)` with an
-                // empty string when there is none, V2SessionRow.swift:286-302),
-                // so a row without a preview keeps the same height as one with.
-                Spacer(Modifier.height(2.dp))
-                Text(
-                    text = preview.orEmpty(),
-                    color = ConduitColors.TextPrimary.copy(alpha = if (done) 0.35f else 0.5f),
-                    fontSize = 15.sp,
-                    lineHeight = 18.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+
+                // Row 2: Live status glyph + preview + trailing status label
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    when {
+                        needsApproval -> Icon(
+                            imageVector = Icons.Rounded.Shield,
+                            contentDescription = null,
+                            tint = ConduitColors.Attention,
+                            modifier = Modifier.size(14.dp),
+                        )
+                        isRunning -> CircularProgressIndicator(
+                            modifier = Modifier
+                                .size(13.dp)
+                                .semantics { stateDescription = tr("Working") },
+                            strokeWidth = 1.8.dp,
+                            color = ConduitColors.Accent,
+                        )
+                    }
+                    Text(
+                        text = preview ?: tr("No messages yet"),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = ConduitColors.TextPrimary.copy(alpha = if (done) 0.35f else 0.54f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    when {
+                        needsApproval -> Text(
+                            text = tr("Approve"),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = ConduitColors.Attention,
+                            maxLines = 1,
+                        )
+                        isRunning -> Text(
+                            text = tr("Working"),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = ConduitColors.Accent,
+                            maxLines = 1,
+                        )
+                    }
+                }
             }
         }
-        Box(
-            modifier = Modifier
-                .padding(start = 66.dp)
-                .fillMaxWidth()
-                .height(0.5.dp)
-                .background(ConduitColors.TextPrimary.copy(alpha = 0.14f)),
-        )
+
+        ConduitHairlineDivider(insetStart = 66.dp, insetEnd = 16.dp)
     }
 }
 
-/** The four tabs over one glass capsule, with the gold voice circle beside them. */
-@Composable
-private fun BottomTabBar(selectedTab: Int, onSelect: (Int) -> Unit, onVoice: () -> Unit) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .navigationBarsPadding()
-            .padding(start = 16.dp, end = 16.dp, bottom = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Surface(
-            shape = RoundedCornerShape(28.dp),
-            color = ConduitColors.Surface.copy(alpha = 0.78f),
-            border = androidx.compose.foundation.BorderStroke(1.dp, ConduitColors.overlay(0.16f)),
-            modifier = Modifier.weight(1f),
-            shadowElevation = 6.dp,
-        ) {
-            Row(modifier = Modifier.padding(4.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                TabItem(tr("Chats"), ConduitIcons.Tabs, selectedTab == 0) { onSelect(0) }
-                TabItem(tr("Tasks"), ConduitIcons.Checklist, selectedTab == 1) { onSelect(1) }
-                TabItem(tr("Bots"), ConduitIcons.People, selectedTab == 2) { onSelect(2) }
-                TabItem(tr("Settings"), ConduitIcons.Sliders, selectedTab == 3) { onSelect(3) }
-            }
-        }
-        Spacer(Modifier.width(10.dp))
-        VoiceButton(onClick = onVoice)
+private fun sessionSourceTint(
+    session: SessionSummary,
+    pinned: Boolean,
+    needsApproval: Boolean,
+): Color {
+    val src = session.source?.trim()?.lowercase(Locale.ROOT)
+    return when {
+        needsApproval -> ConduitColors.Attention
+        src == "voice" -> ConduitColors.Voice
+        src == "cron" -> ConduitColors.Scheduled
+        pinned -> ConduitColors.Accent
+        else -> ConduitColors.AuraText
     }
 }
 
-@Composable
-private fun RowScope.TabItem(label: String, icon: ImageVector, selected: Boolean, onClick: () -> Unit) {
-    Column(
-        modifier = Modifier
-            .weight(1f)
-            .heightIn(min = 48.dp)
-            .background(
-                if (selected) ConduitColors.overlay(0.08f) else Color.Transparent,
-                RoundedCornerShape(24.dp),
-            )
-            .clickable(onClick = onClick)
-            .padding(vertical = 4.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
-    ) {
-        Icon(
-            icon,
-            contentDescription = label,
-            tint = if (selected) ConduitColors.Accent else ConduitColors.TextSecondary,
-            modifier = Modifier.size(17.dp),
-        )
-        Spacer(Modifier.height(2.dp))
-        Text(
-            text = tr(label),
-            color = if (selected) ConduitColors.Accent else ConduitColors.TextSecondary,
-            fontSize = 11.sp,
-            lineHeight = 13.sp,
-            fontWeight = FontWeight.SemiBold,
-        )
+private fun sessionSourceIcon(session: SessionSummary): ImageVector {
+    val src = session.source?.trim()?.lowercase(Locale.ROOT)
+    return when (src) {
+        "voice" -> Icons.Rounded.Mic
+        "cron" -> Icons.Rounded.Schedule
+        "desktop", "gui" -> Icons.Rounded.Computer
+        else -> Icons.Rounded.Forum
     }
 }
 
-/**
- * Settings home, as V2 draws it (AuxiliaryViews.swift:1137-1207, 1631-1700):
- * a search capsule, then groups of cards — a gold glyph, the name over a
- * short detail, and a chevron — 24 pt apart. The rows this app has built
- * open their page; the rest say they're coming.
- */
+// ---------------------------------------------------------------------------
+// Settings Tab (SettingsHome 1:1)
+// ---------------------------------------------------------------------------
+
 @Composable
 private fun SettingsTab(
-    state: app.conduit.android.ui.SessionsUiState,
+    state: SessionsUiState,
+    botsByName: Map<String, BotProfile>,
     dashboardUrl: String,
+    activeDashboardName: String,
     connected: Boolean,
+    savedDashboardsCount: Int,
+    biometricOn: Boolean,
+    notificationsAvailable: Boolean,
+    updateState: UpdateState = UpdateState.Idle,
+    hasAvailableUpdate: Boolean = false,
+    currentVersionName: String = "",
+    onDownloadUpdate: (AppRelease) -> Unit = {},
+    onInstallUpdate: () -> Unit = {},
+    onCancelUpdateDownload: () -> Unit = {},
     onOpenProfiles: () -> Unit,
     onSignOut: () -> Unit,
     onOpenPage: (ProfileSettingsPage) -> Unit,
@@ -1104,248 +2425,511 @@ private fun SettingsTab(
     onOpenInfo: (String) -> Unit = {},
     onOpenVoice: () -> Unit = {},
     onOpenPulse: () -> Unit = {},
+    onOpenProjects: () -> Unit = {},
+    onOpenWorkspace: () -> Unit = {},
+    onOpenArtifacts: () -> Unit = {},
+    onOpenScheduledJobs: () -> Unit = {},
+    onOpenAppLanguage: () -> Unit = {},
 ) {
-    var query by remember { mutableStateOf("") }
+    val bottomChrome = LocalShellBottomChrome.current
+    val bottomPadding = maxOf(SettingsBottomClearance, bottomChrome + 20.dp)
+
     val host = remember(dashboardUrl) {
-        runCatching { android.net.Uri.parse(dashboardUrl).host }.getOrNull()
+        runCatching { Uri.parse(dashboardUrl).host }.getOrNull()
             ?: dashboardUrl.removePrefix("https://").removePrefix("http://").trimEnd('/')
     }
-    val connectionDetail = buildString {
-        append(if (connected) tr("Connected") else tr("Not connected"))
-        if (host.isNotBlank()) append(" · ").append(host)
+    val activeProfileLabel = profileDisplayName(state.currentProfile, botsByName)
+    val dashboardLabel = activeDashboardName.ifBlank { host.ifBlank { tr("Hermes dashboard") } }
+    val topSubtitle = if (connected) {
+        if (host.isNotBlank()) "$activeProfileLabel · $host" else trf("%s profile", activeProfileLabel)
+    } else {
+        tr("Offline")
     }
-    val groups = listOf(
-        SettingsGroup(
-            title = tr("Talk to Hermes"),
-            icon = Icons.Outlined.Chat,
-            tint = ConduitColors.Accent,
-            rows = listOf(
-                SettingsRow(tr("Chat"), tr("Response behavior, visibility, and timezone"), Icons.Outlined.Chat) { onOpenPage(ProfileSettingsPage.CHAT) },
-                SettingsRow(tr("Voice"), tr("Voice mode, who listens and speaks, Read Aloud, calls"), Icons.Outlined.Mic, onClick = onOpenVoice),
-                SettingsRow(tr("Calls from Hermes"), tr("Hermes rings you, ringtones, answer automatically"), Icons.Outlined.Call) { onOpenInfo("calls") },
-            ),
-        ),
-        SettingsGroup(
-            title = tr("How Hermes works"),
-            icon = ConduitIcons.Gear,
-            tint = ConduitColors.Aura,
-            rows = listOf(
-                SettingsRow(tr("Models & providers"), tr("Default model, reasoning, and providers"), Icons.Outlined.Memory) { onOpenPage(ProfileSettingsPage.MODEL) },
-                SettingsRow(tr("Edit profile"), tr("Profile-specific preferences"), Icons.Outlined.Person) { onOpenProfiles() },
-                SettingsRow(tr("Memory & delegation"), tr("Memory, compression, and child agents"), Icons.Outlined.Psychology) { onOpenPage(ProfileSettingsPage.MEMORY) },
-                SettingsRow(tr("Skills & tools"), tr("Skills, tools, connectors, and plugins"), Icons.Outlined.Extension) { onOpenInfo("skills") },
-                SettingsRow(tr("Bot directory"), tr("Who can find what your bots hold"), Icons.Outlined.Person) { onOpenInfo("directory") },
-                SettingsRow(tr("Approvals & safety"), tr("Working directory, approvals, and privacy"), Icons.Outlined.VerifiedUser) { onOpenPage(ProfileSettingsPage.WORKSPACE) },
-                SettingsRow(tr("Advanced"), tr("Turn limits, terminal, and tool output"), Icons.Outlined.Build) { onOpenPage(ProfileSettingsPage.ADVANCED) },
-            ),
-        ),
-        SettingsGroup(
-            title = tr("What Hermes can see & do"),
-            icon = Icons.Outlined.VerifiedUser,
-            tint = ConduitColors.Aura,
-            rows = listOf(
-                SettingsRow(tr("Health"), tr("Share what Health Connect holds"), Icons.Outlined.FavoriteBorder) { onOpenInfo("health") },
-                SettingsRow(tr("Location"), tr("Share where you are, at the detail you choose"), Icons.Outlined.LocationOn) { onOpenInfo("location") },
-                SettingsRow(tr("Pulse (beta)"), tr("What Hermes would bring up on its own"), Icons.Outlined.Notifications) { onOpenPulse() },
-            ),
-        ),
-        SettingsGroup(
-            title = tr("This app"),
-            icon = ConduitIcons.Sliders,
-            tint = ConduitColors.Accent,
-            rows = listOf(
-                SettingsRow(tr("Profiles"), tr("Rename, reorder, or change profile photos"), Icons.Outlined.Group, onClick = onOpenProfiles),
-                SettingsRow(tr("Appearance"), tr("Theme and interface preferences"), Icons.Outlined.Contrast) { onOpenInfo("appearance") },
-                SettingsRow(tr("Notifications"), tr("Delivery status and setup"), Icons.Outlined.Notifications, onClick = onOpenNotifications),
-            ),
-        ),
-        SettingsGroup(
-            title = tr("Server & help"),
-            icon = Icons.Outlined.Dns,
-            tint = ConduitColors.Accent,
-            rows = listOf(
-                SettingsRow(
-                    tr("Connection"),
-                    connectionDetail,
-                    Icons.Outlined.SettingsInputAntenna,
-                    statusDot = if (connected) ConduitColors.Success else ConduitColors.Attention,
-                ) { onOpenInfo("connection") },
-                SettingsRow(tr("Saved Dashboards"), dashboardUrl.ifBlank { tr("No dashboard saved") }, Icons.Outlined.Storage) { onOpenInfo("dashboards") },
-                SettingsRow(tr("Connection Setup"), tr("Test, troubleshoot, or change your connection"), Icons.Outlined.CheckCircle) { onOpenInfo("setup") },
-                SettingsRow(tr("Help & privacy"), tr("App information and data handling"), Icons.Outlined.HelpOutline) { onOpenInfo("help") },
-                SettingsRow(tr("Sign out"), profileDisplayName(state.currentProfile), Icons.AutoMirrored.Outlined.Logout, tint = ConduitColors.Attention, onClick = onSignOut),
-            ),
-        ),
-    )
-    val shown = if (query.isBlank()) groups else groups.mapNotNull { group ->
-        val rows = group.rows.filter { it.title.contains(query, ignoreCase = true) }
-        if (rows.isEmpty()) null else group.copy(rows = rows)
+    val accentDisplay = when (val acc = AppearanceSettings.accent) {
+        is AccentChoice -> acc.title
+        is CustomAccentColorPick -> acc.custom.hex
     }
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(24.dp),
-    ) {
-        item {
-            SettingsSearchField(query = query, onQuery = { query = it })
-        }
-        items(items = shown, key = { it.title }) { group ->
-            SettingsGroupCard(group)
+    val currentLanguageDisplay = remember(AppLanguageController.selection) {
+        if (AppLanguageController.selection == AppLanguages.SYSTEM) {
+            tr("System")
+        } else {
+            AppLanguages.shipped.firstOrNull { it.tag == AppLanguageController.selection }?.name
+                ?: AppLanguageController.selection
         }
     }
-}
 
-private data class SettingsRow(
-    val title: String,
-    val detail: String,
-    val icon: ImageVector,
-    val tint: Color = ConduitColors.Accent,
-    val statusDot: Color? = null,
-    val onClick: () -> Unit,
-)
-
-private data class SettingsGroup(
-    val title: String,
-    val icon: ImageVector,
-    val tint: Color,
-    val rows: List<SettingsRow>,
-)
-
-/** "2 pt glass": the 40 pt search capsule at the top of Settings home. */
-@Composable
-private fun SettingsSearchField(query: String, onQuery: (String) -> Unit) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 40.dp)
-            .background(ConduitColors.Surface.copy(alpha = 0.78f), RoundedCornerShape(20.dp))
-            .border(1.dp, ConduitColors.overlay(0.16f), RoundedCornerShape(20.dp))
-            .padding(start = 14.dp, end = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(ConduitIcons.Search, contentDescription = null, tint = ConduitColors.TextSecondary, modifier = Modifier.size(15.dp))
-        Spacer(Modifier.width(8.dp))
-        BasicTextField(
-            value = query,
-            onValueChange = onQuery,
-            modifier = Modifier.weight(1f),
-            singleLine = true,
-            textStyle = TextStyle(color = ConduitColors.TextPrimary, fontSize = 15.sp, lineHeight = 18.sp),
-            decorationBox = { inner ->
-                Box {
-                    if (query.isEmpty()) {
-                        Text(tr("Search settings"), color = ConduitColors.TextSecondary, fontSize = 15.sp, lineHeight = 18.sp)
-                    }
-                    inner()
-                }
+    Column(modifier = Modifier.fillMaxSize()) {
+        ConduitTopBar(
+            title = tr("Settings"),
+            subtitle = topSubtitle,
+            actions = {
+                SettingsStatusPill(
+                    label = if (connected) tr("Connected") else tr("Offline"),
+                    color = if (connected) ConduitColors.Success else ConduitColors.TextSecondary,
+                )
             },
         )
-        if (query.isNotEmpty()) {
-            Box(
+
+        ReadableContentWidth(
+            maxWidth = ConduitReadableWidth.SETTINGS_BASE,
+            modifier = Modifier.weight(1f),
+        ) {
+            LazyColumn(
                 modifier = Modifier
-                    .size(32.dp)
-                    .clickable { onQuery("") },
-                contentAlignment = Alignment.Center,
+                    .fillMaxSize()
+                    .conduitSoftEdgeFade(top = 10.dp, bottom = 32.dp),
+                contentPadding = PaddingValues(
+                    start = ConduitSpacing.ScreenHorizontal,
+                    end = ConduitSpacing.ScreenHorizontal,
+                    top = 4.dp,
+                    bottom = bottomPadding,
+                ),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Icon(
-                    ConduitIcons.Xmark,
-                    contentDescription = tr("Clear search"),
-                    tint = ConduitColors.TextSecondary,
-                    modifier = Modifier.size(14.dp),
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun SettingsGroupCard(group: SettingsGroup) {
-    Column {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.padding(horizontal = 16.dp),
-        ) {
-            Icon(group.icon, contentDescription = null, tint = group.tint, modifier = Modifier.size(12.dp))
-            Spacer(Modifier.width(6.dp))
-            Text(
-                text = group.title,
-                color = ConduitColors.TextSecondary,
-                fontSize = 13.sp,
-                lineHeight = 16.sp,
-                fontWeight = FontWeight.SemiBold,
-            )
-        }
-        Spacer(Modifier.height(8.dp))
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(ConduitColors.overlay(0.05f), RoundedCornerShape(20.dp))
-                .border(0.5.dp, ConduitColors.overlay(0.07f), RoundedCornerShape(20.dp)),
-        ) {
-            group.rows.forEachIndexed { index, row ->
-                SettingsRowLabel(row = row, first = index == 0)
-            }
-        }
-    }
-}
-
-@Composable
-private fun SettingsRowLabel(row: SettingsRow, first: Boolean) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = row.onClick),
-    ) {
-        if (!first) {
-            Box(
-                modifier = Modifier
-                    .padding(start = 56.dp)
-                    .fillMaxWidth()
-                    .height(0.5.dp)
-                    .background(ConduitColors.TextPrimary.copy(alpha = 0.14f)),
-            )
-        }
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 11.dp),
-        ) {
-            Box(modifier = Modifier.width(26.dp), contentAlignment = Alignment.CenterStart) {
-                Icon(row.icon, contentDescription = null, tint = row.tint, modifier = Modifier.size(17.dp))
-            }
-            Spacer(Modifier.width(14.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = row.title,
-                    color = ConduitColors.TextPrimary,
-                    fontSize = 16.sp,
-                    lineHeight = 19.sp,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    row.statusDot?.let {
-                        Box(Modifier.size(7.dp).background(it, CircleShape))
-                        Spacer(Modifier.width(5.dp))
+                if (updateState.hasPendingUpdate()) {
+                    item(key = "sec-update-banner") {
+                        UpdateAvailableBanner(
+                            state = updateState,
+                            onDownload = onDownloadUpdate,
+                            onInstall = onInstallUpdate,
+                            onCancelDownload = onCancelUpdateDownload,
+                            modifier = Modifier.padding(top = 6.dp, bottom = 4.dp),
+                        )
                     }
-                    Text(
-                        text = row.detail,
-                        color = ConduitColors.TextPrimary.copy(alpha = 0.58f),
-                        fontSize = 15.sp,
-                        lineHeight = 18.sp,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
+                }
+
+                // 1. Profile
+                item(key = "sec-profile") {
+                    ConduitSectionHeader(
+                        title = tr("Profile"),
+                        horizontalPadding = 0.dp,
                     )
+                    ConduitSettingsCard(modifier = Modifier.fillMaxWidth()) {
+                        Column {
+                            SettingsBadgeRow(
+                                title = tr("Connection"),
+                                subtitle = dashboardUrl.ifBlank { tr("No active dashboard") },
+                                icon = Icons.Rounded.CloudDone,
+                                iconTint = if (connected) ConduitColors.Success else ConduitColors.TextSecondary,
+                                trailingValue = if (connected) tr("Live") else tr("Offline"),
+                                onClick = { onOpenInfo("connection") },
+                            )
+                            ConduitHairlineDivider()
+                            SettingsBadgeRow(
+                                title = tr("Approvals & safety"),
+                                subtitle = tr("Working directory, approvals, and privacy"),
+                                icon = Icons.Rounded.Shield,
+                                iconTint = ConduitColors.Attention,
+                                onClick = { onOpenPage(ProfileSettingsPage.WORKSPACE) },
+                            )
+                            ConduitHairlineDivider()
+                            SettingsBadgeRow(
+                                title = tr("Chat"),
+                                subtitle = tr("Response behavior, visibility, and timezone"),
+                                icon = Icons.AutoMirrored.Rounded.Chat,
+                                iconTint = ConduitColors.Accent,
+                                onClick = { onOpenPage(ProfileSettingsPage.CHAT) },
+                            )
+                            ConduitHairlineDivider()
+                            SettingsBadgeRow(
+                                title = tr("Edit Profile"),
+                                subtitle = trf("Active profile: %s", activeProfileLabel),
+                                icon = Icons.Rounded.AccountCircle,
+                                iconTint = ConduitColors.Accent,
+                                trailingValue = activeProfileLabel,
+                                onClick = onOpenProfiles,
+                            )
+                        }
+                    }
+                }
+
+                // 2. Voice
+                item(key = "sec-voice") {
+                    ConduitSectionHeader(
+                        title = tr("Voice"),
+                        horizontalPadding = 0.dp,
+                    )
+                    ConduitSettingsCard(modifier = Modifier.fillMaxWidth()) {
+                        Column {
+                            SettingsBadgeRow(
+                                title = tr("Voice"),
+                                subtitle = tr("Classic, Live, dictation & Read Aloud"),
+                                icon = Icons.Rounded.GraphicEq,
+                                iconTint = ConduitColors.Voice,
+                                onClick = onOpenVoice,
+                            )
+                            ConduitHairlineDivider()
+                            SettingsBadgeRow(
+                                title = tr("Calls from Hermes"),
+                                subtitle = tr("Incoming rings, ringtones & auto-answer"),
+                                icon = Icons.Rounded.PhoneInTalk,
+                                iconTint = ConduitColors.Voice,
+                                onClick = { onOpenInfo("calls") },
+                            )
+                        }
+                    }
+                }
+
+                // 3. Hermes
+                item(key = "sec-hermes") {
+                    ConduitSectionHeader(
+                        title = tr("Hermes"),
+                        horizontalPadding = 0.dp,
+                    )
+                    ConduitSettingsCard(modifier = Modifier.fillMaxWidth()) {
+                        Column {
+                            SettingsBadgeRow(
+                                title = tr("Models & Providers"),
+                                subtitle = tr("Default model, reasoning, and providers"),
+                                icon = Icons.Rounded.AutoAwesome,
+                                iconTint = ConduitColors.Accent,
+                                onClick = { onOpenPage(ProfileSettingsPage.MODEL) },
+                            )
+                            ConduitHairlineDivider()
+                            SettingsBadgeRow(
+                                title = tr("Capabilities"),
+                                subtitle = tr("Skills, tools, connectors & plugins"),
+                                icon = Icons.Rounded.Extension,
+                                iconTint = ConduitColors.Scheduled,
+                                onClick = { onOpenInfo("skills") },
+                            )
+                            ConduitHairlineDivider()
+                            SettingsBadgeRow(
+                                title = tr("Memory & Delegation"),
+                                subtitle = tr("Memory, compression, and child agents"),
+                                icon = Icons.Rounded.Psychology,
+                                iconTint = ConduitColors.AccentSoft,
+                                onClick = { onOpenPage(ProfileSettingsPage.MEMORY) },
+                            )
+                            ConduitHairlineDivider()
+                            SettingsBadgeRow(
+                                title = tr("Scheduled Jobs"),
+                                subtitle = tr("Recurring runs, blueprints & schedules"),
+                                icon = Icons.Rounded.Schedule,
+                                iconTint = ConduitColors.Scheduled,
+                                onClick = onOpenScheduledJobs,
+                            )
+                            ConduitHairlineDivider()
+                            SettingsBadgeRow(
+                                title = tr("Projects"),
+                                subtitle = tr("Server-owned workspaces & project folders"),
+                                icon = Icons.Rounded.Folder,
+                                iconTint = ConduitColors.AuraText,
+                                onClick = onOpenProjects,
+                            )
+                            ConduitHairlineDivider()
+                            SettingsBadgeRow(
+                                title = tr("Workspace"),
+                                subtitle = tr("Browse host files & folders"),
+                                icon = Icons.Rounded.FolderOpen,
+                                iconTint = ConduitColors.AuraText,
+                                onClick = onOpenWorkspace,
+                            )
+                            ConduitHairlineDivider()
+                            SettingsBadgeRow(
+                                title = tr("Artifacts"),
+                                subtitle = tr("Files, images & outputs from chats"),
+                                icon = Icons.Rounded.CollectionsBookmark,
+                                iconTint = ConduitColors.Accent,
+                                onClick = onOpenArtifacts,
+                            )
+                            ConduitHairlineDivider()
+                            SettingsBadgeRow(
+                                title = tr("Bot Directory"),
+                                subtitle = tr("Who can find what your bots hold"),
+                                icon = Icons.Rounded.SmartToy,
+                                iconTint = ConduitColors.Accent,
+                                onClick = { onOpenInfo("directory") },
+                            )
+                            ConduitHairlineDivider()
+                            SettingsBadgeRow(
+                                title = tr("Advanced"),
+                                subtitle = tr("Turn limits, terminal, and tool output"),
+                                icon = Icons.Rounded.Tune,
+                                iconTint = ConduitColors.TextSecondary,
+                                onClick = { onOpenPage(ProfileSettingsPage.ADVANCED) },
+                            )
+                            ConduitHairlineDivider()
+                            SettingsBadgeRow(
+                                title = tr("Pulse"),
+                                subtitle = tr("Briefings, quiet hours & pulse memory"),
+                                icon = Icons.Rounded.WbSunny,
+                                iconTint = ConduitColors.Attention,
+                                onClick = onOpenPulse,
+                            )
+                        }
+                    }
+                }
+
+                // 4. App
+                item(key = "sec-app") {
+                    ConduitSectionHeader(
+                        title = tr("App"),
+                        horizontalPadding = 0.dp,
+                    )
+                    ConduitSettingsCard(modifier = Modifier.fillMaxWidth()) {
+                        Column {
+                            SettingsBadgeRow(
+                                title = tr("Appearance"),
+                                subtitle = tr("Theme, accent color & avatar shape"),
+                                icon = Icons.Rounded.Palette,
+                                iconTint = ConduitColors.Accent,
+                                trailingValue = accentDisplay,
+                                onClick = { onOpenInfo("appearance") },
+                            )
+                            ConduitHairlineDivider()
+                            SettingsBadgeRow(
+                                title = tr("Notifications"),
+                                subtitle = tr("Delivery status, pairing & E2EE keys"),
+                                icon = Icons.Rounded.NotificationsActive,
+                                iconTint = ConduitColors.Success,
+                                enabled = notificationsAvailable,
+                                onClick = onOpenNotifications,
+                            )
+                            ConduitHairlineDivider()
+                            SettingsBadgeRow(
+                                title = tr("App Language"),
+                                subtitle = tr("Per-app locale (instant switch)"),
+                                icon = Icons.Rounded.Language,
+                                iconTint = ConduitColors.AuraText,
+                                trailingValue = currentLanguageDisplay,
+                                onClick = onOpenAppLanguage,
+                            )
+                            ConduitHairlineDivider()
+                            SettingsBadgeRow(
+                                title = tr("Biometric Lock"),
+                                subtitle = tr("Protect saved dashboards with fingerprint or face"),
+                                icon = Icons.Rounded.Fingerprint,
+                                iconTint = ConduitColors.Scheduled,
+                                statusPill = if (biometricOn) {
+                                    {
+                                        SettingsStatusPill(
+                                            label = tr("On"),
+                                            color = ConduitColors.Success,
+                                        )
+                                    }
+                                } else {
+                                    null
+                                },
+                                onClick = { onOpenInfo("connection") },
+                            )
+                            ConduitHairlineDivider()
+                            SettingsBadgeRow(
+                                title = tr("Updates"),
+                                subtitle = tr("Auto-update, release channel & Wi-Fi preference"),
+                                icon = Icons.Rounded.SystemUpdate,
+                                iconTint = ConduitColors.AuraText,
+                                statusPill = if (hasAvailableUpdate) {
+                                    {
+                                        SettingsStatusPill(
+                                            label = tr("Update"),
+                                            color = ConduitColors.AuraText,
+                                        )
+                                    }
+                                } else {
+                                    null
+                                },
+                                trailingValue = if (!hasAvailableUpdate && currentVersionName.isNotBlank()) {
+                                    "v$currentVersionName"
+                                } else {
+                                    null
+                                },
+                                onClick = { onOpenInfo("updates") },
+                            )
+                        }
+                    }
+                }
+
+                // 5. On this device
+                item(key = "sec-device") {
+                    ConduitSectionHeader(
+                        title = tr("On this device"),
+                        horizontalPadding = 0.dp,
+                    )
+                    ConduitSettingsCard(modifier = Modifier.fillMaxWidth()) {
+                        Column {
+                            SettingsBadgeRow(
+                                title = tr("Location"),
+                                subtitle = tr("On-demand locate, maps & precision consent"),
+                                icon = Icons.Rounded.LocationOn,
+                                iconTint = ConduitColors.Success,
+                                onClick = { onOpenInfo("location") },
+                            )
+                            ConduitHairlineDivider()
+                            SettingsBadgeRow(
+                                title = tr("Health"),
+                                subtitle = tr("Share what Health Connect holds"),
+                                icon = Icons.Rounded.Favorite,
+                                iconTint = ConduitColors.Destructive,
+                                onClick = { onOpenInfo("health") },
+                            )
+                        }
+                    }
+                }
+
+                // 6. Server
+                item(key = "sec-server") {
+                    ConduitSectionHeader(
+                        title = tr("Server"),
+                        horizontalPadding = 0.dp,
+                    )
+                    ConduitSettingsCard(modifier = Modifier.fillMaxWidth()) {
+                        Column {
+                            SettingsBadgeRow(
+                                title = tr("Saved Dashboards"),
+                                subtitle = tr("Switch, rename or sign out dashboards"),
+                                icon = Icons.Rounded.Dns,
+                                iconTint = ConduitColors.Accent,
+                                trailingValue = if (savedDashboardsCount > 0) savedDashboardsCount.toString() else null,
+                                onClick = { onOpenInfo("dashboards") },
+                            )
+                            ConduitHairlineDivider()
+                            SettingsBadgeRow(
+                                title = tr("Connection Setup"),
+                                subtitle = tr("Test, troubleshoot, or change your connection"),
+                                icon = Icons.Rounded.SettingsEthernet,
+                                iconTint = ConduitColors.AuraText,
+                                onClick = { onOpenInfo("setup") },
+                            )
+                            ConduitHairlineDivider()
+                            SettingsBadgeRow(
+                                title = tr("Sign Out of This Dashboard"),
+                                subtitle = dashboardLabel,
+                                icon = Icons.AutoMirrored.Rounded.Logout,
+                                iconTint = ConduitColors.Destructive,
+                                showChevron = false,
+                                onClick = onSignOut,
+                            )
+                        }
+                    }
+                }
+
+                // 7. About + Footer Trust Strip
+                item(key = "sec-about") {
+                    ConduitSectionHeader(
+                        title = tr("About"),
+                        horizontalPadding = 0.dp,
+                    )
+                    ConduitSettingsCard(modifier = Modifier.fillMaxWidth()) {
+                        SettingsBadgeRow(
+                            title = tr("About Hermes Conduit"),
+                            subtitle = tr("App information, privacy & saved chats"),
+                            icon = Icons.Rounded.Info,
+                            iconTint = ConduitColors.TextSecondary,
+                            onClick = { onOpenInfo("help") },
+                        )
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 6.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = tr("Hermes Conduit for Android"),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = ConduitColors.TextTertiary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            TrustBadgeHint(icon = Icons.Rounded.VerifiedUser, label = tr("Keystore E2EE"))
+                            TrustBadgeHint(icon = Icons.Rounded.Lock, label = tr("Write-only secrets"))
+                        }
+                    }
                 }
             }
-            Spacer(Modifier.width(8.dp))
-            Icon(
-                ConduitIcons.ChevronRight,
-                contentDescription = null,
-                tint = ConduitColors.TextTertiary,
-                modifier = Modifier.size(13.dp),
-            )
         }
     }
 }
+
+@Composable
+private fun TrustBadgeHint(icon: ImageVector, label: String) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = ConduitColors.TextTertiary,
+            modifier = Modifier.size(13.dp),
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = ConduitColors.TextTertiary,
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
+private fun AppLanguageSubpage(onBack: () -> Unit) {
+    val context = LocalContext.current
+    val selectedTag = AppLanguageController.selection
+    val options = remember {
+        listOf(AppLanguages.SYSTEM to tr("System Default")) +
+            AppLanguages.shipped.map { it.tag to it.name }
+    }
+
+    SettingsSubpageScaffold(
+        title = tr("App Language"),
+        subtitle = tr("Instant locale switch"),
+        onBack = onBack,
+    ) {
+        item(key = "language-card") {
+            ConduitSettingsCard(modifier = Modifier.fillMaxWidth()) {
+                Column {
+                    options.forEachIndexed { index, (tag, label) ->
+                        if (index > 0) ConduitHairlineDivider(insetStart = 16.dp, insetEnd = 16.dp)
+                        val isSelected = tag == selectedTag
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    context.findFragmentActivity()?.let { activity ->
+                                        AppLanguageController.select(activity, tag)
+                                    }
+                                }
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.bodyLarge,
+                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                color = if (isSelected) ConduitColors.Accent else ConduitColors.TextPrimary,
+                                modifier = Modifier.weight(1f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            if (isSelected) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Check,
+                                    contentDescription = null,
+                                    tint = ConduitColors.Accent,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Day sections, timestamps, updating pill & activity helper (preserved API)
+// ---------------------------------------------------------------------------
 
 /**
  * A day bucket of the Chats list: [key] is the stable value that picks its
@@ -1366,7 +2950,10 @@ fun daySectionKey(epochSeconds: Double, nowMillis: Long): String {
     val cal = Calendar.getInstance()
     cal.timeInMillis = nowMillis
     val todayStart = cal.clone() as Calendar
-    todayStart.set(Calendar.HOUR_OF_DAY, 0); todayStart.set(Calendar.MINUTE, 0); todayStart.set(Calendar.SECOND, 0); todayStart.set(Calendar.MILLISECOND, 0)
+    todayStart.set(Calendar.HOUR_OF_DAY, 0)
+    todayStart.set(Calendar.MINUTE, 0)
+    todayStart.set(Calendar.SECOND, 0)
+    todayStart.set(Calendar.MILLISECOND, 0)
     val startOfYesterday = (todayStart.clone() as Calendar).apply { add(Calendar.DAY_OF_YEAR, -1) }
     val startOfWeek = (todayStart.clone() as Calendar).apply { add(Calendar.DAY_OF_YEAR, -6) }
     val dateMs = (if (epochSeconds > 1e12) epochSeconds / 1000.0 else epochSeconds) * 1000.0
@@ -1402,8 +2989,7 @@ private fun groupByDay(sessions: List<SessionSummary>): List<Pair<DaySection, Li
 }
 
 /**
- * A row's time, as iOS `formattedSessionTimestamp` (HermesClient.swift:6467):
- * the clock time alone today, else the abbreviated day and time.
+ * A row's time: clock time alone today, else abbreviated day and time.
  */
 private fun sessionTime(context: android.content.Context, epochSeconds: Double): String {
     val then = (if (epochSeconds > 1e12) epochSeconds else epochSeconds * 1000.0).toLong()
@@ -1412,21 +2998,22 @@ private fun sessionTime(context: android.content.Context, epochSeconds: Double):
     val was = Calendar.getInstance().apply { timeInMillis = then }
     val sameDay = now.get(Calendar.YEAR) == was.get(Calendar.YEAR) &&
         now.get(Calendar.DAY_OF_YEAR) == was.get(Calendar.DAY_OF_YEAR)
-    val pattern = if (sameDay) null
-    else android.text.format.DateFormat.getBestDateTimePattern(Locale.getDefault(), "MMMdjm")
-    val format = if (pattern == null) {
-        android.text.format.DateFormat.getTimeFormat(context)
+    val pattern = if (sameDay) {
+        null
     } else {
-        java.text.SimpleDateFormat(pattern, Locale.getDefault())
+        DateFormat.getBestDateTimePattern(Locale.getDefault(), "MMMdjm")
+    }
+    val format = if (pattern == null) {
+        DateFormat.getTimeFormat(context)
+    } else {
+        SimpleDateFormat(pattern, Locale.getDefault())
     }
     return format.format(date)
 }
 
 /**
- * Whether the Chats list says "Updating…" over its rows, after iOS
- * `showsChatListUpdating(overProjects:hidesPulseHomeChat:)`
- * (AppState+Session.swift:428-443): rows are on screen and a read or a
- * connecting socket is on its way. A pull to refresh has its own spinner, and
+ * Whether the Chats list says "Updating…" over its rows: rows are on screen and a read
+ * or a connecting socket is on its way. A pull to refresh has its own spinner, and
  * a list with no rows says "Loading…" itself.
  */
 internal fun showsChatListUpdating(state: SessionsUiState, socketState: SocketState): Boolean =
@@ -1434,17 +3021,12 @@ internal fun showsChatListUpdating(state: SessionsUiState, socketState: SocketSt
         (state.pinned.isNotEmpty() || state.recent.isNotEmpty()) &&
         (state.reading || socketState == SocketState.Connecting)
 
-/** How long a read may take before the pill shows, and stays after it ends (iOS ChatListUpdatingPill). */
 private const val UPDATING_SHOW_DELAY_MS = 400L
 private const val UPDATING_HIDE_DELAY_MS = 300L
 
 /**
- * "Updating…" over the Chats list while rows that may be out of date are read
- * again (iOS `ChatListUpdatingPill`, Components/ChatListUpdatingPill.swift:32,
- * overlaid from V2ChatsView.swift:708). It waits a moment before it shows so a
- * quick read doesn't flash it, and stays a moment after so a connection
- * handing over to its read doesn't blink it off and on. It floats over the
- * rows at the bottom and takes no taps.
+ * "Updating…" pill floating calmly above the bottom capsule bar while rows that may be
+ * out of date are read again.
  */
 @Composable
 fun ChatListUpdatingPill(isUpdating: Boolean) {
@@ -1453,13 +3035,15 @@ fun ChatListUpdatingPill(isUpdating: Boolean) {
         delay(if (isUpdating) UPDATING_SHOW_DELAY_MS else UPDATING_HIDE_DELAY_MS)
         if (shown != isUpdating) shown = isUpdating
     }
-    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
+    val bottomChrome = LocalShellBottomChrome.current
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(bottom = bottomChrome + 8.dp),
+        contentAlignment = Alignment.BottomCenter,
+    ) {
         if (shown) {
-            Surface(
-                shape = RoundedCornerShape(50),
-                color = ConduitColors.Surface.copy(alpha = 0.92f),
-                modifier = Modifier.padding(bottom = 8.dp),
-            ) {
+            ConduitGlassControl(cornerRadius = 20.dp) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
@@ -1472,8 +3056,8 @@ fun ChatListUpdatingPill(isUpdating: Boolean) {
                     Spacer(Modifier.width(6.dp))
                     Text(
                         text = tr("Updating…"),
+                        style = MaterialTheme.typography.labelMedium,
                         color = ConduitColors.TextSecondary,
-                        fontSize = 12.sp,
                         fontWeight = FontWeight.Medium,
                         maxLines = 1,
                     )
@@ -1482,7 +3066,6 @@ fun ChatListUpdatingPill(isUpdating: Boolean) {
         }
     }
 }
-
 
 /** The activity behind a Compose context (the context may be wrapped for the app language). */
 internal fun android.content.Context.findFragmentActivity(): androidx.fragment.app.FragmentActivity? {

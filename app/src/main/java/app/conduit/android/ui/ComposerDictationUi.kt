@@ -19,6 +19,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
@@ -38,7 +39,10 @@ import app.conduit.android.ui.theme.ConduitColors
 import app.conduit.android.voice.ComposerDictation
 import app.conduit.android.voice.ComposerDictationService
 import app.conduit.android.voice.DictationCustomWords
+import app.conduit.android.voice.DictationDraftSession
 import app.conduit.android.voice.DictationException
+
+private class DraftSessionHolder(var active: DictationDraftSession? = null)
 
 /** What the composer needs from its dictation: the service (for state) and the mic's tap. */
 class ComposerDictationController(
@@ -63,32 +67,49 @@ fun rememberComposerDictation(
     val context = LocalContext.current
     val app = context.applicationContext as app.conduit.android.ConduitApp
     val service = remember { ComposerDictationService(context) { app.voiceBackend } }
+    val sessionHolder = remember(service) { DraftSessionHolder() }
     val latestText = rememberUpdatedState(text)
     val latestChange = rememberUpdatedState(onTextChange)
     val latestError = rememberUpdatedState(onError)
+
+    // Keep the active dictation session synced with every committed composer state so
+    // pending dictation writes aren't mistaken for typing, while genuine external edits end dictation.
+    SideEffect {
+        val session = sessionHolder.active
+        if (session != null && service.isDictating && !service.isTranscribing) {
+            if (!session.observeDraft(text)) {
+                sessionHolder.active = null
+                service.cancel()
+            }
+        }
+    }
 
     fun begin() {
         // Reserved first: it ends a dictation still settling, whose callbacks
         // must not be the new ones.
         val token = service.reserveStart() ?: return
-        val prefix = latestText.value
-        var lastWrite: String? = null
+        val session = DictationDraftSession(latestText.value)
+        sessionHolder.active = session
         service.onTranscript = { transcript ->
-            val current = latestText.value
+            val previous = session.lastWritten
+            val draft = session.nextDraft(latestText.value, transcript)
             // Typed or replaced since dictation last wrote it: end the dictation
             // instead of writing over the change.
-            if (!ComposerDictation.draftIsAsDictationLeftIt(current, prefix, lastWrite)) {
+            if (draft == null) {
+                sessionHolder.active = null
                 service.cancel()
-            } else {
-                val draft = ComposerDictation.draft(prefix, transcript)
-                lastWrite = draft
+            } else if (draft != previous) {
                 latestChange.value(draft)
             }
+        }
+        service.onFinish = {
+            if (sessionHolder.active === session) sessionHolder.active = null
         }
         service.onFailure = { message -> latestError.value(message) }
         try {
             service.start(token, DictationCustomWords.load(context), app.voicePrefs.dictationEngine)
         } catch (e: DictationException) {
+            if (sessionHolder.active === session) sessionHolder.active = null
             latestError.value(e.message ?: tr("Dictation isn't available right now."))
         }
     }
@@ -113,17 +134,23 @@ fun rememberComposerDictation(
             ComposerDictation.Tap.Nothing -> Unit
         }
     }
+    val latestMicTap = rememberUpdatedState(onMicTap)
 
     // The composer going away mid-dictation ends it; the screen stays on while
     // the microphone is open (iOS ScreenAwakeCoordinator, #3900).
-    DisposableEffect(service) { onDispose { service.cancel() } }
+    DisposableEffect(service) {
+        onDispose {
+            sessionHolder.active = null
+            service.destroy()
+        }
+    }
     val view = LocalView.current
     DisposableEffect(service.isCapturing) {
         view.keepScreenOn = service.isCapturing
         onDispose { view.keepScreenOn = false }
     }
 
-    return remember(service) { ComposerDictationController(service) { onMicTap() } }
+    return remember(service) { ComposerDictationController(service) { latestMicTap.value() } }
 }
 
 private val MICROPHONE_DENIED: String
@@ -160,7 +187,7 @@ internal fun DictationStopButton(service: ComposerDictationService) {
             .width(112.dp)
             .height(32.dp)
             .background(
-                if (waits) ConduitColors.overlay(0.04f) else Color(0xFFFF453A),
+                if (waits) ConduitColors.overlay(0.04f) else ConduitColors.Destructive,
                 RoundedCornerShape(16.dp),
             )
             // Its last words are on their way: stopping now would lose them.

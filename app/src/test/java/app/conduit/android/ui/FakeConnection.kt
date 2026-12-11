@@ -32,6 +32,8 @@ class FakeConnection(val signInError: Throwable? = null) : ConduitConnection {
 
     var lastCredentials: Credentials? = null
     var saved: Credentials? = null
+    /** How many times sign-in was attempted (issue #104 gate tests). */
+    var signInCalls = 0
 
     /** How many times a waiting message ended the quiet return window. */
     var endQuietReturnCalls = 0
@@ -99,8 +101,16 @@ class FakeConnection(val signInError: Throwable? = null) : ConduitConnection {
     // sessions / profiles
     var sessionsResult: List<SessionSummary> = emptyList()
     var profilesResult: List<String> = listOf("default")
+    var botRosterResult: app.conduit.android.proto.BotRosterSnapshot? = null
     var sessionsError: Throwable? = null
     var sessionsCalls = 0
+
+    // models
+    var modelDefaultsResult: app.conduit.android.data.ProfileModelDefaults? = null
+    var modelDefaultsError: Throwable? = null
+    var modelDefaultsCalls = 0
+    val setMainModelCalls = mutableListOf<Triple<String, String, String>>()
+    var setMainModelError: Throwable? = null
 
     // chat management (plan 2, task 2.2)
     var renameResult: String? = null
@@ -129,6 +139,7 @@ class FakeConnection(val signInError: Throwable? = null) : ConduitConnection {
 
     override fun resumeSaved(c: Credentials) { saved = c }
     override suspend fun signIn(c: Credentials) {
+        signInCalls++
         signInError?.let { throw it }
         lastCredentials = c
         saved = c
@@ -143,6 +154,16 @@ class FakeConnection(val signInError: Throwable? = null) : ConduitConnection {
         return sessionsResult
     }
     override suspend fun profiles(): List<String> = profilesResult
+    override suspend fun botRoster(): app.conduit.android.proto.BotRosterSnapshot? = botRosterResult
+    override suspend fun modelDefaults(): app.conduit.android.data.ProfileModelDefaults? {
+        modelDefaultsCalls++
+        modelDefaultsError?.let { throw it }
+        return modelDefaultsResult
+    }
+    override suspend fun setMainModel(provider: String, model: String, reasoning: String) {
+        setMainModelCalls += Triple(provider, model, reasoning)
+        setMainModelError?.let { throw it }
+    }
     override suspend fun createSession(): ChatIds = ChatIds(live = "live-new", stored = "stored-new")
 
     override suspend fun resume(stored: String, profile: String?): Resumed {

@@ -1,8 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- GitHub release self-updates (Settings > App > Updates). Split into a github flavor before Google Play upload. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <!-- Asked for before notifications are turned on (Settings > Notifications). -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- A call from Hermes may take over the screen while it is off (Settings > Calls from Hermes). The app itself never shows over the lock screen. -->
@@ -63,6 +66,10 @@
         <!-- Read Aloud and voice replies with this phone's own voice (TextToSpeech). -->
         <intent>
             <action android:name="android.intent.action.TTS_SERVICE" />
+        </intent>
+        <!-- UnifiedPush distributors (ntfy, NextPush, Sunup) on Android 11+. -->
+        <intent>
+            <action android:name="org.unifiedpush.android.distributor.ACTION_REGISTER" />
         </intent>
     </queries>
 
@@ -157,6 +164,28 @@
                 <action android:name="com.google.firebase.MESSAGING_EVENT" />
             </intent-filter>
         </service>
+
+        <!-- UnifiedPush distributor broadcasts (ntfy, NextPush, Sunup); zero third-party SDK.
+             UnifiedPush requires an exported receiver with no sender permission so any user-chosen
+             distributor app can deliver broadcasts; UnifiedPushReceiver validates the connector
+             token and fails closed on unauthenticated or malformed payloads. -->
+        <receiver
+            android:name=".push.UnifiedPushReceiver"
+            android:exported="true"
+            tools:ignore="ExportedReceiver">
+            <intent-filter>
+                <action android:name="org.unifiedpush.android.connector.ACTION_MESSAGE" />
+                <action android:name="org.unifiedpush.android.connector.ACTION_NEW_ENDPOINT" />
+                <action android:name="org.unifiedpush.android.connector.ACTION_REGISTRATION_FAILED" />
+                <action android:name="org.unifiedpush.android.connector.ACTION_UNREGISTERED" />
+            </intent-filter>
+        </receiver>
+
+        <!-- Direct Connection periodic background poller (JobScheduler, API 26+). -->
+        <service
+            android:name=".push.DirectPushJobService"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
 
         <!-- Approve or Reject on an approval's notification, answered in the
              background on the push's dashboard. -->

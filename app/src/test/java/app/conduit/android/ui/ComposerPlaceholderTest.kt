@@ -25,9 +25,40 @@ class ComposerPlaceholderTest {
     }
 
     @Test
-    fun `the default profile stays Hermes`() {
+    fun `the default profile stays Hermes when no custom display name is configured`() {
         assertEquals("Hermes", ComposerPlaceholder.agentName("default", emptyList()))
         assertEquals("Hermes", ComposerPlaceholder.agentName(null, emptyList()))
         assertEquals("Hermes", ComposerPlaceholder.agentName("  ", emptyList()))
+        val unnamedDefault = listOf(BotProfile(name = "default", isDefault = true))
+        assertEquals("Hermes", ComposerPlaceholder.agentName("default", unnamedDefault))
+        val literalDefault = listOf(BotProfile(name = "default", isDefault = true, displayName = "Default"))
+        assertEquals("Hermes", ComposerPlaceholder.agentName("default", literalDefault))
+    }
+
+    @Test
+    fun `the default profile uses its configured displayName or botTitle`() {
+        val byDisplayName = listOf(BotProfile(name = "default", isDefault = true, displayName = "photon"))
+        assertEquals("photon", ComposerPlaceholder.agentName("default", byDisplayName))
+        assertEquals("photon", ComposerPlaceholder.agentName(null, byDisplayName))
+
+        val byBotTitle = listOf(
+            BotProfile(name = "default", isDefault = true, displayName = "Main", botTitle = "photon"),
+        )
+        assertEquals("photon", ComposerPlaceholder.agentName("default", byBotTitle))
+        assertEquals("photon", ComposerPlaceholder.agentName("  ", byBotTitle))
+
+        val renamedDefaultSlug = listOf(BotProfile(name = "photon", isDefault = true, displayName = "photon"))
+        assertEquals("photon", ComposerPlaceholder.agentName("default", renamedDefaultSlug))
+    }
+
+    @Test
+    fun `message header resolution uses custom default bot name over Hermes default`() {
+        val photonBot = BotProfile(name = "default", isDefault = true, displayName = "photon")
+        assertEquals("photon", resolveMessageAgentName(ChatViewModel.AGENT_NAME, photonBot, "default"))
+        assertEquals("photon", resolveMessageAgentName("photon", photonBot, "default"))
+
+        val unnamedDefault = BotProfile(name = "default", isDefault = true)
+        assertEquals("Hermes", resolveMessageAgentName(ChatViewModel.AGENT_NAME, unnamedDefault, "default"))
+        assertEquals("Hermes", resolveMessageAgentName("", null, null))
     }
 }

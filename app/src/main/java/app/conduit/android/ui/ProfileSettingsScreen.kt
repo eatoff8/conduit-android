@@ -1,7 +1,5 @@
 package app.conduit.android.ui
 
-import app.conduit.android.data.tr
-import app.conduit.android.data.trf
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -11,50 +9,51 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Save
+import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.conduit.android.data.ProfileConfigOptions
 import app.conduit.android.data.ProfileConfigSchema
 import app.conduit.android.data.ProfileSettingControl
@@ -63,20 +62,36 @@ import app.conduit.android.data.ProfileSettingValue
 import app.conduit.android.data.ProfileSettings
 import app.conduit.android.data.ProfileSettingsPage
 import app.conduit.android.data.ReplySpeedSetting
+import app.conduit.android.data.tr
+import app.conduit.android.data.trf
+import app.conduit.android.ui.theme.AccentButtonStyle
+import app.conduit.android.ui.theme.ConduitAccentButton
+import app.conduit.android.ui.theme.ConduitCapsuleIconButton
 import app.conduit.android.ui.theme.ConduitColors
+import app.conduit.android.ui.theme.ConduitControlCapsule
+import app.conduit.android.ui.theme.ConduitHairlineDivider
+import app.conduit.android.ui.theme.ConduitSectionHeader
+import app.conduit.android.ui.theme.ConduitSettingsCard
+import app.conduit.android.ui.theme.SettingsNoticeBanner
+import app.conduit.android.ui.theme.SettingsSegmentedBar
+import app.conduit.android.ui.theme.SettingsSubpageScaffold
+import app.conduit.android.ui.theme.SettingsToggleRow
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.time.ZoneId
 
+private enum class ModelSettingsTab {
+    MODEL,
+    FALLBACKS,
+    HELPERS,
+}
+
 /**
- * One of Settings' config-driven pages, ported from iOS
- * `ProfileConfigSettingsPage` (AuxiliaryViews.swift:3418-3840): a title and
- * subtitle, then a card per section, each row a setting's name over what it
- * does and its control. Saves are one at a time, a failed save shows under
- * its row and puts the old value back, and a text or number field is saved
- * on commit (Done or Save), as iOS does.
+ * Config-driven profile settings page built on [SettingsSubpageScaffold] and
+ * [ConduitSettingsCard]. Saves one field at a time; a failed save displays inline
+ * and restores the previous value.
  */
 @Composable
 fun ProfileSettingsScreen(
@@ -88,8 +103,10 @@ fun ProfileSettingsScreen(
     BackHandler(onBack = onBack)
     val scope = rememberCoroutineScope()
     val state = remember(page) { SettingsPageState(connection, scope) }
+    var reloadTick by remember(page) { mutableIntStateOf(0) }
+    var modelTab by rememberSaveable(page) { mutableStateOf(ModelSettingsTab.MODEL) }
 
-    LaunchedEffect(page) { state.load(page) }
+    LaunchedEffect(page, reloadTick) { state.load(page) }
     LaunchedEffect(state.savedKey) {
         val key = state.savedKey ?: return@LaunchedEffect
         delay(SAVED_CONFIRMATION_MS)
@@ -104,126 +121,121 @@ fun ProfileSettingsScreen(
         if (shown.isEmpty()) null else title to shown
     }
 
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .statusBarsPadding()
-            .navigationBarsPadding()
-            .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(24.dp),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onBack, modifier = Modifier.size(40.dp)) {
-                Icon(
-                    ConduitIcons.ChevronBack,
-                    contentDescription = tr("Back"),
-                    tint = ConduitColors.TextPrimary,
-                    modifier = Modifier.size(20.dp),
+    SettingsSubpageScaffold(
+        title = tr(page.title),
+        subtitle = page.subtitle.takeIf { it.isNotEmpty() }?.let { tr(it) },
+        onBack = onBack,
+        modifier = modifier,
+        actions = {
+            ConduitControlCapsule {
+                ConduitCapsuleIconButton(
+                    icon = Icons.Rounded.Refresh,
+                    contentDescription = tr("Reload"),
+                    enabled = !state.loading,
+                    onClick = { reloadTick += 1 },
                 )
             }
-            Spacer(Modifier.width(4.dp))
-            Text(
-                text = tr(page.title),
-                color = ConduitColors.TextPrimary,
-                fontSize = 24.sp,
-                lineHeight = 29.sp,
-                fontWeight = FontWeight.Bold,
-            )
-        }
-
-        if (page.subtitle.isNotEmpty()) {
-            Text(
-                text = tr(page.subtitle),
-                color = ConduitColors.TextSecondary,
-                fontSize = 13.sp,
-                lineHeight = 17.sp,
-            )
-        }
-
-        // The default model comes first, then the page's own fields (iOS `leadingSection`).
+        },
+    ) {
         if (page == ProfileSettingsPage.MODEL) {
-            ModelDefaultsSection(connection)
-            FallbackModelsSection(connection)
-            HelperModelsSection(connection)
+            item(key = "model-tabs") {
+                SettingsSegmentedBar(
+                    options = ModelSettingsTab.entries,
+                    selectedOption = modelTab,
+                    labelOf = { tab ->
+                        when (tab) {
+                            ModelSettingsTab.MODEL -> tr("Model")
+                            ModelSettingsTab.FALLBACKS -> tr("Fallbacks")
+                            ModelSettingsTab.HELPERS -> tr("Helpers")
+                        }
+                    },
+                    onSelect = { modelTab = it },
+                )
+            }
+            item(key = "model-tab-${modelTab.name}") {
+                when (modelTab) {
+                    ModelSettingsTab.MODEL -> ModelDefaultsSection(connection)
+                    ModelSettingsTab.FALLBACKS -> FallbackModelsSection(connection)
+                    ModelSettingsTab.HELPERS -> HelperModelsSection(connection)
+                }
+            }
         }
 
-        if (state.loading) {
-            Column(
-                modifier = Modifier.fillMaxWidth().height(180.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
-            ) {
-                CircularProgressIndicator(color = ConduitColors.Accent, strokeWidth = 2.dp)
-                Text(tr("Loading profile settings…"), color = ConduitColors.TextSecondary, fontSize = 14.sp)
+        if (page != ProfileSettingsPage.MODEL || modelTab == ModelSettingsTab.MODEL) {
+            if (state.loading) {
+                item(key = "profile-loading") {
+                    ConduitSettingsCard(modifier = Modifier.fillMaxWidth()) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 36.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            CircularProgressIndicator(
+                                color = ConduitColors.Accent,
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(28.dp),
+                            )
+                            Text(
+                                text = tr("Loading profile settings…"),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = ConduitColors.TextSecondary,
+                            )
+                        }
+                    }
+                }
+            } else {
+                state.loadError?.let { message ->
+                    item(key = "profile-load-error") {
+                        SettingsNoticeBanner(
+                            message = tr(message),
+                            isError = true,
+                        )
+                    }
+                }
+                cards.forEachIndexed { cardIndex, (title, fields) ->
+                    item(key = "profile-card-$cardIndex-${title.orEmpty()}") {
+                        SettingsFieldCard(title, fields, state)
+                    }
+                }
             }
-        } else {
-            state.loadError?.let { message ->
-                Text(tr(message), color = ConduitColors.Attention, fontSize = 13.sp)
-            }
-            cards.forEach { (title, fields) -> SettingsFieldCard(title, fields, state) }
         }
-        // Kept on this device, so it shows without Hermes' answer (iOS `ReplySpeedSettings`).
+
+        // Kept on this device, so it shows without Hermes' answer.
         if (page == ProfileSettingsPage.CHAT) {
-            ReplySpeedCard()
-            ChatDeviceSettingsCards()
+            item(key = "reply-speed") {
+                ReplySpeedCard()
+            }
+            item(key = "chat-device-settings") {
+                ChatDeviceSettingsCards()
+            }
         }
     }
 }
 
 /**
- * Show reply speed (iOS `ReplySpeedSettings`, AuxiliaryViews.swift:2115-2135):
- * each reply's tokens per second beside its time, as the plugin measured it.
- * Kept on this device, off by default.
+ * Show reply speed: each reply's tokens per second beside its time, kept on this device.
  */
 @Composable
 private fun ReplySpeedCard() {
     val context = LocalContext.current
     val enabled by ReplySpeedSetting.enabled.collectAsStateWithLifecycle()
-    Column {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.padding(horizontal = 16.dp),
-        ) {
-            Box(Modifier.size(6.dp).background(ConduitColors.Aura, CircleShape))
-            Spacer(Modifier.width(7.dp))
-            Text(
-                text = tr("Reply speed"),
-                color = ConduitColors.TextSecondary,
-                fontSize = 13.sp,
-                lineHeight = 16.sp,
-                fontWeight = FontWeight.SemiBold,
-            )
-        }
-        Spacer(Modifier.height(8.dp))
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(ConduitColors.overlay(0.05f), RoundedCornerShape(20.dp))
-                .border(0.5.dp, ConduitColors.overlay(0.07f), RoundedCornerShape(20.dp))
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Text(
-                text = "Shows how fast each reply was written, in tokens per second, at the start of its row. " +
-                    "The Conduit plugin measures it from your provider's token counts and the time the model " +
-                    "spent writing, so replies from before plugin 0.204.0 show none.",
-                color = ConduitColors.TextSecondary,
-                fontSize = 13.sp,
-                lineHeight = 17.sp,
-            )
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = tr("Show reply speed"),
-                    color = ConduitColors.TextPrimary,
-                    fontSize = 16.sp,
-                    modifier = Modifier.weight(1f),
-                )
-                Spacer(Modifier.width(12.dp))
-                Switch(
+    Column(modifier = Modifier.fillMaxWidth()) {
+        ConduitSectionHeader(title = tr("Reply speed"), horizontalPadding = 0.dp)
+        ConduitSettingsCard(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                SettingsToggleRow(
+                    title = tr("Show reply speed"),
+                    subtitle = tr(
+                        "Shows how fast each reply was written, in tokens per second, at the start of its row. " +
+                            "The Conduit plugin measures it from your provider's token counts and the time the model " +
+                            "spent writing, so replies from before plugin 0.204.0 show none.",
+                    ),
+                    icon = Icons.Rounded.Speed,
+                    iconTint = ConduitColors.Accent,
                     checked = enabled,
                     onCheckedChange = { ReplySpeedSetting.set(context, it) },
-                    colors = accentSwitchColors(),
                 )
             }
         }
@@ -292,11 +304,11 @@ private class SettingsPageState(
         fieldErrors = fieldErrors - field.key
     }
 
-    /** Saves the typed value of a text, number, list or time-zone field (iOS `saveDraft`). */
+    /** Saves the typed value of a text, number, list or time-zone field. */
     fun commitDraft(field: ProfileSettingField) {
         if (savingKey != null) return
         val raw = draft(field)
-        when (val control = field.control) {
+        when (field.control) {
             is ProfileSettingControl.Number -> {
                 val number = ProfileSettingValue.parseNumber(raw)
                 if (number == null) {
@@ -320,7 +332,6 @@ private class SettingsPageState(
                 commit(field, ProfileSettingValue.StringList(listEntries(raw)))
             }
             else -> {
-                // A `Text` field; any other control's draft is its text.
                 commit(field, ProfileSettingValue.Text(raw))
             }
         }
@@ -375,41 +386,18 @@ private fun SettingsFieldCard(
     fields: List<ProfileSettingField>,
     state: SettingsPageState,
 ) {
-    Column {
+    Column(modifier = Modifier.fillMaxWidth()) {
         if (title != null) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.padding(horizontal = 16.dp),
-            ) {
-                Box(Modifier.size(6.dp).background(ConduitColors.Aura, CircleShape))
-                Spacer(Modifier.width(7.dp))
-                Text(
-                    text = tr(title),
-                    color = ConduitColors.TextSecondary,
-                    fontSize = 13.sp,
-                    lineHeight = 16.sp,
-                    fontWeight = FontWeight.SemiBold,
-                )
-            }
-            Spacer(Modifier.height(8.dp))
+            ConduitSectionHeader(title = tr(title), horizontalPadding = 0.dp)
         }
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(ConduitColors.overlay(0.05f), RoundedCornerShape(20.dp))
-                .border(0.5.dp, ConduitColors.overlay(0.07f), RoundedCornerShape(20.dp)),
-        ) {
-            fields.forEachIndexed { index, field ->
-                if (index > 0) {
-                    Box(
-                        modifier = Modifier
-                            .padding(start = 16.dp)
-                            .fillMaxWidth()
-                            .height(0.5.dp)
-                            .background(ConduitColors.TextPrimary.copy(alpha = 0.14f)),
-                    )
+        ConduitSettingsCard(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                fields.forEachIndexed { index, field ->
+                    if (index > 0) {
+                        ConduitHairlineDivider(insetStart = 14.dp)
+                    }
+                    ProfileFieldRow(field, state)
                 }
-                ProfileFieldRow(field, state)
             }
         }
     }
@@ -418,67 +406,92 @@ private fun SettingsFieldCard(
 @Composable
 private fun ProfileFieldRow(field: ProfileSettingField, state: SettingsPageState) {
     val enabled = state.savingKey == null
-    Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
+    Column(modifier = Modifier.fillMaxWidth()) {
         when (val control = field.control) {
             is ProfileSettingControl.Toggle -> {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(modifier = Modifier.weight(1f)) { FieldLabel(field) }
-                    Spacer(Modifier.width(12.dp))
-                    Switch(
-                        checked = state.boolValue(field, control.defaultValue),
-                        onCheckedChange = { state.commit(field, ProfileSettingValue.Bool(it)) },
-                        enabled = enabled,
-                        colors = accentSwitchColors(),
-                    )
-                }
+                SettingsToggleRow(
+                    title = tr(field.label),
+                    subtitle = tr(field.help),
+                    checked = state.boolValue(field, control.defaultValue),
+                    enabled = enabled,
+                    onCheckedChange = { state.commit(field, ProfileSettingValue.Bool(it)) },
+                )
             }
             is ProfileSettingControl.TextToggle -> {
                 val offValue = control.offValue
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(modifier = Modifier.weight(1f)) { FieldLabel(field) }
-                    Spacer(Modifier.width(12.dp))
-                    Switch(
-                        checked = state.textValue(
+                val checked = state.textValue(
+                    field,
+                    if (control.defaultValue) control.onValue else control.offValue,
+                ) != offValue
+                SettingsToggleRow(
+                    title = tr(field.label),
+                    subtitle = tr(field.help),
+                    checked = checked,
+                    enabled = enabled,
+                    onCheckedChange = { on ->
+                        state.commit(
                             field,
-                            if (control.defaultValue) control.onValue else control.offValue,
-                        ) != offValue,
-                        onCheckedChange = { on ->
-                            state.commit(
-                                field,
-                                ProfileSettingValue.Text(if (on) control.onValue else control.offValue),
-                            )
-                        },
-                        enabled = enabled,
-                        colors = accentSwitchColors(),
-                    )
-                }
+                            ProfileSettingValue.Text(if (on) control.onValue else control.offValue),
+                        )
+                    },
+                )
             }
             is ProfileSettingControl.Options,
             is ProfileSettingControl.LabeledOptions -> {
-                FieldLabel(field)
-                Spacer(Modifier.height(10.dp))
-                ChoiceMenu(field, state, enabled)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    FieldLabel(field)
+                    ChoiceControl(field, state, enabled)
+                }
             }
             is ProfileSettingControl.Text -> {
-                FieldLabel(field)
-                Spacer(Modifier.height(10.dp))
-                TextFieldControl(field, state, enabled, KeyboardType.Text)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    FieldLabel(field)
+                    TextFieldControl(field, state, enabled, KeyboardType.Text)
+                }
             }
             is ProfileSettingControl.Number -> {
-                FieldLabel(field)
-                Spacer(Modifier.height(10.dp))
-                TextFieldControl(field, state, enabled, KeyboardType.Decimal)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    FieldLabel(field)
+                    TextFieldControl(field, state, enabled, KeyboardType.Decimal)
+                }
             }
             ProfileSettingControl.StringList -> {
-                FieldLabel(field)
-                Spacer(Modifier.height(10.dp))
-                ListFieldControl(field, state, enabled)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    FieldLabel(field)
+                    ListFieldControl(field, state, enabled)
+                }
             }
             ProfileSettingControl.TimeZone -> {
-                FieldLabel(field)
-                Spacer(Modifier.height(10.dp))
-                TextFieldControl(field, state, enabled, KeyboardType.Text, placeholder = tr("Server's local time"))
-                TimeZoneShortcuts(field, state, enabled)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    FieldLabel(field)
+                    TextFieldControl(field, state, enabled, KeyboardType.Text, placeholder = tr("Server's local time"))
+                    TimeZoneShortcuts(field, state, enabled)
+                }
             }
         }
         SaveStatus(field, state)
@@ -487,24 +500,22 @@ private fun ProfileFieldRow(field: ProfileSettingField, state: SettingsPageState
 
 @Composable
 private fun FieldLabel(field: ProfileSettingField) {
-    Text(
-        text = tr(field.label),
-        color = ConduitColors.TextPrimary,
-        fontSize = 15.sp,
-        lineHeight = 19.sp,
-        fontWeight = FontWeight.SemiBold,
-    )
-    Text(
-        text = tr(field.help),
-        color = ConduitColors.TextSecondary,
-        fontSize = 13.sp,
-        lineHeight = 17.sp,
-    )
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(
+            text = tr(field.label),
+            style = MaterialTheme.typography.titleSmall,
+            color = ConduitColors.TextPrimary,
+        )
+        Text(
+            text = tr(field.help),
+            style = MaterialTheme.typography.bodySmall,
+            color = ConduitColors.TextSecondary,
+        )
+    }
 }
 
 @Composable
-private fun ChoiceMenu(field: ProfileSettingField, state: SettingsPageState, enabled: Boolean) {
-    var expanded by remember(field.key) { mutableStateOf(false) }
+private fun ChoiceControl(field: ProfileSettingField, state: SettingsPageState, enabled: Boolean) {
     val choices: List<Pair<String, String>> = when (val control = field.control) {
         is ProfileSettingControl.Options -> ProfileSettings.choices(field, state.options).map { option ->
             option to tr(ProfileSettings.labelFor(field.key, ProfileSettings.shownValue(field.key, option)))
@@ -513,6 +524,25 @@ private fun ChoiceMenu(field: ProfileSettingField, state: SettingsPageState, ena
         else -> emptyList()
     }
     val current = state.textValue(field, defaultChoice(field))
+
+    // Use a frosted glass segmented bar when there are 2–4 concise choices.
+    val useSegmented = choices.size in 2..4 &&
+        choices.all { it.second.length <= 14 } &&
+        choices.any { it.first == current }
+
+    if (useSegmented) {
+        SettingsSegmentedBar(
+            options = choices.map { it.first },
+            selectedOption = current,
+            labelOf = { value -> choices.firstOrNull { it.first == value }?.second ?: value },
+            onSelect = { value ->
+                if (enabled) state.commit(field, ProfileSettingValue.Text(value))
+            },
+        )
+        return
+    }
+
+    var expanded by remember(field.key) { mutableStateOf(false) }
     val shown = when (val control = field.control) {
         is ProfileSettingControl.Options ->
             tr(ProfileSettings.labelFor(field.key, ProfileSettings.shownValue(field.key, current)))
@@ -520,39 +550,60 @@ private fun ChoiceMenu(field: ProfileSettingField, state: SettingsPageState, ena
             control.options.firstOrNull { it.value == current }?.label?.let { tr(it) } ?: current
         else -> current
     }
-    Column {
+
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Box {
+            val shape = RoundedCornerShape(14.dp)
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(ConduitColors.overlay(0.06f))
-                    .border(0.5.dp, ConduitColors.overlay(0.08f), RoundedCornerShape(14.dp))
+                    .clip(shape)
+                    .background(ConduitColors.CardFill, shape)
+                    .border(0.5.dp, ConduitColors.CardStroke, shape)
                     .clickable(enabled = enabled && choices.isNotEmpty()) { expanded = true }
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
             ) {
                 Text(
                     text = shown,
-                    color = ConduitColors.TextPrimary,
-                    fontSize = 14.sp,
+                    style = MaterialTheme.typography.bodyMedium,
                     fontWeight = FontWeight.Medium,
+                    color = ConduitColors.TextPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
                 Spacer(Modifier.width(8.dp))
                 Icon(
-                    ConduitIcons.ChevronDown,
+                    imageVector = Icons.Rounded.KeyboardArrowDown,
                     contentDescription = null,
                     tint = ConduitColors.TextSecondary,
-                    modifier = Modifier.size(14.dp),
+                    modifier = Modifier.size(18.dp),
                 )
             }
             DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
                 choices.forEach { (value, label) ->
+                    val isSelected = value == current
                     DropdownMenuItem(
-                        text = { Text(tr(label), color = ConduitColors.TextPrimary) },
+                        text = {
+                            Text(
+                                text = label,
+                                color = if (isSelected) ConduitColors.Accent else ConduitColors.TextPrimary,
+                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                            )
+                        },
+                        trailingIcon = if (isSelected) {
+                            {
+                                Icon(
+                                    imageVector = Icons.Rounded.Check,
+                                    contentDescription = tr("Selected"),
+                                    tint = ConduitColors.Accent,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        } else {
+                            null
+                        },
                         onClick = {
                             expanded = false
                             state.commit(field, ProfileSettingValue.Text(value))
@@ -562,8 +613,11 @@ private fun ChoiceMenu(field: ProfileSettingField, state: SettingsPageState, ena
             }
         }
         if (choices.isEmpty()) {
-            Spacer(Modifier.height(6.dp))
-            Text(tr("No configured choices are available."), color = ConduitColors.TextSecondary, fontSize = 12.sp)
+            Text(
+                text = tr("No configured choices are available."),
+                style = MaterialTheme.typography.labelSmall,
+                color = ConduitColors.TextSecondary,
+            )
         }
     }
 }
@@ -577,40 +631,61 @@ private fun TextFieldControl(
     placeholder: String? = null,
 ) {
     val focus = LocalFocusManager.current
-    OutlinedTextField(
-        value = state.draft(field),
-        onValueChange = { state.editDraft(field, it) },
-        enabled = enabled,
-        modifier = Modifier.fillMaxWidth(),
-        singleLine = true,
-        placeholder = { Text(placeholder ?: tr(field.label), color = ConduitColors.TextSecondary) },
-        keyboardOptions = KeyboardOptions(keyboardType = keyboardType, imeAction = ImeAction.Done),
-        keyboardActions = KeyboardActions(
-            onDone = {
-                state.commitDraft(field)
-                focus.clearFocus()
-            },
-        ),
-    )
-    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-        TextButton(enabled = enabled, onClick = { state.commitDraft(field) }) { Text(tr("Save")) }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedTextField(
+            value = state.draft(field),
+            onValueChange = { state.editDraft(field, it) },
+            enabled = enabled,
+            modifier = Modifier.fillMaxWidth(),
+            singleLine = true,
+            shape = RoundedCornerShape(14.dp),
+            placeholder = { Text(placeholder ?: tr(field.label), color = ConduitColors.TextSecondary) },
+            keyboardOptions = KeyboardOptions(keyboardType = keyboardType, imeAction = ImeAction.Done),
+            keyboardActions = KeyboardActions(
+                onDone = {
+                    state.commitDraft(field)
+                    focus.clearFocus()
+                },
+            ),
+        )
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+            ConduitAccentButton(
+                label = tr("Save"),
+                icon = Icons.Rounded.Save,
+                style = AccentButtonStyle.TONAL,
+                enabled = enabled,
+                onClick = {
+                    state.commitDraft(field)
+                    focus.clearFocus()
+                },
+            )
+        }
     }
 }
 
 @Composable
 private fun ListFieldControl(field: ProfileSettingField, state: SettingsPageState, enabled: Boolean) {
-    OutlinedTextField(
-        value = state.draft(field),
-        onValueChange = { state.editDraft(field, it) },
-        enabled = enabled,
-        modifier = Modifier.fillMaxWidth(),
-        minLines = 3,
-        maxLines = 8,
-        placeholder = { Text(tr(field.label), color = ConduitColors.TextSecondary) },
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text, imeAction = ImeAction.Default),
-    )
-    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-        TextButton(enabled = enabled, onClick = { state.commitDraft(field) }) { Text(tr("Save")) }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedTextField(
+            value = state.draft(field),
+            onValueChange = { state.editDraft(field, it) },
+            enabled = enabled,
+            modifier = Modifier.fillMaxWidth(),
+            minLines = 3,
+            maxLines = 8,
+            shape = RoundedCornerShape(14.dp),
+            placeholder = { Text(tr(field.label), color = ConduitColors.TextSecondary) },
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text, imeAction = ImeAction.Default),
+        )
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+            ConduitAccentButton(
+                label = tr("Save"),
+                icon = Icons.Rounded.Save,
+                style = AccentButtonStyle.TONAL,
+                enabled = enabled,
+                onClick = { state.commitDraft(field) },
+            )
+        }
     }
 }
 
@@ -618,26 +693,32 @@ private fun ListFieldControl(field: ProfileSettingField, state: SettingsPageStat
 private fun TimeZoneShortcuts(field: ProfileSettingField, state: SettingsPageState, enabled: Boolean) {
     val saved = state.textValue(field, "")
     val device = ZoneId.systemDefault().id
-    if (!saved.trim().equals(device, ignoreCase = true)) {
-        TextButton(
-            enabled = enabled,
-            onClick = {
-                state.editDraft(field, device)
-                state.commit(field, ProfileSettingValue.Text(device))
-            },
-        ) {
-            Text("Use this phone's time zone ($device)", fontSize = 13.sp)
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (!saved.trim().equals(device, ignoreCase = true)) {
+            ConduitAccentButton(
+                label = trf("Use this phone's time zone (%s)", device),
+                icon = Icons.Rounded.Schedule,
+                style = AccentButtonStyle.TONAL,
+                enabled = enabled,
+                onClick = {
+                    state.editDraft(field, device)
+                    state.commit(field, ProfileSettingValue.Text(device))
+                },
+                modifier = Modifier.fillMaxWidth(),
+            )
         }
-    }
-    if (saved.trim().isNotEmpty()) {
-        TextButton(
-            enabled = enabled,
-            onClick = {
-                state.editDraft(field, "")
-                state.commit(field, ProfileSettingValue.Text(""))
-            },
-        ) {
-            Text(tr("Use the server's local time"), fontSize = 13.sp)
+        if (saved.trim().isNotEmpty()) {
+            ConduitAccentButton(
+                label = tr("Use the server's local time"),
+                icon = Icons.Rounded.Schedule,
+                style = AccentButtonStyle.TONAL,
+                enabled = enabled,
+                onClick = {
+                    state.editDraft(field, "")
+                    state.commit(field, ProfileSettingValue.Text(""))
+                },
+                modifier = Modifier.fillMaxWidth(),
+            )
         }
     }
 }
@@ -646,29 +727,61 @@ private fun TimeZoneShortcuts(field: ProfileSettingField, state: SettingsPageSta
 private fun SaveStatus(field: ProfileSettingField, state: SettingsPageState) {
     when {
         state.savingKey == field.key -> {
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 6.dp)) {
-                CircularProgressIndicator(color = ConduitColors.TextSecondary, strokeWidth = 1.5.dp, modifier = Modifier.size(12.dp))
-                Spacer(Modifier.width(6.dp))
-                Text(tr("Saving…"), color = ConduitColors.TextSecondary, fontSize = 12.sp)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.padding(start = 14.dp, end = 14.dp, bottom = 10.dp),
+            ) {
+                CircularProgressIndicator(
+                    color = ConduitColors.TextSecondary,
+                    strokeWidth = 1.5.dp,
+                    modifier = Modifier.size(12.dp),
+                )
+                Text(
+                    text = tr("Saving…"),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = ConduitColors.TextSecondary,
+                )
             }
         }
         state.fieldErrors[field.key] != null -> {
-            Text(
-                text = state.fieldErrors[field.key].orEmpty(),
-                color = ConduitColors.Attention,
-                fontSize = 13.sp,
-                lineHeight = 17.sp,
-                modifier = Modifier.padding(top = 6.dp),
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.padding(start = 14.dp, end = 14.dp, bottom = 10.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.ErrorOutline,
+                    contentDescription = null,
+                    tint = ConduitColors.Attention,
+                    modifier = Modifier.size(15.dp),
+                )
+                Text(
+                    text = state.fieldErrors[field.key].orEmpty(),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = ConduitColors.Attention,
+                )
+            }
         }
         state.savedKey == field.key -> {
-            Text(
-                text = tr("Saved"),
-                color = ConduitColors.Success,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.padding(top = 6.dp),
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.padding(start = 14.dp, end = 14.dp, bottom = 10.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.CheckCircle,
+                    contentDescription = null,
+                    tint = ConduitColors.Success,
+                    modifier = Modifier.size(15.dp),
+                )
+                Text(
+                    text = tr("Saved"),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = ConduitColors.Success,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
         }
     }
 }
@@ -688,7 +801,7 @@ private fun defaultChoice(field: ProfileSettingField): String = when (val contro
     else -> ""
 }
 
-/** One entry per line, trimmed, blank lines dropped (iOS `listEntries`). */
+/** One entry per line, trimmed, blank lines dropped. */
 private fun listEntries(text: String): List<String> =
     text.split('\n').map { it.trim() }.filter { it.isNotEmpty() }
 

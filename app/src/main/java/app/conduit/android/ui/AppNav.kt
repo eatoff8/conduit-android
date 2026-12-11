@@ -74,7 +74,7 @@ fun AppNav(
                 null
             }
             if (tap.isPulseHomeReply(page?.homeChatId, page?.profile)) {
-                nav.navigate(ROUTE_PULSE) { launchSingleTop = true }
+                nav.navigate(pulseRoute(showSettings = false)) { launchSingleTop = true }
                 PushTapBus.consume()
                 return@LaunchedEffect
             }
@@ -187,6 +187,7 @@ fun AppNav(
                 connection = connection,
                 socketState = socketState,
                 pushClient = app.pushClient,
+                appUpdater = app.appUpdater,
                 dashboardUrl = connection.savedCredentials()?.baseUrl ?: app.credentialStore.load()?.baseUrl ?: "",
                 // chat route carries data as nav args; open existing chat by STORED id
                 onOpenChat = { stored, chatProfile ->
@@ -199,7 +200,8 @@ fun AppNav(
                     nav.navigate(ROUTE_SIGNIN) { popUpTo(0) }
                 },
                 onProjects = { nav.navigate(ROUTE_PROJECTS) },
-                onPulse = { nav.navigate(ROUTE_PULSE) },
+                onPulse = { nav.navigate(pulseRoute(showSettings = false)) },
+                onPulseSettings = { nav.navigate(pulseRoute(showSettings = true)) },
                 // A saved dashboard opened: a fresh Chats list loads from its own sign-in.
                 onSwitched = { nav.navigate(ROUTE_SESSIONS) { popUpTo(0) } },
                 onAddDashboard = { nav.navigate(ROUTE_SIGNIN) { popUpTo(0) } },
@@ -227,7 +229,13 @@ fun AppNav(
         }
 
         // --- Pulse: what Hermes promised, reports and the morning brief (iOS `V2PulsePage`, a tab there) ---
-        composable(ROUTE_PULSE) {
+        composable(
+            route = ROUTE_PULSE,
+            arguments = listOf(
+                navArgument(ARG_SETTINGS) { type = NavType.BoolType; defaultValue = false },
+            ),
+        ) { entry ->
+            val showSettings = entry.arguments?.getBoolean(ARG_SETTINGS) ?: false
             PulseScreen(
                 connection = connection,
                 onBack = { nav.popBackStack() },
@@ -235,6 +243,7 @@ fun AppNav(
                     nav.navigate(ChatStoredRoute.build(stored, chatProfile))
                 },
                 onNewChat = { nav.navigate(ROUTE_CHAT_NEW) },
+                initialShowSettings = showSettings,
             )
         }
 
@@ -399,6 +408,9 @@ private fun ChatRoute(
 }
 
 
+private fun pulseRoute(showSettings: Boolean = false): String =
+    "pulse?$ARG_SETTINGS=$showSettings"
+
 private fun workspaceRoute(path: String?, profile: String?): String =
     "workspace?$ARG_PATH=${Uri.encode(path.orEmpty())}&$ARG_PROFILE=${Uri.encode(profile.orEmpty())}"
 
@@ -413,6 +425,7 @@ private fun artifactsRoute(sessionIds: List<String>, folder: String?, profile: S
 private fun projectChatRoute(cwd: String, profile: String?): String =
     "project-chat?$ARG_CWD=${Uri.encode(cwd)}&$ARG_PROFILE=${Uri.encode(profile.orEmpty())}"
 
+private const val ARG_SETTINGS = "settings"
 private const val ARG_PATH = "path"
 private const val ARG_SESSIONS = "sessions"
 private const val ARG_FOLDER = "folder"
@@ -420,7 +433,7 @@ private const val ARG_FOLDER = "folder"
 private const val ROUTE_SIGNIN = "signin"
 private const val ROUTE_SESSIONS = "sessions"
 private const val ROUTE_PROJECTS = "projects"
-private const val ROUTE_PULSE = "pulse"
+private const val ROUTE_PULSE = "pulse?$ARG_SETTINGS={$ARG_SETTINGS}"
 private const val ROUTE_CHAT_STORED = ChatStoredRoute.PATTERN
 private const val ROUTE_CHAT_NEW = "chat/new"
 private const val ARG_STORED = ChatStoredRoute.ARG_STORED

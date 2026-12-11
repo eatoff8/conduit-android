@@ -27,6 +27,13 @@ class ConduitMessagingService : FirebaseMessagingService() {
             null
         } ?: return
         val app = application as? ConduitApp ?: return
+        // A token-challenge push is registration proof, never a notification:
+        // its nonce completes the registration waiting on it (if any) instead
+        // of being drawn, even when nobody is waiting anymore.
+        if (TokenProofChallenges.isChallengePayload(parsed)) {
+            TokenProofChallenges.nonceFromPayload(parsed)?.let { app.pushService.onTokenChallenge(it) }
+            return
+        }
         app.pushNotifier.handle(parsed, collapseId = data["collapse_id"]?.takeIf { it.isNotBlank() })
     }
 
