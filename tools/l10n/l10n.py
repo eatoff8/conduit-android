@@ -419,6 +419,8 @@ OVERRIDES = {
     "Share what Health Connect holds": {"zh-Hant": "分享 Health Connect 保存的內容", "zh-Hans": "分享 Health Connect 保存的内容"},
     "Share where you are, at the detail you choose": {"zh-Hant": "以你選擇的詳細程度分享你的位置", "zh-Hans": "以你选择的详细程度分享你的位置"},
     "Your fingerprint, face or screen lock unlocks the saved sign-in when Conduit opens.": {"zh-Hant": "Conduit 開啟時，你的指紋、臉部或螢幕鎖定會解鎖已保存的登入。", "zh-Hans": "Conduit 打开时，你的指纹、面部或屏幕锁定会解锁已保存的登录。"},
+    "Unlock with biometrics to open your saved sign-in": {"zh-Hant": "使用生物辨識解鎖已儲存的登入", "zh-Hans": "使用生物识别解锁已保存的登录"},
+    "This dashboard is saved, but no screen lock is set up to guard it.": {"zh-Hant": "此儀表板已儲存，但尚未設定螢幕鎖定來保護它。", "zh-Hans": "此仪表板已保存，但尚未设置屏幕锁定来保护它。"},
     "Step %s of 2": {"zh-Hant": "步驟 %s / 2", "zh-Hans": "步骤 %s / 2"},
     "Free to use": {"zh-Hant": "免費使用", "zh-Hans": "免费使用"},
     "Connecting…": {"zh-Hant": "正在連線…", "zh-Hans": "正在连接…"},

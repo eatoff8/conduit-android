@@ -491,6 +491,7 @@
     <string name="l_38cbef4f71fa" formatted="false">"Notifications name the chat, project, scheduled job or workstream they come from, and the bot, without what Hermes said."</string>
     <string name="l_38ff9cf646f7" formatted="false">"Folder unavailable"</string>
     <string name="l_390e9fd2d469" formatted="false">"This dashboard's saved sign-in and cookies will be deleted from this device."</string>
+    <string name="l_3921e36eff69" formatted="false">"This dashboard is saved, but no screen lock is set up to guard it."</string>
     <string name="l_393c1060d556" formatted="false">"New Category…"</string>
     <string name="l_39e96cda5985" formatted="false">"Could not delete this conversation: %s"</string>
     <string name="l_39f5a26d92a1" formatted="false">"Start From"</string>
@@ -778,6 +779,7 @@
     <string name="l_5a7834eab78f" formatted="false">"Remove %s"</string>
     <string name="l_5aba73ef0c37" formatted="false">"Conduit keeps your Chats lists, recent conversations and what each screen last showed on this device, so it opens straight to them while it connects. Each dashboard keeps its own until you sign out of it or remove it."</string>
     <string name="l_5aff0e6b6979" formatted="false">"Removed from your reminders"</string>
+    <string name="l_5b05058b4dd4" formatted="false">"Unlock with biometrics to open your saved sign-in"</string>
     <string name="l_5b0821a484df" formatted="false">"Browse Skill Hub"</string>
     <string name="l_5b524389015a" formatted="false">"Rang %s. Calls from this profile go to that device."</string>
     <string name="l_5b62edf1073d" formatted="false">"What the keyboard does while you write in the composer."</string>
