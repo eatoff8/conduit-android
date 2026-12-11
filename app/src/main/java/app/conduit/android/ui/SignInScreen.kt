@@ -207,6 +207,41 @@ fun SignInScreen(
                     ) {
                         Text(tr("Need help connecting?"), color = ConduitColors.Accent)
                     }
+
+                    // Optional Cloudflare Access service token (iOS login
+                    // screen's section): the secret stays on this device,
+                    // bound to this dashboard's address.
+                    Spacer(Modifier.height(16.dp))
+                    Text(
+                        text = tr("Cloudflare Access"),
+                        style = MaterialTheme.typography.bodyLarge,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = tr("Only for a dashboard behind Cloudflare Access. Create a service token in Cloudflare Zero Trust and paste its Client ID and secret; the secret stays on this device, bound to this dashboard's address."),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = ConduitColors.TextSecondary,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = state.cfClientId,
+                        onValueChange = viewModel::onCfClientIdChange,
+                        label = { Text(tr("Cloudflare Client ID")) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = state.cfClientSecret,
+                        onValueChange = viewModel::onCfClientSecretChange,
+                        label = { Text(tr("Cloudflare Client Secret")) },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
                 }
 
                 SignInStep.Password -> {

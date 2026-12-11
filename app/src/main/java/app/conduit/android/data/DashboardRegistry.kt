@@ -26,6 +26,9 @@ data class SavedDashboardEntry(
     val password: String = "",
     /** Biometric unlock guards this saved sign-in (iOS `requiresFaceID`). */
     val requireBiometric: Boolean = false,
+    /** Cloudflare Access service token for this address (iOS `cloudflareAccess`); the secret stays only while signed in. */
+    val cfClientId: String = "",
+    val cfClientSecret: String = "",
 ) {
     /** The name the list shows: the typed name, else the address's host. */
     val displayName: String
@@ -39,7 +42,14 @@ data class SavedDashboardEntry(
             "password" -> AuthMode.Password(username, password)
             else -> null
         }
-        return Credentials(baseUrl, mode, profile, requireBiometric)
+        return Credentials(
+            baseUrl = baseUrl,
+            mode = mode,
+            profile = profile,
+            requireBiometric = requireBiometric,
+            cfClientId = cfClientId,
+            cfClientSecret = cfClientSecret,
+        )
     }
 
     companion object {
@@ -133,6 +143,8 @@ class DashboardRegistry(
             token = token,
             password = pass,
             requireBiometric = c.requireBiometric,
+            cfClientId = c.cfClientId,
+            cfClientSecret = c.cfClientSecret,
         )
         commit(
             SavedDashboardRegistryState(
@@ -143,13 +155,20 @@ class DashboardRegistry(
         )
     }
 
-    /** Sign Out: the active dashboard stays listed, without its password or token. */
+    /** Sign Out: the active dashboard stays listed, without its password, token or Access secret. */
     @Synchronized fun signOutActive() {
         val id = state.activeId ?: return
         commit(
             state.copy(
                 dashboards = state.dashboards.map {
-                    if (it.id == id) it.copy(signedIn = false, token = "", password = "", modeType = "") else it
+                    if (it.id == id) it.copy(
+                        signedIn = false,
+                        token = "",
+                        password = "",
+                        modeType = "",
+                        // The Client ID stays like the username (iOS keeps it).
+                        cfClientSecret = "",
+                    ) else it
                 },
             ),
         )

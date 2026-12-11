@@ -438,6 +438,13 @@ OVERRIDES = {
     "A quick tunnel's address changes when it restarts, and anyone who finds it can try to sign in — keep your dashboard password strong. A named tunnel on your own domain (optionally behind Cloudflare Access) is steadier. Conduit itself never exposes your machine; the tunnel runs on the Hermes machine.": {"zh-Hant": "快速通道的位址在重啟後會改變，而且任何人找到它都能試著登入，請保持主控台密碼夠強。自有網域的命名通道（可再加上 Cloudflare Access）更穩定。Conduit 本身不會對外公開你的電腦；通道是在 Hermes 電腦上運行的。", "zh-Hans": "快速隧道的地址在重启后会改变，而且任何人找到它都能尝试登录，请保持控制台密码足够强。自有域名的命名隧道（可再加上 Cloudflare Access）更稳定。Conduit 本身不会对外公开你的电脑；隧道是在 Hermes 电脑上运行的。"},
     "Ask Hermes to set up a Cloudflare Tunnel": {"zh-Hant": "請 Hermes 設定 Cloudflare Tunnel", "zh-Hans": "请 Hermes 设置 Cloudflare Tunnel"},
     "Please put my Hermes dashboard behind a free Cloudflare Tunnel so I can reach Conduit from anywhere without Tailscale: a quick tunnel is fine to start (cloudflared tunnel --url http://localhost:<dashboard port>), or a named tunnel on a domain I own if I have one. Keep dashboard authentication enabled, and tell me the exact HTTPS address to enter in Conduit.": {"zh-Hant": "請幫我的 Hermes 主控台建立免費的 Cloudflare Tunnel，讓我不用 Tailscale 也能隨處使用 Conduit：先用快速通道即可（cloudflared tunnel --url http://localhost:<主控台連接埠>），若我有自有網域則用命名通道。請保持主控台驗證開啟，並告訴我要在 Conduit 輸入的確切 HTTPS 位址。", "zh-Hans": "请帮我的 Hermes 控制台建立免费的 Cloudflare Tunnel，让我不用 Tailscale 也能随处使用 Conduit：先用快速隧道即可（cloudflared tunnel --url http://localhost:<控制台端口>），若我有自有域名则用命名隧道。请保持控制台验证开启，并告诉我要输入的确切 HTTPS 地址。"},
+    "Cloudflare Access": {"zh-Hant": "Cloudflare Access", "zh-Hans": "Cloudflare Access"},
+    "Only for a dashboard behind Cloudflare Access. Create a service token in Cloudflare Zero Trust and paste its Client ID and secret; the secret stays on this device, bound to this dashboard's address.": {"zh-Hant": "僅適用於位於 Cloudflare Access 後方的主控台。請在 Cloudflare Zero Trust 建立服務權杖，並貼上其 Client ID 與密鑰；密鑰只會留在這台裝置上，並綁定這個主控台的位址。", "zh-Hans": "仅适用于位于 Cloudflare Access 后面的控制台。请在 Cloudflare Zero Trust 创建服务令牌，并粘贴其 Client ID 与密钥；密钥只会留在这台设备上，并绑定这个控制台的地址。"},
+    "Saved — leave blank to keep it": {"zh-Hant": "已保存，留空即可保留", "zh-Hans": "已保存，留空即可保留"},
+    "Save Cloudflare Access Token": {"zh-Hant": "保存 Cloudflare Access 權杖", "zh-Hans": "保存 Cloudflare Access 令牌"},
+    "Clear Cloudflare Access Token": {"zh-Hant": "清除 Cloudflare Access 權杖", "zh-Hans": "清除 Cloudflare Access 令牌"},
+    "Reconnect if sign-in was refused.": {"zh-Hant": "若登入被拒絕，請重新連線。", "zh-Hans": "若登录被拒绝，请重新连接。"},
+    "If the tunnel sits behind Cloudflare Access, create a service token there and paste its Client ID and secret on the sign-in screen.": {"zh-Hant": "如果通道位於 Cloudflare Access 後方，請在那裡建立服務權杖，並在登入畫面貼上其 Client ID 與密鑰。", "zh-Hans": "如果隧道位于 Cloudflare Access 后面，请在那里创建服务令牌，并在登录界面粘贴其 Client ID 与密钥。"},
 }
 
 def cmd_gen(cat):

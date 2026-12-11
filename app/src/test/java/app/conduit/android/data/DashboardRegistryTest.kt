@@ -127,4 +127,46 @@ class DashboardRegistryTest {
         store.forgetDashboard()
         assertEquals(listOf("id2"), r.dashboards().map { it.id })
     }
+
+    // --- Cloudflare Access service token ---
+
+    @Test
+    fun cloudflareAccessSurvivesJsonStorageAndComesBackInItsCredentials() {
+        val storage = InMemoryRegistryStorage()
+        val guarded = home.copy(cfClientId = "cf-id", cfClientSecret = "cf-secret")
+        registry(storage).upsert(guarded)
+
+        val again = registry(storage)
+
+        assertEquals("cf-id", again.active()?.cfClientId)
+        assertEquals("cf-secret", again.active()?.cfClientSecret)
+        assertEquals("cf-id", again.active()?.credentials()?.cfClientId)
+        assertEquals("cf-secret", again.active()?.credentials()?.cfClientSecret)
+    }
+
+    @Test
+    fun signOutClearsTheAccessSecretButKeepsItsClientId() {
+        val r = registry()
+        r.upsert(home.copy(cfClientId = "cf-id", cfClientSecret = "cf-secret"))
+
+        r.signOutActive()
+
+        assertEquals("cf-id", r.active()?.cfClientId)
+        assertEquals("", r.active()?.cfClientSecret)
+        assertNull(r.active()?.credentials())
+    }
+
+    @Test
+    fun storageFromBeforeTheTokenLoadsWithEmptyFields() {
+        val storage = InMemoryRegistryStorage()
+        storage.write(
+            """{"schemaVersion":1,"activeId":"id1","dashboards":[{"id":"id1","baseUrl":"https://old.example.com","username":"own"}]}""",
+        )
+
+        val entry = registry(storage).active()
+
+        assertEquals("", entry?.cfClientId)
+        assertEquals("", entry?.cfClientSecret)
+        assertEquals("own", entry?.username)
+    }
 }

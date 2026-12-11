@@ -442,6 +442,16 @@ class SessionsViewModel(
     }
 
     /**
+     * Settings > Connection > Cloudflare Access: saves the service token for
+     * the open dashboard without reconnecting (iOS `saveCloudflareAccess`).
+     */
+    fun setCloudflareAccess(clientId: String, clientSecret: String) =
+        connection.updateCloudflareAccess(clientId, clientSecret)
+
+    /** Settings > Connection > Cloudflare Access > Clear (iOS `removeCloudflareAccess`). */
+    fun clearCloudflareAccess() = connection.clearCloudflareAccess()
+
+    /**
      * Opens a saved dashboard (iOS switch): its own sign-in connects and its
      * own saved chats show. A dashboard Sign Out left in the list has no
      * sign-in, so its address fills the sign-in screen instead and the
