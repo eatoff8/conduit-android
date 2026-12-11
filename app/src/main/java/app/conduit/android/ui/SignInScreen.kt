@@ -233,7 +233,7 @@ fun SignInScreen(
                                         modifier = Modifier.size(16.dp),
                                     )
                                     Text(
-                                        text = trf("Saved (%d)", 1),
+                                        text = trf("Saved (%s)", 1),
                                         style = MaterialTheme.typography.labelLarge,
                                         color = ConduitColors.TextPrimary,
                                         maxLines = 1,

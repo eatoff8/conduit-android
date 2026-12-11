@@ -159,7 +159,7 @@ private fun TableHeader(
     Row(
         modifier = Modifier
             .width(width)
-            .semantics { contentDescription = "$name. Sorts the table by this column" }
+            .semantics { contentDescription = trf("%s. Sorts the table by this column", name) }
             .clickable(onClick = onSort)
             .padding(vertical = 6.dp, horizontal = 2.dp),
         verticalAlignment = Alignment.CenterVertically,

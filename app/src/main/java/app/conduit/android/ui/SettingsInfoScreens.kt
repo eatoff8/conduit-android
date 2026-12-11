@@ -560,7 +560,7 @@ fun SavedDashboardsScreen(
     BackHandler(onBack = onBack)
     SettingsSubpageScaffold(
         title = tr("Saved Dashboards"),
-        subtitle = if (dashboards.isEmpty()) null else trf("%d saved", dashboards.size),
+        subtitle = if (dashboards.isEmpty()) null else trf("%s saved", dashboards.size),
         onBack = onBack,
         actions = {
             ConduitAddButton(

@@ -691,7 +691,7 @@ private fun ConnectorRow(
     var menu by remember { mutableStateOf(false) }
     val where = server.url ?: listOfNotNull(server.command).plus(server.args).joinToString(" ")
     val status = when (state) {
-        is ConnectorState.On -> trf("%d tools", state.tools)
+        is ConnectorState.On -> trf("%s tools", state.tools)
         ConnectorState.Checking -> tr("Checking…")
         ConnectorState.NeedsSignIn -> tr("Needs sign-in")
         is ConnectorState.Failed -> tr("Not responding")

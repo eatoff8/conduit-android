@@ -931,7 +931,7 @@ fun StepsCardView(card: StepsCard) {
             if (card.needs.isNotEmpty()) {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(
-                        text = "YOU'LL NEED",
+                        text = tr("YOU'LL NEED"),
                         color = ConduitColors.TextSecondary,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.SemiBold,
@@ -1027,7 +1027,7 @@ private fun StepTimer(seconds: Int, key: String, number: Int) {
                 Text(tr("Done"), color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
             }
             else -> {
-                Icon(ConduitIcons.Timer, contentDescription = "Start timer", Modifier.size(9.dp), ConduitColors.Accent)
+                Icon(ConduitIcons.Timer, contentDescription = tr("Start timer"), Modifier.size(9.dp), ConduitColors.Accent)
                 Text(
                     text = clock(seconds * 1_000L),
                     color = ConduitColors.Accent,

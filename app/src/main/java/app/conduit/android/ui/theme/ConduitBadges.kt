@@ -173,7 +173,7 @@ fun ConduitCountBadge(
 fun NeedsYouCountBadge(
     count: Int,
     modifier: Modifier = Modifier,
-    contentDescription: String? = trf("%d waiting", count),
+    contentDescription: String? = trf("%s waiting", count),
 ) {
     ConduitCountBadge(
         count = count,

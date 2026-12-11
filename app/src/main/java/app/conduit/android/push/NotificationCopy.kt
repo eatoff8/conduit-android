@@ -137,7 +137,7 @@ object NotificationCopy {
     private fun pulseTitle(label: String, content: JsonObject): String? = when (label) {
         "pulse.noticed" -> {
             val count = (content["count"] as? JsonPrimitive)?.intOrNull
-            if (count != null && count > 1) trf("Pulse noticed %d things", count) else tr("Pulse noticed something")
+            if (count != null && count > 1) trf("Pulse noticed %s things", count) else tr("Pulse noticed something")
         }
         "pulse.brief" -> tr("Your morning brief")
         "pulse.followup" -> tr("Pulse · Follow-up")

@@ -64,6 +64,15 @@ class L10nHelpersTest(unittest.TestCase):
         blank_tpl = ktlex.lex('val v = "$onlyVar"')[0]
         self.assertIsNone(l10n.pattern_of(blank_tpl))
 
+    def test_tr_patterns_trust_explicit_tr_literals(self):
+        src = 'tr(" · board default")\nText(tr("First part. " + "Second part."))\ntrf("Pulse: %s\\n\\nGo now.", x)\ntr("today")\nother("not a key")'
+        pats = l10n.tr_patterns(src)
+        self.assertIn(" · board default", pats)
+        self.assertIn("First part. Second part.", pats)
+        self.assertIn("Pulse: %s\n\nGo now.", pats)
+        self.assertIn("today", pats)
+        self.assertNotIn("not a key", pats)
+
     def test_kstr_escapes_special_kotlin_chars(self):
         self.assertEqual(l10n.kstr('A "quote" $1\n'), r'"A \"quote\" \$1\n"')
 

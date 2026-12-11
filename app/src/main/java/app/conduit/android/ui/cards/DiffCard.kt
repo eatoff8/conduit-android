@@ -242,7 +242,7 @@ internal fun DiffCounts(added: Int, removed: Int) {
     Row(
         horizontalArrangement = Arrangement.spacedBy(4.dp),
         modifier = Modifier.clearAndSetSemantics {
-            contentDescription = "$added lines added, $removed lines removed"
+            contentDescription = trf("%s lines added, %s lines removed", added, removed)
         },
     ) {
         Text(

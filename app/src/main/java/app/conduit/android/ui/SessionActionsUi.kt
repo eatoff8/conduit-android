@@ -267,7 +267,7 @@ fun ReorderPinnedSheet(
             }
             Spacer(Modifier.height(8.dp))
             Text(
-                text = "A chat you pin next goes on top.",
+                text = tr("A chat you pin next goes on top."),
                 color = ConduitColors.TextSecondary,
                 style = MaterialTheme.typography.bodySmall,
             )

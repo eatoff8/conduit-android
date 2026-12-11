@@ -62,7 +62,7 @@ class DashboardHttpException(
                     when {
                         meaningful -> trimmed
                         retryAfterSeconds != null && retryAfterSeconds > 0 ->
-                            trf("Hermes is busy right now. Try again in %d seconds.", retryAfterSeconds)
+                            trf("Hermes is busy right now. Try again in %s seconds.", retryAfterSeconds)
                         else -> tr("Hermes is busy right now. Wait a moment, then try again.")
                     }
                 status == 502 ->
