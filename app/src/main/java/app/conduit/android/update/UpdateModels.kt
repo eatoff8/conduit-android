@@ -39,6 +39,7 @@ data class UpdateSettingsValues(
 data class UpdateNetworkState(
     val isOnline: Boolean = true,
     val isWifi: Boolean = false,
+    val isUnmetered: Boolean = isWifi,
     val isDataSaverEnabled: Boolean = false,
 )
 
@@ -46,6 +47,7 @@ data class UpdateNetworkState(
 enum class AutoDownloadDeferredReason {
     DATA_SAVER,
     WAITING_FOR_WIFI,
+    METERED_WIFI,
 }
 
 /** Decision returned by [UpdatePolicy.autoDownloadDecision]. */
@@ -287,8 +289,13 @@ object UpdatePolicy {
         if (!settings.effectiveAutoUpdate(dataSaverEnabled = false)) {
             return AutoDownloadDecision.Disabled
         }
-        if (settings.wifiOnly && !network.isWifi) {
-            return AutoDownloadDecision.Deferred(AutoDownloadDeferredReason.WAITING_FOR_WIFI)
+        if (settings.wifiOnly) {
+            if (!network.isWifi) {
+                return AutoDownloadDecision.Deferred(AutoDownloadDeferredReason.WAITING_FOR_WIFI)
+            }
+            if (!network.isUnmetered) {
+                return AutoDownloadDecision.Deferred(AutoDownloadDeferredReason.METERED_WIFI)
+            }
         }
         return AutoDownloadDecision.Allow
     }

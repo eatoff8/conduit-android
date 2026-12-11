@@ -84,6 +84,8 @@ fun UpdateAvailableBanner(
                     tr("Auto-update is off while Data Saver is enabled.")
                 state.deferredReason == AutoDownloadDeferredReason.WAITING_FOR_WIFI ->
                     tr("Waiting for Wi-Fi to download automatically.")
+                state.deferredReason == AutoDownloadDeferredReason.METERED_WIFI ->
+                    tr("Waiting for unmetered Wi-Fi to download automatically.")
                 state.release.isPrerelease ->
                     tr("Pre-release build from GitHub")
                 else ->
@@ -497,7 +499,7 @@ internal fun UpdatesSettingsContent(
                         ConduitHairlineDivider()
                         SettingsToggleRow(
                             title = tr("Only update on Wi-Fi"),
-                            subtitle = tr("Wait for Wi-Fi before downloading updates automatically"),
+                            subtitle = tr("Wait for unmetered Wi-Fi before downloading updates automatically"),
                             icon = Icons.Rounded.Wifi,
                             iconTint = ConduitColors.Success,
                             checked = settings.wifiOnly,

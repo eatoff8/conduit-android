@@ -79,29 +79,6 @@ Shown in English in every language until iOS has a translation to copy (port, do
 ### `ui/render/MarkdownSplitter.kt`
 - <!doctype html
 
-### `update/ApkInstaller.kt`
-- Downloaded update file is missing or empty.
-- Downloaded file is not a valid Android package.
-- Update package ID does not match Conduit.
-- Downloaded APK has an older version code than the installed app.
-
-### `update/AppUpdateController.kt`
-- Could not open Android's package installer.
-
-### `update/GitHubReleaseClient.kt`
-- GitHub rate limit reached. Try again later.
-- GitHub returned HTTP %s
-- Could not download checksums file (HTTP %s)
-- Checksum for %s missing from %s
-- Release checksum mismatch between GitHub metadata and checksums file
-- Could not create updates cache directory
-- APK download failed (HTTP %s)
-- Blocked redirect to untrusted host while downloading update
-- Empty download body
-- Downloaded APK is empty
-- Downloaded APK failed SHA-256 integrity verification
-- Blocked untrusted update URL
-
 ### `voice/AndroidDictationDriver.kt`
 - %s failed with error %s
 - no recognizer worked: Hermes takes the dictation

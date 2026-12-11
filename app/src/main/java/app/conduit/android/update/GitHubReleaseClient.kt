@@ -1,5 +1,7 @@
 package app.conduit.android.update
 
+import app.conduit.android.data.tr
+import app.conduit.android.data.trf
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
@@ -76,7 +78,7 @@ class GitHubReleaseClient(
                 when (response.code) {
                     304 -> ReleaseFetchResult.NotModified
                     404 -> ReleaseFetchResult.Fetched(release = null, etag = null)
-                    403, 429 -> ReleaseFetchResult.Failed("GitHub rate limit reached. Try again later.")
+                    403, 429 -> ReleaseFetchResult.Failed(tr("GitHub rate limit reached. Try again later."))
                     in 200..299 -> {
                         val body = response.body?.string().orEmpty()
                         val newEtag = response.header("ETag")
@@ -98,13 +100,13 @@ class GitHubReleaseClient(
                         ReleaseFetchResult.Fetched(release = parsed, etag = newEtag)
                     }
 
-                    else -> ReleaseFetchResult.Failed("GitHub returned HTTP ${response.code}")
+                    else -> ReleaseFetchResult.Failed(trf("GitHub returned HTTP %s", response.code))
                 }
             }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            ReleaseFetchResult.Failed(e.message?.takeIf { it.isNotBlank() } ?: "Could not reach GitHub")
+            ReleaseFetchResult.Failed(e.message?.takeIf { it.isNotBlank() } ?: tr("Could not reach GitHub"))
         }
     }
 
@@ -126,18 +128,18 @@ class GitHubReleaseClient(
                 .build()
             val text = http.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) {
-                    throw IOException("Could not download checksums file (HTTP ${response.code})")
+                    throw IOException(trf("Could not download checksums file (HTTP %s)", response.code))
                 }
                 response.body?.string().orEmpty()
             }
             UpdateChecksums.parseChecksumsFile(text, release.apkAsset.name)
-                ?: throw SecurityException("Checksum for ${release.apkAsset.name} missing from ${checksumAsset.name}")
+                ?: throw SecurityException(trf("Checksum for %s missing from %s", release.apkAsset.name, checksumAsset.name))
         } else {
             null
         }
 
         if (assetDigest != null && fileDigest != null && !assetDigest.equals(fileDigest, ignoreCase = true)) {
-            throw SecurityException("Release checksum mismatch between GitHub metadata and checksums file")
+            throw SecurityException(tr("Release checksum mismatch between GitHub metadata and checksums file"))
         }
         fileDigest ?: assetDigest
     }
@@ -158,7 +160,7 @@ class GitHubReleaseClient(
 
         val updatesDir = UpdateCache.updatesDir(cacheDir)
         if (!updatesDir.exists() && !updatesDir.mkdirs()) {
-            throw IOException("Could not create updates cache directory")
+            throw IOException(tr("Could not create updates cache directory"))
         }
 
         val finalFile = File(updatesDir, UpdateCache.apkFileName(release.version))
@@ -174,12 +176,12 @@ class GitHubReleaseClient(
         try {
             http.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) {
-                    throw IOException("APK download failed (HTTP ${response.code})")
+                    throw IOException(trf("APK download failed (HTTP %s)", response.code))
                 }
                 if (enforceGitHubHosts && !UpdateUrlPolicy.isAllowedDownloadUrl(response.request.url.toString())) {
-                    throw SecurityException("Blocked redirect to untrusted host while downloading update")
+                    throw SecurityException(tr("Blocked redirect to untrusted host while downloading update"))
                 }
-                val body = response.body ?: throw IOException("Empty download body")
+                val body = response.body ?: throw IOException(tr("Empty download body"))
                 val totalBytes = body.contentLength().takeIf { it > 0L } ?: release.apkAsset.sizeBytes
                 val digest = MessageDigest.getInstance("SHA-256")
 
@@ -207,12 +209,12 @@ class GitHubReleaseClient(
                 }
 
                 if (downloaded <= 0L) {
-                    throw IOException("Downloaded APK is empty")
+                    throw IOException(tr("Downloaded APK is empty"))
                 }
 
                 val actualSha256 = digest.digest().joinToString("") { "%02x".format(Locale.ROOT, it) }
                 if (expectedSha256 != null && !actualSha256.equals(expectedSha256, ignoreCase = true)) {
-                    throw SecurityException("Downloaded APK failed SHA-256 integrity verification")
+                    throw SecurityException(tr("Downloaded APK failed SHA-256 integrity verification"))
                 }
 
                 if (finalFile.exists()) finalFile.delete()
@@ -232,7 +234,7 @@ class GitHubReleaseClient(
 
     private fun validateDownloadUrl(url: String) {
         if (enforceGitHubHosts && !UpdateUrlPolicy.isAllowedDownloadUrl(url)) {
-            throw SecurityException("Blocked untrusted update URL")
+            throw SecurityException(tr("Blocked untrusted update URL"))
         }
     }
 

@@ -3,6 +3,7 @@ package app.conduit.android.update
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import app.conduit.android.data.tr
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -28,6 +29,7 @@ class AppUpdateController(
     private val scope: CoroutineScope,
     val currentVersionName: String,
     val repo: String = UpdatePolicy.DEFAULT_REPO,
+    private val notifier: UpdateNotificationSink = UpdateNotifier(context),
 ) {
     private val appContext = context.applicationContext
     private val installedVersion: SemanticVersion? = SemanticVersion.parse(currentVersionName)
@@ -64,6 +66,15 @@ class AppUpdateController(
     /** Guards against re-prompting installation repeatedly in the same process for one release. */
     @Volatile
     private var autoPromptedTag: String? = null
+
+    /** Tracks whether at least one app Activity is currently started (foreground vs background). */
+    @Volatile
+    private var appInForeground: Boolean = false
+
+    /** Updates whether Conduit is currently visible in the foreground. */
+    fun setAppInForeground(inForeground: Boolean) {
+        appInForeground = inForeground
+    }
 
     init {
         // Delete any stale/installed APK files on startup and restore any previously
@@ -206,6 +217,7 @@ class AppUpdateController(
                 bytesDownloaded = 0L,
                 totalBytes = release.apkAsset.sizeBytes,
             )
+            notifier.showProgress(release, 0L, release.apkAsset.sizeBytes)
             try {
                 val expectedSha256 = client.resolveExpectedSha256(release)
                 val apkFile = client.downloadApk(
@@ -218,6 +230,7 @@ class AppUpdateController(
                         bytesDownloaded = downloaded,
                         totalBytes = total,
                     )
+                    notifier.showProgress(release, downloaded, total)
                 }
 
                 val validation = withContext(Dispatchers.IO) {
@@ -225,21 +238,29 @@ class AppUpdateController(
                 }
                 if (validation is ApkValidationResult.Invalid) {
                     apkFile.delete()
+                    notifier.cancel()
                     _state.value = UpdateState.Error(validation.reason, release = release)
                     return@launch
                 }
 
                 _state.value = UpdateState.ReadyToInstall(release = release, apkPath = apkFile.absolutePath)
-                autoPromptedTag = release.tagName
-                promptInstall(release, apkFile)
+                if (appInForeground) {
+                    notifier.cancel()
+                    autoPromptedTag = release.tagName
+                    promptInstall(release, apkFile)
+                } else {
+                    notifier.showReadyToInstall(release, apkFile)
+                }
             } catch (e: CancellationException) {
+                notifier.cancel()
                 val current = _state.value
                 if (current is UpdateState.Downloading) {
                     _state.value = UpdateState.Available(release, deferredReason = currentDeferredReason())
                 }
                 throw e
             } catch (e: Exception) {
-                val reason = e.message?.takeIf { it.isNotBlank() } ?: "Update download failed."
+                notifier.cancel()
+                val reason = e.message?.takeIf { it.isNotBlank() } ?: tr("Update download failed.")
                 _state.value = UpdateState.Error(reason, release = release)
             }
         }
@@ -250,6 +271,7 @@ class AppUpdateController(
         val current = _state.value
         downloadJob?.cancel()
         downloadJob = null
+        notifier.cancel()
         if (current is UpdateState.Downloading) {
             _state.value = UpdateState.Available(current.release, deferredReason = currentDeferredReason())
         }
@@ -303,6 +325,7 @@ class AppUpdateController(
         checkJob?.cancel()
         checkJob = null
         autoPromptedTag = null
+        notifier.cancel()
         scope.launch(Dispatchers.IO) {
             UpdateCache.clearAll(appContext.cacheDir)
         }
@@ -314,6 +337,7 @@ class AppUpdateController(
         val installed = installedVersion
         if (release == null || installed == null || !UpdatePolicy.isNewer(installed, release.version)) {
             withContext(Dispatchers.IO) { UpdateCache.clearAll(appContext.cacheDir) }
+            notifier.cancel()
             _state.value = UpdateState.UpToDate(checkedAtMillis)
             return
         }
@@ -334,8 +358,13 @@ class AppUpdateController(
             _state.value = UpdateState.ReadyToInstall(release = release, apkPath = cachedApk.absolutePath)
             val decision = UpdatePolicy.autoDownloadDecision(settings.value, _networkState.value)
             if (decision == AutoDownloadDecision.Allow && (manual || autoPromptedTag != release.tagName)) {
-                autoPromptedTag = release.tagName
-                promptInstall(release, cachedApk)
+                if (appInForeground) {
+                    notifier.cancel()
+                    autoPromptedTag = release.tagName
+                    promptInstall(release, cachedApk)
+                } else {
+                    notifier.showReadyToInstall(release, cachedApk)
+                }
             }
             return
         }
@@ -404,9 +433,10 @@ class AppUpdateController(
     }
 
     private fun launchInstaller(release: AppRelease, apkFile: File) {
+        notifier.cancel()
         val launched = ApkInstaller.launchInstall(appContext, apkFile)
         if (!launched) {
-            _state.value = UpdateState.Error("Could not open Android's package installer.", release = release)
+            _state.value = UpdateState.Error(tr("Could not open Android's package installer."), release = release)
         }
     }
 
@@ -420,10 +450,12 @@ class AppUpdateController(
         val caps = active?.let { cm.getNetworkCapabilities(it) }
         val online = caps != null && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
         val wifi = caps != null && caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+        val unmetered = caps != null && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
         val dataSaver = cm.restrictBackgroundStatus == ConnectivityManager.RESTRICT_BACKGROUND_STATUS_ENABLED
         return UpdateNetworkState(
             isOnline = online,
             isWifi = wifi,
+            isUnmetered = unmetered,
             isDataSaverEnabled = dataSaver,
         )
     }
