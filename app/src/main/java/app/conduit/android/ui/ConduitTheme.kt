@@ -71,3 +71,7 @@ fun ConduitTheme(
     }
     MaterialTheme(colorScheme = colorScheme, content = content)
 }
+
+/** Applies OpenType tabular numerals (`tnum`) for timers, timestamps, counts, and metrics. */
+fun androidx.compose.ui.text.TextStyle.tabularNumbers(): androidx.compose.ui.text.TextStyle =
+    copy(fontFeatureSettings = "tnum")

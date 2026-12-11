@@ -1,59 +1,104 @@
 package app.conduit.android.ui
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.CheckBox
+import androidx.compose.material.icons.rounded.CheckBoxOutlineBlank
+import androidx.compose.material.icons.rounded.Code
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.conduit.android.data.ChatDeviceSettings
+import app.conduit.android.data.ReplyPictures
+import app.conduit.android.data.tr
+import app.conduit.android.data.trf
+import app.conduit.android.ui.render.CodeHighlighter
+import app.conduit.android.ui.render.CodePalette
 import app.conduit.android.ui.render.HtmlSegment
+import app.conduit.android.ui.render.InlineMarkdownPalette
+import app.conduit.android.ui.render.InlineMarkdownParser
+import app.conduit.android.ui.render.MarkdownBlock
+import app.conduit.android.ui.render.MarkdownDocumentParser
 import app.conduit.android.ui.render.MarkdownSegment
 import app.conduit.android.ui.render.MathSegment
 import app.conduit.android.ui.render.MermaidSegment
 import app.conduit.android.ui.render.PreviewSegment
+import app.conduit.android.ui.render.TableAlignment
 import app.conduit.android.ui.render.TextSegment
 import app.conduit.android.ui.render.splitMarkdown
-import app.conduit.android.data.ReplyPictures
+import app.conduit.android.ui.theme.AppearanceSettings
 import app.conduit.android.ui.theme.ConduitColors
-import com.mikepenz.markdown.compose.components.MarkdownComponentModel
-import com.mikepenz.markdown.compose.components.markdownComponents
-import com.mikepenz.markdown.m3.Markdown
-import com.mikepenz.markdown.m3.markdownColor
-import com.mikepenz.markdown.m3.markdownTypography
 import coil3.compose.AsyncImage
-import org.intellij.markdown.MarkdownElementTypes
-import org.intellij.markdown.MarkdownTokenTypes
-import org.intellij.markdown.ast.ASTNode
+import kotlinx.coroutines.delay
+import java.util.Locale
 
 /** The body's size and leading at the default text size; Settings › Chat scales both. */
 private val MESSAGE_TEXT_SIZE = 17.sp
-private val MESSAGE_LINE_HEIGHT = 22.sp
+private val MESSAGE_LINE_HEIGHT = 23.sp
 private val CODE_TEXT_SIZE = 13.sp
+private val CODE_LINE_HEIGHT = 18.sp
+
+private const val CODE_PREVIEW_LINES = 120
+private const val CODE_SLICE_LINES = 120
+private const val CODE_PREVIEW_CHARS = 12_000
+private const val TABLE_PAGE_SIZE = 40
+private const val MAX_TABLE_CELL_CHARS = 2_000
 
 @Composable
 fun MarkdownContent(
@@ -73,10 +118,14 @@ fun MarkdownContent(
     onOpenPicture: ((String) -> Unit)? = null,
 ) {
     val segments = remember(content) { splitMarkdown(content) }
-    Column(modifier = modifier.fillMaxWidth()) {
+    val colModifier = if (usesAccentSurface) modifier else modifier.fillMaxWidth()
+    Column(
+        modifier = colModifier,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
         segments.forEach { seg ->
             RenderSegment(
-                seg,
+                seg = seg,
                 textColor = textColor,
                 usesAccentSurface = usesAccentSurface,
                 readPreview = readPreview,
@@ -106,109 +155,152 @@ private fun RenderSegment(
     val scale = device.textSize.scale
     val bodyFamily = device.fontStyle.fontFamily()
     val bodyWeight = device.fontStyle.bodyFontWeight()
+    val isDark = AppearanceSettings.isDark
+
+    val bodyStyle = TextStyle(
+        color = textColor,
+        fontFamily = bodyFamily,
+        fontWeight = bodyWeight,
+        fontSize = MESSAGE_TEXT_SIZE * scale,
+        lineHeight = MESSAGE_LINE_HEIGHT * scale,
+    )
+    val palette = InlineMarkdownPalette.create(
+        textColor = textColor,
+        accentColor = ConduitColors.Accent,
+        attentionColor = ConduitColors.Attention,
+        isDark = isDark,
+        usesAccentSurface = usesAccentSurface,
+        inlineCodeFontSize = (MESSAGE_TEXT_SIZE * 0.90f) * scale,
+    )
+
     when (seg) {
-        is TextSegment -> Markdown(
-            content = seg.text,
-            modifier = Modifier.fillMaxWidth(),
-            colors = markdownColor(
-                text = textColor,
-                codeBackground = if (usesAccentSurface) Color.Black.copy(alpha = 0.24f) else ConduitColors.SurfaceVariant,
-                // iOS draws inline code as the body's monospace only: no box,
-                // no fill (SelectableTextView.swift:795).
-                inlineCodeBackground = Color.Transparent,
-                dividerColor = if (usesAccentSurface) Color.White.copy(alpha = 0.2f) else ConduitColors.TextTertiary,
-                tableBackground = if (usesAccentSurface) Color.Black.copy(alpha = 0.18f) else ConduitColors.SurfaceVariant,
-            ),
-            typography = markdownTypography(
-                text = TextStyle(
-                    color = textColor,
-                    fontFamily = bodyFamily,
-                    fontWeight = bodyWeight,
-                    fontSize = MESSAGE_TEXT_SIZE * scale,
-                    lineHeight = MESSAGE_LINE_HEIGHT * scale,
-                ),
-                paragraph = TextStyle(
-                    color = textColor,
-                    fontFamily = bodyFamily,
-                    fontWeight = bodyWeight,
-                    fontSize = MESSAGE_TEXT_SIZE * scale,
-                    lineHeight = MESSAGE_LINE_HEIGHT * scale,
-                ),
-                inlineCode = TextStyle(
-                    color = textColor,
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = MESSAGE_TEXT_SIZE * scale,
-                ),
-                code = TextStyle(
-                    color = textColor,
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = CODE_TEXT_SIZE * scale,
-                ),
-            ),
-            components = markdownComponents(
-                codeFence = { model -> ConduitCodeBlock(model) },
-                codeBlock = { model -> ConduitCodeBlock(model) },
-                image = { model -> ReplyPictureImage(model, imageLoader, resolvePicture, onOpenPicture) },
-            ),
-        )
+        is TextSegment -> {
+            val blocks = remember(seg.text) { MarkdownDocumentParser.parse(seg.text) }
+            RenderMarkdownBlocks(
+                blocks = blocks,
+                bodyStyle = bodyStyle,
+                textColor = textColor,
+                scale = scale,
+                bodyFamily = bodyFamily,
+                palette = palette,
+                usesAccentSurface = usesAccentSurface,
+                imageLoader = imageLoader,
+                resolvePicture = resolvePicture,
+                onOpenPicture = onOpenPicture,
+            )
+        }
         is MathSegment -> {
             val density = LocalDensity.current
-            var heightDp by remember(seg) { mutableStateOf(120.dp) }
+            val minHeight = if (seg.display) 36.dp else 24.dp
+            val initialHeight = if (seg.display) 64.dp else 32.dp
+            var heightDp by remember(seg) { mutableStateOf(initialHeight) }
+            val html = remember(seg.latex, seg.display, textColor, isDark) {
+                katexHtml(seg.latex, seg.display, textColor = textColor, isDark = isDark)
+            }
             WebRender(
-                html = katexHtml(seg.latex, seg.display),
-                modifier = Modifier.fillMaxWidth().height(heightDp).heightIn(max = 900.dp),
+                html = html,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(heightDp)
+                    .heightIn(max = 900.dp),
                 javascript = true,
                 onHeight = { px ->
-                    heightDp = with(density) { px.toDp() }
-                    if (heightDp < 60.dp) heightDp = 60.dp
-                    if (heightDp > 900.dp) heightDp = 900.dp
+                    heightDp = with(density) { px.toDp() }.coerceIn(minHeight, 900.dp)
                 },
             )
         }
         is MermaidSegment -> {
             val density = LocalDensity.current
-            var heightDp by remember(seg) { mutableStateOf(200.dp) }
-            WebRender(
-                html = mermaidHtml(seg.code),
-                modifier = Modifier.fillMaxWidth().height(heightDp).heightIn(max = 900.dp),
-                javascript = true,
-                onHeight = { px ->
-                    heightDp = with(density) { px.toDp() }
-                    if (heightDp < 60.dp) heightDp = 60.dp
-                    if (heightDp > 900.dp) heightDp = 900.dp
-                },
-            )
+            var heightDp by remember(seg) { mutableStateOf(180.dp) }
+            val html = remember(seg.code, textColor, isDark) {
+                mermaidHtml(seg.code, textColor = textColor, isDark = isDark)
+            }
+            val shape = RoundedCornerShape(14.dp)
+            val cardFill = if (usesAccentSurface) Color.Black.copy(alpha = 0.22f) else ConduitColors.CardFill
+            val cardStroke = if (usesAccentSurface) Color.White.copy(alpha = 0.18f) else ConduitColors.CardStroke
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(shape)
+                    .background(cardFill, shape)
+                    .border(0.5.dp, cardStroke, shape)
+                    .padding(6.dp),
+            ) {
+                WebRender(
+                    html = html,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(heightDp)
+                        .heightIn(max = 900.dp),
+                    javascript = true,
+                    onHeight = { px ->
+                        heightDp = with(density) { px.toDp() }.coerceIn(60.dp, 900.dp)
+                    },
+                )
+            }
         }
         is HtmlSegment -> {
             val density = LocalDensity.current
-            var heightDp by remember(seg) { mutableStateOf(280.dp) }
-            WebRender(
-                html = wrapHtml(seg.html),
-                modifier = Modifier.fillMaxWidth().height(heightDp).heightIn(max = 900.dp),
-                javascript = true,
-                onHeight = { px ->
-                    heightDp = with(density) { px.toDp() }
-                    if (heightDp < 60.dp) heightDp = 60.dp
-                    if (heightDp > 900.dp) heightDp = 900.dp
-                },
-            )
+            var heightDp by remember(seg) { mutableStateOf(160.dp) }
+            val html = remember(seg.html, textColor, ConduitColors.Accent, isDark) {
+                wrapHtml(seg.html, textColor = textColor, accentColor = ConduitColors.Accent, isDark = isDark)
+            }
+            val shape = RoundedCornerShape(14.dp)
+            val cardFill = if (usesAccentSurface) Color.Black.copy(alpha = 0.20f) else ConduitColors.CardFill
+            val cardStroke = if (usesAccentSurface) Color.White.copy(alpha = 0.18f) else ConduitColors.CardStroke
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(shape)
+                    .background(cardFill, shape)
+                    .border(0.5.dp, cardStroke, shape)
+                    .padding(4.dp),
+            ) {
+                WebRender(
+                    html = html,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(heightDp)
+                        .heightIn(max = 900.dp),
+                    javascript = true,
+                    onHeight = { px ->
+                        heightDp = with(density) { px.toDp() }.coerceIn(48.dp, 900.dp)
+                    },
+                )
+            }
         }
         is PreviewSegment -> {
             val written = seg.html
             if (written != null) {
                 // HTML the reply wrote itself (ReplyHTML), drawn in place.
                 val density = LocalDensity.current
-                var heightDp by remember(seg) { mutableStateOf(280.dp) }
-                WebRender(
-                    html = wrapHtml(written),
-                    modifier = Modifier.fillMaxWidth().height(heightDp).heightIn(max = 900.dp),
-                    javascript = true,
-                    onHeight = { px ->
-                        heightDp = with(density) { px.toDp() }
-                        if (heightDp < 60.dp) heightDp = 60.dp
-                        if (heightDp > 900.dp) heightDp = 900.dp
-                    },
-                )
+                var heightDp by remember(seg) { mutableStateOf(180.dp) }
+                val html = remember(written, textColor, ConduitColors.Accent, isDark) {
+                    wrapHtml(written, textColor = textColor, accentColor = ConduitColors.Accent, isDark = isDark)
+                }
+                val shape = RoundedCornerShape(14.dp)
+                val cardFill = if (usesAccentSurface) Color.Black.copy(alpha = 0.20f) else ConduitColors.CardFill
+                val cardStroke = if (usesAccentSurface) Color.White.copy(alpha = 0.18f) else ConduitColors.CardStroke
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(shape)
+                        .background(cardFill, shape)
+                        .border(0.5.dp, cardStroke, shape)
+                        .padding(4.dp),
+                ) {
+                    WebRender(
+                        html = html,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(heightDp)
+                            .heightIn(max = 900.dp),
+                        javascript = true,
+                        onHeight = { px ->
+                            heightDp = with(density) { px.toDp() }.coerceIn(48.dp, 900.dp)
+                        },
+                    )
+                }
             } else {
                 // `::preview{file="…"}`: the host file read and drawn, or its
                 // file card (iOS HTMLPreviewBlock, HTMLPreviewBlock.swift:126-152).
@@ -223,50 +315,532 @@ private fun RenderSegment(
     }
 }
 
-private fun katexHtml(latex: String, display: Boolean): String {
-    val escaped = latex.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n")
-    val displayStr = if (display) "true" else "false"
-    return """
-        <!DOCTYPE html><html><head>
-        <meta charset="utf-8">
-        <link rel="stylesheet" href="/assets/katex/katex.min.css">
-        <script src="/assets/katex/katex.min.js"></script>
-        </head><body style="margin:0;padding:8px;">
-        <div id="m"></div>
-        <script>
-        try { katex.render("$escaped", document.getElementById('m'), {displayMode:$displayStr,throwOnError:false}); } catch(e){}
-        setTimeout(function(){ if(window.ConduitBridge) window.ConduitBridge.reportHeight(document.body.scrollHeight); }, 100);
-        </script>
-        </body></html>
-    """.trimIndent()
-}
+@Composable
+private fun RenderMarkdownBlocks(
+    blocks: List<MarkdownBlock>,
+    bodyStyle: TextStyle,
+    textColor: Color,
+    scale: Float,
+    bodyFamily: FontFamily,
+    palette: InlineMarkdownPalette,
+    usesAccentSurface: Boolean,
+    imageLoader: coil3.ImageLoader?,
+    resolvePicture: ((String) -> String?)?,
+    onOpenPicture: ((String) -> Unit)?,
+) {
+    if (blocks.isEmpty()) return
+    val colModifier = if (usesAccentSurface) Modifier else Modifier.fillMaxWidth()
+    Column(
+        modifier = colModifier,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        blocks.forEach { block ->
+            when (block) {
+                is MarkdownBlock.Heading -> {
+                    val headingStyle = headingStyleFor(
+                        level = block.level,
+                        textColor = textColor,
+                        bodyFamily = bodyFamily,
+                        scale = scale,
+                    )
+                    val annotated = remember(block.text, palette) {
+                        InlineMarkdownParser.parse(block.text, palette)
+                    }
+                    SelectionContainer {
+                        Text(
+                            text = annotated,
+                            style = headingStyle,
+                            modifier = Modifier.padding(top = if (block.level <= 2) 4.dp else 2.dp),
+                        )
+                    }
+                }
 
-private fun mermaidHtml(code: String): String {
-    val escaped = code.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-    return """
-        <!DOCTYPE html><html><head>
-        <meta charset="utf-8">
-        <script src="/assets/mermaid/mermaid.min.js"></script>
-        </head><body style="margin:0;padding:8px;">
-        <div class="mermaid">$escaped</div>
-        <script>
-        try { mermaid.initialize({startOnLoad:true}); mermaid.run(); } catch(e){}
-        setTimeout(function(){ if(window.ConduitBridge) window.ConduitBridge.reportHeight(document.body.scrollHeight); }, 500);
-        </script>
-        </body></html>
-    """.trimIndent()
-}
+                is MarkdownBlock.Paragraph -> {
+                    val annotated = remember(block.text, palette) {
+                        InlineMarkdownParser.parse(block.text, palette)
+                    }
+                    SelectionContainer {
+                        Text(
+                            text = annotated,
+                            style = bodyStyle,
+                        )
+                    }
+                }
 
-private fun wrapHtml(html: String): String {
-    val bridge = "<script>window.hermes={maxLength:500,send:function(){return Promise.resolve({ok:false,error:'undelivered'})}};setTimeout(function(){if(window.ConduitBridge)window.ConduitBridge.reportHeight(document.body.scrollHeight);},250);</script>"
-    return if (html.contains("<html", ignoreCase = true)) {
-        if (html.contains("</body", ignoreCase = true)) {
-            html.replace("</body>", "$bridge</body>", ignoreCase = true)
-        } else {
-            html + bridge
+                is MarkdownBlock.CodeBlock -> {
+                    ConduitCodeBlock(
+                        code = block.code,
+                        language = block.language,
+                        usesAccentSurface = usesAccentSurface,
+                    )
+                }
+
+                is MarkdownBlock.BlockQuote -> {
+                    ConduitBlockQuoteCard(
+                        block = block,
+                        bodyStyle = bodyStyle,
+                        scale = scale,
+                        bodyFamily = bodyFamily,
+                        usesAccentSurface = usesAccentSurface,
+                        imageLoader = imageLoader,
+                        resolvePicture = resolvePicture,
+                        onOpenPicture = onOpenPicture,
+                    )
+                }
+
+                is MarkdownBlock.ListBlock -> {
+                    ConduitListBlock(
+                        block = block,
+                        bodyStyle = bodyStyle,
+                        textColor = textColor,
+                        palette = palette,
+                        usesAccentSurface = usesAccentSurface,
+                    )
+                }
+
+                is MarkdownBlock.Table -> {
+                    ConduitTableBlock(
+                        block = block,
+                        textColor = textColor,
+                        scale = scale,
+                        bodyFamily = bodyFamily,
+                        palette = palette,
+                        usesAccentSurface = usesAccentSurface,
+                    )
+                }
+
+                is MarkdownBlock.Image -> {
+                    ReplyPictureImage(
+                        rawUrl = block.url,
+                        alt = block.alt,
+                        imageLoader = imageLoader,
+                        resolvePicture = resolvePicture,
+                        onOpenPicture = onOpenPicture,
+                    )
+                }
+
+                is MarkdownBlock.Details -> {
+                    ConduitDetailsBlock(
+                        block = block,
+                        bodyStyle = bodyStyle,
+                        textColor = textColor,
+                        scale = scale,
+                        bodyFamily = bodyFamily,
+                        palette = palette,
+                        usesAccentSurface = usesAccentSurface,
+                        imageLoader = imageLoader,
+                        resolvePicture = resolvePicture,
+                        onOpenPicture = onOpenPicture,
+                    )
+                }
+
+                MarkdownBlock.ThematicBreak -> {
+                    HorizontalDivider(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                        thickness = 0.5.dp,
+                        color = if (usesAccentSurface) Color.White.copy(alpha = 0.24f) else ConduitColors.Divider,
+                    )
+                }
+            }
         }
+    }
+}
+
+private fun headingStyleFor(
+    level: Int,
+    textColor: Color,
+    bodyFamily: FontFamily,
+    scale: Float,
+): TextStyle {
+    val size: TextUnit
+    val lineHeight: TextUnit
+    val weight: FontWeight
+    when (level) {
+        1 -> { size = 22.sp; lineHeight = 28.sp; weight = FontWeight.Bold }
+        2 -> { size = 20.sp; lineHeight = 26.sp; weight = FontWeight.Bold }
+        3 -> { size = 18.sp; lineHeight = 24.sp; weight = FontWeight.SemiBold }
+        else -> { size = 17.sp; lineHeight = 22.sp; weight = FontWeight.SemiBold }
+    }
+    return TextStyle(
+        color = textColor,
+        fontFamily = bodyFamily,
+        fontWeight = weight,
+        fontSize = size * scale,
+        lineHeight = lineHeight * scale,
+    )
+}
+
+@Composable
+private fun ConduitListBlock(
+    block: MarkdownBlock.ListBlock,
+    bodyStyle: TextStyle,
+    textColor: Color,
+    palette: InlineMarkdownPalette,
+    usesAccentSurface: Boolean,
+) {
+    val bulletColor = if (usesAccentSurface) {
+        textColor.copy(alpha = 0.85f)
     } else {
-        "<!DOCTYPE html><html><head><meta charset=\"utf-8\"></head><body>$html$bridge</body></html>"
+        ConduitColors.Accent.copy(alpha = 0.82f)
+    }
+    val orderedMarkerColor = if (usesAccentSurface) {
+        textColor.copy(alpha = 0.85f)
+    } else {
+        ConduitColors.TextSecondary
+    }
+    val checkedColor = if (usesAccentSurface) Color(0xFF8ADBA3) else ConduitColors.Success
+    val uncheckedColor = if (usesAccentSurface) textColor.copy(alpha = 0.65f) else ConduitColors.TextTertiary
+
+    Column(
+        modifier = if (usesAccentSurface) Modifier else Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        block.items.forEach { item ->
+            val indentDp = (item.indentLevel * 16).dp
+            val annotated = remember(item.text, palette) {
+                InlineMarkdownParser.parse(item.text, palette)
+            }
+            Row(
+                verticalAlignment = Alignment.Top,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier
+                    .then(if (usesAccentSurface) Modifier else Modifier.fillMaxWidth())
+                    .padding(start = indentDp + 2.dp),
+            ) {
+                when {
+                    item.taskChecked != null -> {
+                        Icon(
+                            imageVector = if (item.taskChecked) Icons.Rounded.CheckBox else Icons.Rounded.CheckBoxOutlineBlank,
+                            contentDescription = if (item.taskChecked) tr("Completed") else tr("Open"),
+                            tint = if (item.taskChecked) checkedColor else uncheckedColor,
+                            modifier = Modifier.padding(top = 3.dp).size(17.dp),
+                        )
+                    }
+                    item.ordered -> {
+                        Text(
+                            text = item.marker,
+                            style = bodyStyle.tabularNumbers().copy(
+                                color = orderedMarkerColor,
+                                fontWeight = FontWeight.Medium,
+                            ),
+                            modifier = Modifier.widthIn(min = 22.dp),
+                        )
+                    }
+                    else -> {
+                        val bulletTopPadding = (bodyStyle.lineHeight.value * 0.36f).coerceIn(7f, 12f).dp
+                        when (item.indentLevel % 3) {
+                            0 -> Box(
+                                modifier = Modifier
+                                    .padding(top = bulletTopPadding)
+                                    .size(5.5.dp)
+                                    .clip(CircleShape)
+                                    .background(bulletColor),
+                            )
+                            1 -> Box(
+                                modifier = Modifier
+                                    .padding(top = bulletTopPadding)
+                                    .size(5.5.dp)
+                                    .border(1.3.dp, bulletColor, CircleShape),
+                            )
+                            else -> Box(
+                                modifier = Modifier
+                                    .padding(top = bulletTopPadding)
+                                    .size(5.dp)
+                                    .clip(RoundedCornerShape(1.5.dp))
+                                    .background(bulletColor),
+                            )
+                        }
+                    }
+                }
+                SelectionContainer(
+                    modifier = if (usesAccentSurface) Modifier else Modifier.weight(1f),
+                ) {
+                    Text(
+                        text = annotated,
+                        style = bodyStyle,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ConduitBlockQuoteCard(
+    block: MarkdownBlock.BlockQuote,
+    bodyStyle: TextStyle,
+    scale: Float,
+    bodyFamily: FontFamily,
+    usesAccentSurface: Boolean,
+    imageLoader: coil3.ImageLoader?,
+    resolvePicture: ((String) -> String?)?,
+    onOpenPicture: ((String) -> Unit)?,
+) {
+    val isDark = AppearanceSettings.isDark
+    val quoteColor = if (usesAccentSurface) {
+        bodyStyle.color.copy(alpha = 0.90f)
+    } else {
+        ConduitColors.TextSecondary
+    }
+    val quoteStyle = bodyStyle.copy(color = quoteColor, fontStyle = FontStyle.Italic)
+    val quotePalette = InlineMarkdownPalette.create(
+        textColor = quoteColor,
+        accentColor = ConduitColors.Accent,
+        attentionColor = ConduitColors.Attention,
+        isDark = isDark,
+        usesAccentSurface = usesAccentSurface,
+        inlineCodeFontSize = (MESSAGE_TEXT_SIZE * 0.90f) * scale,
+    )
+    val shape = RoundedCornerShape(12.dp)
+    val fill = if (usesAccentSurface) Color.White.copy(alpha = 0.12f) else ConduitColors.CardFill
+    val stroke = if (usesAccentSurface) Color.White.copy(alpha = 0.22f) else ConduitColors.CardStroke
+    val barColor = if (usesAccentSurface) {
+        Color.White.copy(alpha = 0.78f)
+    } else {
+        ConduitColors.Accent.copy(alpha = 0.78f)
+    }
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 2.dp)
+            .clip(shape)
+            .background(fill, shape)
+            .border(0.5.dp, stroke, shape)
+            .drawBehind {
+                drawRect(
+                    color = barColor,
+                    size = Size(width = 3.5.dp.toPx(), height = size.height),
+                )
+            }
+            .padding(start = 15.5.dp, end = 12.dp, top = 9.dp, bottom = 9.dp),
+    ) {
+        if (block.blocks.isNotEmpty()) {
+            RenderMarkdownBlocks(
+                blocks = block.blocks,
+                bodyStyle = quoteStyle,
+                textColor = quoteColor,
+                scale = scale,
+                bodyFamily = bodyFamily,
+                palette = quotePalette,
+                usesAccentSurface = usesAccentSurface,
+                imageLoader = imageLoader,
+                resolvePicture = resolvePicture,
+                onOpenPicture = onOpenPicture,
+            )
+        } else {
+            SelectionContainer {
+                Text(text = block.rawText, style = quoteStyle)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ConduitTableBlock(
+    block: MarkdownBlock.Table,
+    textColor: Color,
+    scale: Float,
+    bodyFamily: FontFamily,
+    palette: InlineMarkdownPalette,
+    usesAccentSurface: Boolean,
+) {
+    val paged = block.rows.size > TABLE_PAGE_SIZE
+    var visibleRows by remember(block) {
+        mutableIntStateOf(if (paged) TABLE_PAGE_SIZE else block.rows.size)
+    }
+    val shownRows = remember(block, visibleRows) { block.rows.take(visibleRows) }
+    val shape = RoundedCornerShape(14.dp)
+    val headerFill = if (usesAccentSurface) Color.Black.copy(alpha = 0.18f) else ConduitColors.CardFill
+    val stripeFill = if (usesAccentSurface) {
+        Color.White.copy(alpha = 0.06f)
+    } else {
+        ConduitColors.CardFill.copy(alpha = ConduitColors.CardFill.alpha * 0.6f)
+    }
+    val borderColor = if (usesAccentSurface) Color.White.copy(alpha = 0.20f) else ConduitColors.CardStroke
+    val dividerColor = if (usesAccentSurface) Color.White.copy(alpha = 0.14f) else ConduitColors.Divider
+    val moreColor = if (usesAccentSurface) Color.White else ConduitColors.Accent
+
+    val headerStyle = TextStyle(
+        color = textColor,
+        fontFamily = bodyFamily,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 14.sp * scale,
+        lineHeight = 19.sp * scale,
+    )
+    val cellStyle = TextStyle(
+        color = textColor,
+        fontFamily = bodyFamily,
+        fontWeight = FontWeight.Normal,
+        fontSize = 14.sp * scale,
+        lineHeight = 19.sp * scale,
+    )
+
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(shape)
+                .border(0.5.dp, borderColor, shape)
+                .horizontalScroll(rememberScrollState()),
+        ) {
+            Column {
+                Row(modifier = Modifier.background(headerFill)) {
+                    block.headers.forEachIndexed { colIdx, header ->
+                        val safe = if (header.length > MAX_TABLE_CELL_CHARS) {
+                            header.substring(0, MAX_TABLE_CELL_CHARS) + "…"
+                        } else {
+                            header
+                        }
+                        val annotated = remember(safe, palette) { InlineMarkdownParser.parse(safe, palette) }
+                        val align = block.alignments.getOrNull(colIdx).toTextAlign()
+                        SelectionContainer {
+                            Text(
+                                text = annotated,
+                                style = headerStyle.copy(textAlign = align),
+                                modifier = Modifier
+                                    .widthIn(min = 104.dp, max = 220.dp)
+                                    .padding(horizontal = 10.dp, vertical = 9.dp),
+                            )
+                        }
+                    }
+                }
+                HorizontalDivider(thickness = 0.5.dp, color = borderColor)
+                shownRows.forEachIndexed { rIdx, row ->
+                    val bg = if (rIdx % 2 == 1) stripeFill else Color.Transparent
+                    Row(modifier = Modifier.background(bg)) {
+                        row.forEachIndexed { colIdx, cell ->
+                            val safe = if (cell.length > MAX_TABLE_CELL_CHARS) {
+                                cell.substring(0, MAX_TABLE_CELL_CHARS) + "…"
+                            } else {
+                                cell
+                            }
+                            val annotated = remember(safe, palette) { InlineMarkdownParser.parse(safe, palette) }
+                            val align = block.alignments.getOrNull(colIdx).toTextAlign()
+                            SelectionContainer {
+                                Text(
+                                    text = annotated,
+                                    style = cellStyle.copy(textAlign = align),
+                                    modifier = Modifier
+                                        .widthIn(min = 104.dp, max = 220.dp)
+                                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                                )
+                            }
+                        }
+                    }
+                    if (rIdx < shownRows.lastIndex) {
+                        HorizontalDivider(thickness = 0.5.dp, color = dividerColor)
+                    }
+                }
+            }
+        }
+        if (visibleRows < block.rows.size) {
+            val remaining = block.rows.size - visibleRows
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(headerFill)
+                    .clickable(role = Role.Button) {
+                        visibleRows = (visibleRows + TABLE_PAGE_SIZE).coerceAtMost(block.rows.size)
+                    }
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.ExpandMore,
+                    contentDescription = null,
+                    tint = moreColor,
+                    modifier = Modifier.size(16.dp),
+                )
+                Spacer(Modifier.width(4.dp))
+                Text(
+                    text = trf("Show more (%s rows remaining)", remaining),
+                    style = MaterialTheme.typography.labelMedium.tabularNumbers(),
+                    color = moreColor,
+                )
+            }
+        }
+    }
+}
+
+private fun TableAlignment?.toTextAlign(): TextAlign = when (this) {
+    TableAlignment.CENTER -> TextAlign.Center
+    TableAlignment.END -> TextAlign.End
+    TableAlignment.START, null -> TextAlign.Start
+}
+
+@Composable
+private fun ConduitDetailsBlock(
+    block: MarkdownBlock.Details,
+    bodyStyle: TextStyle,
+    textColor: Color,
+    scale: Float,
+    bodyFamily: FontFamily,
+    palette: InlineMarkdownPalette,
+    usesAccentSurface: Boolean,
+    imageLoader: coil3.ImageLoader?,
+    resolvePicture: ((String) -> String?)?,
+    onOpenPicture: ((String) -> Unit)?,
+) {
+    var expanded by remember(block) { mutableStateOf(false) }
+    val rotation by animateFloatAsState(
+        targetValue = if (expanded) 0f else -90f,
+        label = "detailsChevron",
+    )
+    val shape = RoundedCornerShape(14.dp)
+    val fill = if (usesAccentSurface) Color.White.copy(alpha = 0.12f) else ConduitColors.CardFill
+    val stroke = if (usesAccentSurface) Color.White.copy(alpha = 0.20f) else ConduitColors.CardStroke
+    val dividerColor = if (usesAccentSurface) Color.White.copy(alpha = 0.14f) else ConduitColors.Divider
+    val accent = if (usesAccentSurface) textColor else ConduitColors.Accent
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(fill, shape)
+            .border(0.5.dp, stroke, shape),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(role = Role.Button) { expanded = !expanded }
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.KeyboardArrowDown,
+                contentDescription = null,
+                tint = accent,
+                modifier = Modifier.size(18.dp).rotate(rotation),
+            )
+            Text(
+                text = block.summary.ifBlank { tr("Details") },
+                style = bodyStyle.copy(fontWeight = FontWeight.SemiBold),
+                modifier = Modifier.weight(1f),
+            )
+        }
+        if (expanded && block.blocks.isNotEmpty()) {
+            HorizontalDivider(thickness = 0.5.dp, color = dividerColor)
+            Box(modifier = Modifier.padding(12.dp)) {
+                RenderMarkdownBlocks(
+                    blocks = block.blocks,
+                    bodyStyle = bodyStyle,
+                    textColor = textColor,
+                    scale = scale,
+                    bodyFamily = bodyFamily,
+                    palette = palette,
+                    usesAccentSurface = usesAccentSurface,
+                    imageLoader = imageLoader,
+                    resolvePicture = resolvePicture,
+                    onOpenPicture = onOpenPicture,
+                )
+            }
+        }
     }
 }
 
@@ -278,17 +852,24 @@ private fun wrapHtml(html: String): String {
  */
 @Composable
 private fun ReplyPictureImage(
-    model: MarkdownComponentModel,
+    rawUrl: String,
+    alt: String,
     imageLoader: coil3.ImageLoader?,
     resolvePicture: ((String) -> String?)?,
     onOpenPicture: ((String) -> Unit)?,
 ) {
-    val raw = remember(model.content, model.node) { imageDestination(model) }
-    val url = remember(raw, resolvePicture) { raw?.let { resolvePicture?.invoke(it) ?: it } }
+    val trimmed = rawUrl.trim().removeSurrounding("<", ">")
+    val url = remember(trimmed, resolvePicture) {
+        when {
+            trimmed.isEmpty() -> null
+            resolvePicture != null -> resolvePicture(trimmed)
+            else -> ReplyPictures.resolve(trimmed, baseUrl = null)
+        }
+    }
     if (url == null) {
         // A data URL past the bounds is never drawn as its base64 wall.
-        if (raw != null && raw.startsWith("data:", ignoreCase = true)) return
-        Text(model.content, color = ConduitColors.TextSecondary)
+        if (trimmed.startsWith("data:", ignoreCase = true)) return
+        if (alt.isNotBlank()) Text(alt, color = ConduitColors.TextSecondary)
         return
     }
     Box(
@@ -302,7 +883,7 @@ private fun ReplyPictureImage(
         if (imageLoader != null) {
             AsyncImage(
                 model = url,
-                contentDescription = null,
+                contentDescription = alt.ifBlank { null },
                 imageLoader = imageLoader,
                 contentScale = ContentScale.Fit,
                 modifier = Modifier.fillMaxWidth(),
@@ -310,7 +891,7 @@ private fun ReplyPictureImage(
         } else {
             AsyncImage(
                 model = url,
-                contentDescription = null,
+                contentDescription = alt.ifBlank { null },
                 contentScale = ContentScale.Fit,
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -318,86 +899,271 @@ private fun ReplyPictureImage(
     }
 }
 
-/** A picture's destination: from its Markdown, else from the image node itself. */
-private fun imageDestination(model: MarkdownComponentModel): String? {
-    ReplyPictures.urls(model.content).firstOrNull()?.let { return it }
-    val destination = findMarkdownNode(model.node, MarkdownElementTypes.LINK_DESTINATION) ?: return null
-    val raw = model.content.substring(destination.startOffset, destination.endOffset).trim()
-    return raw.removeSurrounding("<", ">").takeIf { it.isNotEmpty() }
-}
-
-private fun findMarkdownNode(node: ASTNode, type: org.intellij.markdown.IElementType): ASTNode? {
-    if (node.type == type) return node
-    for (child in node.children) {
-        findMarkdownNode(child, type)?.let { return it }
-    }
-    return null
-}
-
 @Composable
-private fun ConduitCodeBlock(model: MarkdownComponentModel) {
-    val code = remember(model.node, model.content) { extractCode(model) }
+private fun ConduitCodeBlock(
+    code: String,
+    language: String?,
+    usesAccentSurface: Boolean = false,
+) {
     val device by ChatDeviceSettings.values.collectAsStateWithLifecycle()
-    Box(
+    val context = LocalContext.current
+    val view = LocalView.current
+    val isDark = AppearanceSettings.isDark
+
+    var copyPulse by remember(code) { mutableIntStateOf(0) }
+    val copied = copyPulse > 0
+    LaunchedEffect(copyPulse) {
+        if (copyPulse > 0) {
+            delay(1_500L)
+            copyPulse = 0
+        }
+    }
+
+    val allLines = remember(code) { code.split('\n') }
+    val needsPreview = remember(code, allLines) {
+        allLines.size > CODE_PREVIEW_LINES || code.length > CODE_PREVIEW_CHARS
+    }
+    var shownLineLimit by remember(code) {
+        mutableIntStateOf(if (needsPreview) CODE_PREVIEW_LINES else allLines.size)
+    }
+    var shownCharLimit by remember(code) {
+        mutableIntStateOf(if (needsPreview) CODE_PREVIEW_CHARS else code.length)
+    }
+    val displayedCode = remember(code, allLines, shownLineLimit, shownCharLimit, needsPreview) {
+        val lineSliced = if (!needsPreview || shownLineLimit >= allLines.size) {
+            code
+        } else {
+            allLines.take(shownLineLimit).joinToString("\n")
+        }
+        if (!needsPreview || lineSliced.length <= shownCharLimit) {
+            lineSliced
+        } else {
+            lineSliced.substring(0, shownCharLimit)
+        }
+    }
+    val hasMoreCode = displayedCode.length < code.length
+
+    val palette = if (usesAccentSurface || isDark) CodePalette.Dark else CodePalette.Light
+    val highlighted = remember(displayedCode, language, palette) {
+        CodeHighlighter.highlight(displayedCode, language, palette)
+    }
+    val shape = RoundedCornerShape(14.dp)
+    val bodyFill = when {
+        usesAccentSurface -> Color.Black.copy(alpha = 0.24f)
+        isDark -> Color(0xFF0E1118)
+        else -> Color(0xFFF3F5FB)
+    }
+    val cardBorder = if (usesAccentSurface) Color.White.copy(alpha = 0.18f) else ConduitColors.CardStroke
+    val headerFill = if (usesAccentSurface) Color.Black.copy(alpha = 0.14f) else ConduitColors.CardFill
+    val dividerColor = if (usesAccentSurface) Color.White.copy(alpha = 0.14f) else ConduitColors.Divider
+    val metaColor = if (usesAccentSurface) Color.White.copy(alpha = 0.80f) else ConduitColors.TextSecondary
+    val copiedColor = if (usesAccentSurface) Color(0xFF8ADBA3) else ConduitColors.Success
+    val moreColor = if (usesAccentSurface) Color.White else ConduitColors.Accent
+
+    Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 4.dp)
-            .clip(RoundedCornerShape(8.dp))
-            .background(MaterialTheme.colorScheme.surfaceVariant),
+            .padding(vertical = 2.dp)
+            .clip(shape)
+            .background(bodyFill, shape)
+            .border(0.5.dp, cardBorder, shape),
     ) {
-        Row(modifier = Modifier.horizontalScroll(rememberScrollState()).padding(12.dp)) {
-            Text(
-                text = code,
-                fontFamily = FontFamily.Monospace,
-                fontSize = CODE_TEXT_SIZE * device.textSize.scale,
-                softWrap = false,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(headerFill)
+                .padding(horizontal = 12.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Code,
+                contentDescription = null,
+                tint = metaColor,
+                modifier = Modifier.size(15.dp),
             )
-        }
-    }
-}
-
-internal fun extractCode(model: MarkdownComponentModel): String {
-    val content = model.content
-    val node = model.node
-    return when (node.type) {
-        MarkdownElementTypes.CODE_FENCE -> extractFenced(node, content)
-        else -> extractIndented(node, content)
-    }
-}
-
-private fun extractFenced(node: ASTNode, content: CharSequence): String {
-    val sb = StringBuilder()
-    var pendingEol = false
-    for (child in node.children) {
-        when (child.type) {
-            MarkdownTokenTypes.CODE_FENCE_CONTENT -> {
-                if (pendingEol) { sb.append('\n'); pendingEol = false }
-                sb.append(content.subSequence(child.startOffset, child.endOffset))
+            Text(
+                text = language?.lowercase(Locale.ROOT) ?: tr("code"),
+                style = MaterialTheme.typography.labelMedium,
+                fontFamily = FontFamily.Monospace,
+                color = metaColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(role = Role.Button) {
+                        val clipboard = context.getSystemService(ClipboardManager::class.java)
+                        clipboard?.setPrimaryClip(ClipData.newPlainText(language.orEmpty(), code))
+                        Haptics.tap(view)
+                        copyPulse++
+                    }
+                    .padding(horizontal = 7.dp, vertical = 3.dp),
+            ) {
+                Icon(
+                    imageVector = if (copied) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
+                    contentDescription = tr("Copy code"),
+                    tint = if (copied) copiedColor else metaColor,
+                    modifier = Modifier.size(14.dp),
+                )
+                Text(
+                    text = if (copied) tr("Copied") else tr("Copy"),
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Medium,
+                    color = if (copied) copiedColor else metaColor,
+                )
             }
-            MarkdownTokenTypes.EOL -> pendingEol = sb.isNotEmpty()
-            else -> {}
+        }
+        HorizontalDivider(thickness = 0.5.dp, color = dividerColor)
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(12.dp),
+        ) {
+            SelectionContainer {
+                Text(
+                    text = highlighted,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = CODE_TEXT_SIZE * device.textSize.scale,
+                    lineHeight = CODE_LINE_HEIGHT * device.textSize.scale,
+                    softWrap = false,
+                    color = palette.plain,
+                )
+            }
+        }
+        if (hasMoreCode) {
+            HorizontalDivider(thickness = 0.5.dp, color = dividerColor)
+            val remainingLines = (allLines.size - shownLineLimit).coerceAtLeast(0)
+            val remainingKb = ((code.length - displayedCode.length) / 1024).coerceAtLeast(1)
+            val moreLabel = if (remainingLines > 0) {
+                trf("Show more (%s lines remaining)", remainingLines)
+            } else {
+                trf("Show more (~%s KB remaining)", remainingKb)
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(role = Role.Button) {
+                        shownLineLimit = (shownLineLimit + CODE_SLICE_LINES).coerceAtMost(allLines.size)
+                        shownCharLimit = (shownCharLimit + CODE_PREVIEW_CHARS).coerceAtMost(code.length)
+                    }
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.ExpandMore,
+                    contentDescription = null,
+                    tint = moreColor,
+                    modifier = Modifier.size(16.dp),
+                )
+                Spacer(Modifier.width(4.dp))
+                Text(
+                    text = moreLabel,
+                    style = MaterialTheme.typography.labelMedium.tabularNumbers(),
+                    color = moreColor,
+                )
+            }
         }
     }
-    val reconstructed = sb.toString()
-    val result = if (reconstructed.isNotBlank()) reconstructed else rawStripFences(node, content)
-    return result.trimEnd('\n').trimEnd('\r')
 }
 
-private fun rawStripFences(node: ASTNode, content: CharSequence): String {
-    val raw = content.subSequence(node.startOffset, node.endOffset).toString()
-    val lines = raw.split('\n')
-    if (lines.size < 2) return raw
-    val body = lines.subList(1, lines.size - if (isFence(lines.last())) 1 else 0)
-    return body.joinToString("\n").trimEnd('\n').trimEnd('\r')
+internal fun katexHtml(
+    latex: String,
+    display: Boolean,
+    textColor: Color = Color(0xFFF5F5F7),
+    isDark: Boolean = true,
+): String {
+    val escaped = latex
+        .replace("\\", "\\\\")
+        .replace("\"", "\\\"")
+        .replace("\n", "\\n")
+        .replace("</", "<\\/")
+    val displayStr = if (display) "true" else "false"
+    val colorCss = textColor.css()
+    val scheme = if (isDark) "dark" else "light"
+    val pad = if (display) "8px 4px" else "2px 0"
+    return """
+        <!DOCTYPE html><html><head>
+        <meta charset="utf-8">
+        <meta name="color-scheme" content="$scheme">
+        <link rel="stylesheet" href="/assets/katex/katex.min.css">
+        <script src="/assets/katex/katex.min.js"></script>
+        <style>
+        html,body{margin:0;padding:0;background:transparent!important;color:$colorCss;overflow-x:auto;}
+        body{padding:$pad;}
+        .katex{color:$colorCss;}
+        </style>
+        </head><body>
+        <div id="m"></div>
+        <script>
+        function report(){if(window.ConduitBridge){var h=Math.ceil(document.body.scrollHeight);if(h>0)window.ConduitBridge.reportHeight(h);}}
+        try { katex.render("$escaped", document.getElementById('m'), {displayMode:$displayStr,throwOnError:false}); } catch(e){}
+        setTimeout(report, 60);
+        if(document.fonts&&document.fonts.ready){document.fonts.ready.then(report);}
+        </script>
+        </body></html>
+    """.trimIndent()
 }
 
-private fun isFence(line: String): Boolean {
-    val t = line.trim()
-    return t.startsWith("```") || t.startsWith("~~~")
+internal fun mermaidHtml(
+    code: String,
+    textColor: Color = Color(0xFFF5F5F7),
+    isDark: Boolean = true,
+): String {
+    val escaped = code.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    val colorCss = textColor.css()
+    val scheme = if (isDark) "dark" else "light"
+    val mermaidTheme = if (isDark) "dark" else "default"
+    return """
+        <!DOCTYPE html><html><head>
+        <meta charset="utf-8">
+        <meta name="color-scheme" content="$scheme">
+        <script src="/assets/mermaid/mermaid.min.js"></script>
+        <style>
+        html,body{margin:0;padding:8px;background:transparent!important;color:$colorCss;overflow-x:auto;}
+        .mermaid svg{max-width:100%;height:auto;background:transparent!important;}
+        </style>
+        </head><body>
+        <div class="mermaid">$escaped</div>
+        <script>
+        function report(){if(window.ConduitBridge){var h=Math.ceil(document.body.scrollHeight);if(h>0)window.ConduitBridge.reportHeight(h);}}
+        try { mermaid.initialize({startOnLoad:false,theme:'$mermaidTheme'}); mermaid.run().then(report).catch(report); } catch(e){report();}
+        setTimeout(report, 400);
+        </script>
+        </body></html>
+    """.trimIndent()
 }
 
-private fun extractIndented(node: ASTNode, content: CharSequence): String {
-    val raw = content.subSequence(node.startOffset, node.endOffset).toString()
-    return raw.split('\n').joinToString("\n") { line -> line.removePrefix("    ").trimEnd('\r') }.trimEnd('\n')
+internal fun wrapHtml(
+    html: String,
+    textColor: Color = Color(0xFFF5F5F7),
+    accentColor: Color = Color(0xFFE0AA47),
+    isDark: Boolean = true,
+): String {
+    val colorCss = textColor.css()
+    val accentCss = accentColor.css()
+    val scheme = if (isDark) "dark" else "light"
+    val baseStyle = "<meta name=\"color-scheme\" content=\"$scheme\">" +
+        "<style>html,body{background:transparent;color:$colorCss;font-family:-apple-system,BlinkMacSystemFont,'Roboto',sans-serif;margin:0;padding:8px;line-height:1.45;}a{color:$accentCss;}</style>"
+    val bridge = "<script>window.hermes={maxLength:500,send:function(){return Promise.resolve({ok:false,error:'undelivered'})}};setTimeout(function(){if(window.ConduitBridge)window.ConduitBridge.reportHeight(Math.ceil(document.body.scrollHeight));},200);</script>"
+    return if (html.contains("<html", ignoreCase = true)) {
+        val withHead = if (html.contains("<head>", ignoreCase = true)) {
+            html.replaceFirst(Regex("<head>", RegexOption.IGNORE_CASE), "<head>$baseStyle")
+        } else {
+            html
+        }
+        if (withHead.contains("</body", ignoreCase = true)) {
+            withHead.replace(Regex("</body>", RegexOption.IGNORE_CASE), "$bridge</body>")
+        } else {
+            withHead + bridge
+        }
+    } else {
+        "<!DOCTYPE html><html><head><meta charset=\"utf-8\">$baseStyle</head><body>$html$bridge</body></html>"
+    }
 }

@@ -15,6 +15,9 @@ object ConduitColors {
     val Background: Color get() = if (dark) Color(0xFF0B0D12) else Color(0xFFFFFFFF)   // systemBackground
     val Surface: Color get() = if (dark) Color(0xFF1C1C1E) else Color(0xFFF2F2F7)      // secondarySystemBackground
     val SurfaceVariant: Color get() = if (dark) Color(0xFF2C2C2E) else Color(0xFFE5E5EA)
+    val CardFill: Color get() = if (dark) Color.White.copy(alpha = 0.05f) else Color.Black.copy(alpha = 0.05f)
+    val CardStroke: Color get() = if (dark) Color.White.copy(alpha = 0.07f) else Color.Black.copy(alpha = 0.07f)
+    val Divider: Color get() = TextPrimary.copy(alpha = 0.08f)
 
     /** A quiet fill or hairline over the backdrop: white in dark mode, black in light (iOS `.white.opacity` on glass). */
     fun overlay(alpha: Float): Color = if (dark) Color.White.copy(alpha = alpha) else Color.Black.copy(alpha = alpha)

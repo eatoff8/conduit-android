@@ -1,9 +1,11 @@
 package app.conduit.android.ui
 
 import android.content.Intent
+import android.graphics.Color as AndroidColor
 import android.os.Handler
 import android.os.Looper
 import android.view.ViewGroup
+import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -58,11 +60,17 @@ fun WebRender(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT,
                 )
+                // Android WebView defaults to an opaque white background, which causes giant
+                // white blocks in dark mode and inside themed message surfaces.
+                setBackgroundColor(AndroidColor.TRANSPARENT)
                 settings.javaScriptEnabled = javascript
                 settings.allowFileAccess = false
                 settings.allowContentAccess = false
                 settings.domStorageEnabled = false
+                settings.javaScriptCanOpenWindowsAutomatically = false
+                settings.setSupportMultipleWindows(false)
                 settings.setSupportZoom(false)
+                CookieManager.getInstance().setAcceptThirdPartyCookies(this, false)
                 if (onHeight != null) {
                     val main = Handler(Looper.getMainLooper())
                     addJavascriptInterface(
