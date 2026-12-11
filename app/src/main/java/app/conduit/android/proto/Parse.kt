@@ -239,6 +239,21 @@ object Parse {
                 turnBreak = true
                 return@forEachIndexed
             }
+            // A scheduled cron job's prompt carries Hermes' scheduler
+            // preamble ahead of the real job prompt; folded out, the row
+            // reads as a system notice, never a giant user bubble. An
+            // explicit projection is never re-judged, as on the Pulse check.
+            if (baseRole == Role.User && projected == null && !isSteerRow) {
+                val stripped = stripCronJobPreamble(rawContent)
+                if (stripped != null) {
+                    if (stripped.isBlank()) {
+                        turnBreak = true
+                        return@forEachIndexed
+                    }
+                    rawContent = stripped
+                    if (kind == null) kind = "cron_job"
+                }
+            }
             if (isSteerRow) rawContent = steerText(rawContent)
             // A note Hermes wrote between turns whose kind compaction
             // stripped: completion metadata, or a cron report's first
@@ -460,6 +475,41 @@ object Parse {
         }
         if (body.endsWith(closer)) body = body.dropLast(closer.length)
         return body.trim()
+    }
+
+    private const val CRON_JOB_PREAMBLE_ANCHOR =
+        "[IMPORTANT: You are running as a scheduled cron job."
+    private const val CRON_JOB_PREAMBLE_SCAN_LIMIT = 2048
+    private const val CRON_JOB_BLOCK_END = "]\n\n"
+    private const val CRON_JOB_RUN_TIME_PREFIX = "[CURRENT RUN TIME:"
+
+    /**
+     * The job prompt after a scheduled cron job's scheduler preamble
+     * (hermes-agent `cron/scheduler_prompt.py`), or null when [text] does
+     * not open with it. The hint block ends at its first `]\n\n` — it
+     * carries internal tokens such as `[SILENT]` and `[CRON_FAILURE]`, so
+     * the first `]` alone is never the end. A following
+     * `[CURRENT RUN TIME: …]\n\n` block is consumed when present. Only a
+     * bounded head is scanned, as in [hasCompactionSummaryPrefix]; a miss
+     * leaves the row exactly as it arrived.
+     *
+     * Internal so the offline cache can fold pre-fix copies out the same
+     * way (see `ChatCache.decodeMessage`).
+     */
+    internal fun stripCronJobPreamble(text: String): String? {
+        if (!text.startsWith(CRON_JOB_PREAMBLE_ANCHOR)) return null
+        val head = text.take(CRON_JOB_PREAMBLE_SCAN_LIMIT)
+        val terminator = head.indexOf(CRON_JOB_BLOCK_END)
+        if (terminator < 0) return null
+        var remainderStart = terminator + CRON_JOB_BLOCK_END.length
+        if (text.startsWith(CRON_JOB_RUN_TIME_PREFIX, remainderStart)) {
+            val runtimeEnd = minOf(text.length, remainderStart + CRON_JOB_PREAMBLE_SCAN_LIMIT)
+            val runtimeTerminator = text.subSequence(remainderStart, runtimeEnd)
+                .indexOf(CRON_JOB_BLOCK_END)
+            if (runtimeTerminator < 0) return null
+            remainderStart += runtimeTerminator + CRON_JOB_BLOCK_END.length
+        }
+        return text.substring(remainderStart)
     }
 
     /**
