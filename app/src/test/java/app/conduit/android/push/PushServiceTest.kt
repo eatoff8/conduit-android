@@ -440,6 +440,29 @@ class PushServiceTest {
     }
 
     @Test
+    fun `tokenRefreshed updates a retained relay registration while DIRECT is preferred`() = runBlocking {
+        server.enqueue(MockResponse().setResponseCode(200).setBody("{}"))
+        val store = store().apply {
+            transportPreference = PushTransportPreference.DIRECT
+            directEnabled = true
+        }
+        val push = service(store, FakeDashboard())
+
+        assertEquals(ActivePushTransport.DIRECT, push.activeTransport())
+        assertEquals("fcm:token-1", store.registration?.deviceToken)
+
+        // Switching the preferred transport to Direct arms polling but keeps
+        // the relay registration (and its FCM listener): a token rotation
+        // must still reach the relay or relay calls go to a stale token.
+        push.tokenRefreshed("fcm:token-2")
+
+        assertEquals("fcm:token-2", store.registration?.deviceToken)
+        val req = server.takeRequest()
+        assertEquals("PUT", req.method)
+        assertEquals("/v1/installations/inst-1", req.path)
+    }
+
+    @Test
     fun `rotateE2EKey posts to e2e rotate, retires previous key, and records timestamp`() = runBlocking {
         val store = store()
         val oldKey = NotificationE2E.KeyRecord(
