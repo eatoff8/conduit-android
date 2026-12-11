@@ -188,7 +188,7 @@ object AttachmentTypePolicy {
 
     fun jpegFilename(name: String): String = pictureFilenameWithExtension(name, "jpg")
 
-    private fun imageExtension(ext: String): Boolean =
+    internal fun imageExtension(ext: String): Boolean =
         when (ext.lowercase()) {
             "jpg", "jpeg", "png", "gif", "webp", "heic", "heif", "tif", "tiff", "bmp", "dng",
             "raw", "svg", "avif" -> true
@@ -675,13 +675,30 @@ object ReplyPictures {
     /** The picture destinations in [markdown], in order. */
     fun urls(markdown: String): List<String> = pictures(markdown).map { it.first }
 
+    /** Hermes' explicit file tag on its own line: `MEDIA:/abs/path.png`. */
+    private val MEDIA_TAG = Regex("""(?m)^[ \t]*MEDIA:[ \t]*<?([^\s>]+)>?[ \t]*$""")
+
+    /**
+     * The pictures [markdown] names: `![alt](destination)` nodes and any
+     * `MEDIA:<path>` picture tags (Hermes' own file tag), so the viewer
+     * opens tagged pictures full screen like the rest.
+     */
     fun pictures(markdown: String): List<Pair<String, String>> {
         val withoutCode = stripCode(markdown)
-        return IMAGE.findAll(withoutCode).mapNotNull { match ->
+        val marked = IMAGE.findAll(withoutCode).mapNotNull { match ->
             val alt = match.groupValues[1]
             val destination = match.groupValues[2].removeSurrounding("<", ">").trim()
             if (destination.isEmpty()) null else destination to alt
         }.toList()
+        val tagged = MEDIA_TAG.findAll(withoutCode).mapNotNull { match ->
+            val path = match.groupValues[1]
+            if (!AttachmentTypePolicy.imageExtension(path.substringAfterLast('.', "").lowercase())) {
+                null
+            } else {
+                path to path.substringAfterLast('/').ifEmpty { tr("Attached image") }
+            }
+        }.toList()
+        return marked + tagged
     }
 
     /** Code fences and inline code are shown as code, never fetched. */
@@ -713,6 +730,16 @@ object ReplyPictures {
                 trimmed.takeIf { DataURLLimits.isBoundedBase64DataUrl(it) }
             trimmed.startsWith("https://", ignoreCase = true) ||
                 trimmed.startsWith("http://", ignoreCase = true) -> trimmed
+            // A scheme-less absolute path naming a picture is a file on the
+            // Hermes host, not a dashboard route: it stays bare so Coil's
+            // gateway fetcher reads it through /api/fs/read-data-url (iOS
+            // `GatewayMediaDataURLResolver`). A query or fragment means a
+            // dashboard route (its query may still name a picture), and
+            // dashboard-relative routes keep the baseUrl join below.
+            trimmed.startsWith("/") &&
+                !trimmed.contains('?') && !trimmed.contains('#') &&
+                AttachmentTypePolicy.imageExtension(trimmed.substringAfterLast('.', "").lowercase()) ->
+                trimmed
             trimmed.startsWith("/") && !baseUrl.isNullOrBlank() ->
                 baseUrl.trimEnd('/') + trimmed
             else -> null

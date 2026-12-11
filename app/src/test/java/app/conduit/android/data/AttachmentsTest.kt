@@ -297,6 +297,31 @@ class AttachmentsTest {
         assertNull(ReplyPictures.resolve("javascript:alert(1)", "https://box"))
     }
 
+    @Test
+    fun aMediaTagPictureIsFoundAndResolvedThroughTheGateway() {
+        val markdown = """
+            Here you go:
+            MEDIA:/Users/redna/.hermes/cache/scratch/chart.png
+            MEDIA:/tmp/report.pdf
+        """.trimIndent()
+        val pictures = ReplyPictures.pictures(markdown)
+        assertEquals(
+            listOf("/Users/redna/.hermes/cache/scratch/chart.png" to "chart.png"),
+            pictures,
+        )
+        // A host picture path stays bare: Coil's gateway fetcher reads it
+        // through /api/fs/read-data-url; the dashboard never serves the path.
+        assertEquals(
+            "/Users/redna/.hermes/cache/scratch/chart.png",
+            ReplyPictures.resolve("/Users/redna/.hermes/cache/scratch/chart.png", "https://box:9443"),
+        )
+        // A dashboard route whose query names a picture still joins baseUrl.
+        assertEquals(
+            "https://box:9443/api/fs/download?path=x.png",
+            ReplyPictures.resolve("/api/fs/download?path=x.png", "https://box:9443"),
+        )
+    }
+
     // --- pictures a stored prompt names (iOS splitUserImageReferences) ---
 
     @Test

@@ -117,7 +117,7 @@ fun MarkdownContent(
     /** A tap on a reply's picture opens the full-screen viewer. */
     onOpenPicture: ((String) -> Unit)? = null,
 ) {
-    val segments = remember(content) { splitMarkdown(content) }
+    val segments = remember(content) { splitMarkdown(mediaImageTagsAsPictures(content)) }
     val colModifier = if (usesAccentSurface) modifier else modifier.fillMaxWidth()
     Column(
         modifier = colModifier,
@@ -843,6 +843,26 @@ private fun ConduitDetailsBlock(
         }
     }
 }
+
+/**
+ * Hermes' `MEDIA:<path>` file tag for a picture becomes an inline markdown
+ * picture, so a reply's images draw in place of their tag line: the
+ * gateway's own frontends inline them, and the transcript keeps the tag
+ * (iOS reads the same host paths through `GatewayMediaDataURLResolver`).
+ * A tag naming anything else stays as its text line.
+ */
+private val MEDIA_IMAGE_TAG = Regex("""(?m)^[ \t]*MEDIA:[ \t]*<?([^\s>]+)>?[ \t]*$""")
+
+private fun mediaImageTagsAsPictures(content: String): String =
+    MEDIA_IMAGE_TAG.replace(content) { match ->
+        val path = match.groupValues[1]
+        val ext = path.substringAfterLast('.', "").lowercase()
+        if (app.conduit.android.data.AttachmentTypePolicy.imageExtension(ext)) {
+            "![${path.substringAfterLast('/')}]($path)"
+        } else {
+            match.value
+        }
+    }
 
 /**
  * A picture a reply names (`![alt](url)`), drawn where its line puts it and
