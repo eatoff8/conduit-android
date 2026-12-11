@@ -933,6 +933,341 @@ class ConnectionTest {
         assertEquals(RedirectOutcome.Rejected, outcome)
     }
 
+    // --- execution generation on the busy paths (#136) ---
+
+    @Test
+    fun `redirect echoes the generation the resume snapshot carried`() = runBlocking {
+        val resumeResult =
+            """{"session_id":"e7d5f071","resumed":"stored-1","running":true,"messages":[],"execution_generation":7}"""
+        val listener = FakeServer { frame ->
+            val id = frame["id"] ?: return@FakeServer null
+            val result = when (frame["method"]?.jsonPrimitive?.contentOrNull) {
+                "session.resume" -> resumeResult
+                "session.redirect" -> """{"status":"redirected","text":"steer now","execution_generation":7}"""
+                else -> "{}"
+            }
+            """{"jsonrpc":"2.0","id":$id,"result":$result}"""
+        }
+        enqueueWs(listener)
+        val conn = connection()
+        conn.signIn(tokenCreds())
+
+        val resumed = conn.resume("stored-1")
+        assertEquals(7L, resumed.executionGeneration)
+
+        // Called by the stored id: the live id and its generation resolve alike.
+        val outcome = conn.redirect("stored-1", "steer now")
+
+        assertEquals(RedirectOutcome.Redirected, outcome)
+        val params = listener.jsonFrames
+            .first { it["method"]?.jsonPrimitive?.contentOrNull == "session.redirect" }["params"]!!.jsonObject
+        assertEquals("e7d5f071", params["session_id"]?.jsonPrimitive?.contentOrNull)
+        assertEquals(7, params["execution_generation"]?.jsonPrimitive?.int)
+    }
+
+    @Test
+    fun `interrupt echoes the generation the resume snapshot carried`() = runBlocking {
+        val resumeResult =
+            """{"session_id":"e7d5f071","resumed":"stored-1","running":true,"messages":[],"execution_generation":7}"""
+        val listener = FakeServer { frame ->
+            val id = frame["id"] ?: return@FakeServer null
+            val result = when (frame["method"]?.jsonPrimitive?.contentOrNull) {
+                "session.resume" -> resumeResult
+                "session.interrupt" -> """{"status":"interrupted","execution_generation":7}"""
+                else -> "{}"
+            }
+            """{"jsonrpc":"2.0","id":$id,"result":$result}"""
+        }
+        enqueueWs(listener)
+        val conn = connection()
+        conn.signIn(tokenCreds())
+
+        conn.resume("stored-1")
+        conn.interrupt("stored-1")
+
+        val params = listener.jsonFrames
+            .first { it["method"]?.jsonPrimitive?.contentOrNull == "session.interrupt" }["params"]!!.jsonObject
+        assertEquals("e7d5f071", params["session_id"]?.jsonPrimitive?.contentOrNull)
+        assertEquals(7, params["execution_generation"]?.jsonPrimitive?.int)
+    }
+
+    @Test
+    fun `busy calls omit the generation until this socket has seen one`() = runBlocking {
+        val listener = FakeServer(respond = autoRespond(fixture("session_redirect.json")))
+        enqueueWs(listener)
+        val conn = connection()
+        conn.signIn(tokenCreds())
+
+        conn.redirect("e7d5f071", "steer now")
+        conn.interrupt("e7d5f071")
+
+        val redirectParams = listener.jsonFrames
+            .first { it["method"]?.jsonPrimitive?.contentOrNull == "session.redirect" }["params"]!!.jsonObject
+        assertNull(redirectParams["execution_generation"])
+        val interruptParams = listener.jsonFrames
+            .first { it["method"]?.jsonPrimitive?.contentOrNull == "session.interrupt" }["params"]!!.jsonObject
+        assertNull(interruptParams["execution_generation"])
+    }
+
+    @Test
+    fun `an event carrying a generation arms the next redirect`() = runBlocking {
+        val listener = FakeServer(respond = autoRespond(fixture("session_redirect.json")))
+        enqueueWs(listener)
+        val conn = connection()
+        conn.signIn(tokenCreds())
+
+        val collected = CopyOnWriteArrayList<StreamEvent>()
+        val job = scope.launch(start = CoroutineStart.UNDISPATCHED) { conn.events.collect { collected += it } }
+
+        val serverSocket = listener.awaitSocket()
+        serverSocket.send("""{"jsonrpc":"2.0","method":"event","params":{"type":"message.delta","session_id":"e7d5f071","payload":{"text":"hi","execution_generation":11}}}""")
+
+        withTimeout(5_000) { while (collected.isEmpty()) delay(10) }
+        job.cancel()
+
+        conn.redirect("e7d5f071", "steer now")
+
+        val params = listener.jsonFrames
+            .first { it["method"]?.jsonPrimitive?.contentOrNull == "session.redirect" }["params"]!!.jsonObject
+        assertEquals(11, params["execution_generation"]?.jsonPrimitive?.int)
+    }
+
+    @Test
+    fun `a stale steer refreshes from the refusal and retries once`() = runBlocking {
+        val listener = FakeServer { frame ->
+            val id = frame["id"] ?: return@FakeServer null
+            val params = frame["params"]?.jsonObject
+            if (frame["method"]?.jsonPrimitive?.contentOrNull == "session.redirect" &&
+                params?.get("execution_generation") == null
+            ) {
+                // A typed refusal: nothing was applied, and it names the
+                // current fence to retry with.
+                """{"jsonrpc":"2.0","id":$id,"error":{"code":4001,"message":"stale_generation","data":{"reason":"stale_generation","execution_generation":9}}}"""
+            } else {
+                """{"jsonrpc":"2.0","id":$id,"result":{"status":"redirected","text":"steer now","execution_generation":9}}"""
+            }
+        }
+        enqueueWs(listener)
+        val conn = connection()
+        conn.signIn(tokenCreds())
+
+        val outcome = conn.redirect("e7d5f071", "steer now")
+
+        assertEquals(RedirectOutcome.Redirected, outcome)
+        val redirects = listener.jsonFrames.filter {
+            it["method"]?.jsonPrimitive?.contentOrNull == "session.redirect"
+        }
+        assertEquals(2, redirects.size)
+        assertNull(redirects[0]["params"]!!.jsonObject["execution_generation"])
+        assertEquals(9, redirects[1]["params"]!!.jsonObject["execution_generation"]?.jsonPrimitive?.int)
+        // The refusal carried the fence, so no resume was needed to refresh it.
+        assertFalse(methods().contains("session.resume"))
+    }
+
+    @Test
+    fun `a stale steer without a carried fence re-resumes once and retries`() = runBlocking {
+        val listener = FakeServer { frame ->
+            val id = frame["id"] ?: return@FakeServer null
+            when (frame["method"]?.jsonPrimitive?.contentOrNull) {
+                "session.redirect" ->
+                    if (frame["params"]?.jsonObject?.get("execution_generation")?.jsonPrimitive?.int == 13) {
+                        """{"jsonrpc":"2.0","id":$id,"result":{"status":"redirected","text":"steer now","execution_generation":13}}"""
+                    } else {
+                        """{"jsonrpc":"2.0","id":$id,"error":{"code":4001,"message":"stale_generation","data":{"reason":"stale_generation"}}}"""
+                    }
+                "session.resume" ->
+                    """{"jsonrpc":"2.0","id":$id,"result":{"session_id":"e7d5f071","resumed":"stored-1","running":true,"messages":[],"execution_generation":13}}"""
+                else -> """{"jsonrpc":"2.0","id":$id,"result":{}}"""
+            }
+        }
+        enqueueWs(listener)
+        val conn = connection()
+        conn.signIn(tokenCreds())
+
+        val outcome = conn.redirect("e7d5f071", "steer now")
+
+        assertEquals(RedirectOutcome.Redirected, outcome)
+        assertEquals(1, listener.jsonFrames.count { it["method"]?.jsonPrimitive?.contentOrNull == "session.resume" })
+        val redirects = listener.jsonFrames.filter {
+            it["method"]?.jsonPrimitive?.contentOrNull == "session.redirect"
+        }
+        assertEquals(2, redirects.size)
+        assertEquals(13, redirects[1]["params"]!!.jsonObject["execution_generation"]?.jsonPrimitive?.int)
+    }
+
+    @Test
+    fun `a second stale refusal propagates instead of looping`() = runBlocking {
+        val listener = FakeServer { frame ->
+            val id = frame["id"] ?: return@FakeServer null
+            if (frame["method"]?.jsonPrimitive?.contentOrNull == "session.redirect" &&
+                frame["params"]?.jsonObject?.get("execution_generation") == null
+            ) {
+                """{"jsonrpc":"2.0","id":$id,"error":{"code":4001,"message":"stale_generation","data":{"reason":"stale_generation","execution_generation":9}}}"""
+            } else if (frame["method"]?.jsonPrimitive?.contentOrNull == "session.redirect") {
+                """{"jsonrpc":"2.0","id":$id,"error":{"code":4001,"message":"stale_generation","data":{"reason":"stale_generation","execution_generation":10}}}"""
+            } else {
+                """{"jsonrpc":"2.0","id":$id,"result":{}}"""
+            }
+        }
+        enqueueWs(listener)
+        val conn = connection()
+        conn.signIn(tokenCreds())
+
+        var refused: RpcError? = null
+        try {
+            conn.redirect("e7d5f071", "steer now")
+        } catch (e: RpcError) {
+            refused = e
+        }
+
+        assertEquals("stale_generation", SessionAuthority.reason(refused!!))
+        assertEquals(10L, SessionAuthority.errorExecutionGeneration(refused!!))
+        assertEquals(
+            2,
+            listener.jsonFrames.count { it["method"]?.jsonPrimitive?.contentOrNull == "session.redirect" },
+        )
+    }
+
+    @Test
+    fun `a stale steer whose refresh finds no generation propagates without retrying`() = runBlocking {
+        val listener = FakeServer { frame ->
+            val id = frame["id"] ?: return@FakeServer null
+            when (frame["method"]?.jsonPrimitive?.contentOrNull) {
+                "session.redirect" ->
+                    """{"jsonrpc":"2.0","id":$id,"error":{"code":4001,"message":"stale_generation","data":{"reason":"stale_generation"}}}"""
+                // An old-shape snapshot: no generation to refresh with.
+                "session.resume" ->
+                    """{"jsonrpc":"2.0","id":$id,"result":{"session_id":"e7d5f071","resumed":"stored-1","running":true,"messages":[]}}"""
+                else -> """{"jsonrpc":"2.0","id":$id,"result":{}}"""
+            }
+        }
+        enqueueWs(listener)
+        val conn = connection()
+        conn.signIn(tokenCreds())
+
+        var refused: RpcError? = null
+        try {
+            conn.redirect("e7d5f071", "steer now")
+        } catch (e: RpcError) {
+            refused = e
+        }
+
+        assertEquals("stale_generation", SessionAuthority.reason(refused!!))
+        assertEquals(1, listener.jsonFrames.count { it["method"]?.jsonPrimitive?.contentOrNull == "session.resume" })
+        assertEquals(
+            1,
+            listener.jsonFrames.count { it["method"]?.jsonPrimitive?.contentOrNull == "session.redirect" },
+        )
+    }
+
+    @Test
+    fun `a stale interrupt refreshes from the refusal and retries once`() = runBlocking {
+        val listener = FakeServer { frame ->
+            val id = frame["id"] ?: return@FakeServer null
+            if (frame["method"]?.jsonPrimitive?.contentOrNull == "session.interrupt" &&
+                frame["params"]?.jsonObject?.get("execution_generation") == null
+            ) {
+                """{"jsonrpc":"2.0","id":$id,"error":{"code":4001,"message":"stale_generation","data":{"reason":"stale_generation","execution_generation":9}}}"""
+            } else {
+                """{"jsonrpc":"2.0","id":$id,"result":{"status":"interrupted","execution_generation":9}}"""
+            }
+        }
+        enqueueWs(listener)
+        val conn = connection()
+        conn.signIn(tokenCreds())
+
+        conn.interrupt("e7d5f071")
+
+        val interrupts = listener.jsonFrames.filter {
+            it["method"]?.jsonPrimitive?.contentOrNull == "session.interrupt"
+        }
+        assertEquals(2, interrupts.size)
+        assertNull(interrupts[0]["params"]!!.jsonObject["execution_generation"])
+        assertEquals(9, interrupts[1]["params"]!!.jsonObject["execution_generation"]?.jsonPrimitive?.int)
+    }
+
+    @Test
+    fun `a stale queued submit retries with the same submission id and refreshes the fence`() = runBlocking {
+        val seenSubmissionIds = CopyOnWriteArrayList<String>()
+        val listener = FakeServer { frame ->
+            val id = frame["id"] ?: return@FakeServer null
+            val params = frame["params"]?.jsonObject
+            val submissionId = params?.get("submission_id")?.jsonPrimitive?.contentOrNull
+            when (frame["method"]?.jsonPrimitive?.contentOrNull) {
+                "prompt.submit" ->
+                    if (submissionId != null && seenSubmissionIds.contains(submissionId)) {
+                        """{"jsonrpc":"2.0","id":$id,"result":{"status":"queued","execution_generation":9}}"""
+                    } else {
+                        submissionId?.let { seenSubmissionIds += it }
+                        """{"jsonrpc":"2.0","id":$id,"error":{"code":4001,"message":"stale_generation","data":{"reason":"stale_generation","execution_generation":9}}}"""
+                    }
+                else -> """{"jsonrpc":"2.0","id":$id,"result":{"status":"interrupted","execution_generation":9}}"""
+            }
+        }
+        enqueueWs(listener)
+        val conn = connection()
+        conn.signIn(tokenCreds())
+
+        conn.sendQueued("e7d5f071", "next turn")
+
+        val submits = listener.jsonFrames.filter {
+            it["method"]?.jsonPrimitive?.contentOrNull == "prompt.submit"
+        }
+        assertEquals(2, submits.size)
+        val firstParams = submits[0]["params"]!!.jsonObject
+        val retryParams = submits[1]["params"]!!.jsonObject
+        assertEquals(true, retryParams["queued"]?.jsonPrimitive?.booleanOrNull)
+        // One admission, retried under the id it was first admitted with.
+        assertEquals(
+            firstParams["submission_id"]?.jsonPrimitive?.contentOrNull,
+            retryParams["submission_id"]?.jsonPrimitive?.contentOrNull,
+        )
+
+        // The refreshed fence is the one the next busy call carries.
+        conn.interrupt("e7d5f071")
+        val interruptParams = listener.jsonFrames
+            .first { it["method"]?.jsonPrimitive?.contentOrNull == "session.interrupt" }["params"]!!.jsonObject
+        assertEquals(9, interruptParams["execution_generation"]?.jsonPrimitive?.int)
+    }
+
+    @Test
+    fun `a queued submit refused twice with 4000 propagates the second refusal`() = runBlocking {
+        val listener = FakeServer { frame ->
+            val id = frame["id"] ?: return@FakeServer null
+            if (frame["method"]?.jsonPrimitive?.contentOrNull == "prompt.submit" &&
+                frame["params"]?.jsonObject?.get("submission_id") != null
+            ) {
+                // Unnamed-field refusal (twbluenaxela#136): the fallback
+                // still retries once without the id.
+                """{"jsonrpc":"2.0","id":$id,"error":{"code":4000,"message":"invalid params"}}"""
+            } else if (frame["method"]?.jsonPrimitive?.contentOrNull == "prompt.submit") {
+                """{"jsonrpc":"2.0","id":$id,"error":{"code":4000,"message":"invalid params for prompt.submit: text: Field required"}}"""
+            } else {
+                """{"jsonrpc":"2.0","id":$id,"result":{}}"""
+            }
+        }
+        enqueueWs(listener)
+        val conn = connection()
+        conn.signIn(tokenCreds())
+
+        var refused: RpcError? = null
+        try {
+            conn.sendQueued("e7d5f071", "next turn")
+        } catch (e: RpcError) {
+            refused = e
+        }
+
+        assertEquals(4000, refused?.code)
+        assertEquals("invalid params for prompt.submit: text: Field required", refused?.message)
+        val submits = listener.jsonFrames.filter {
+            it["method"]?.jsonPrimitive?.contentOrNull == "prompt.submit"
+        }
+        assertEquals(2, submits.size)
+        val retryParams = submits[1]["params"]!!.jsonObject
+        assertNull(retryParams["submission_id"])
+        assertEquals(true, retryParams["queued"]?.jsonPrimitive?.booleanOrNull)
+    }
+
     @Test
     fun `slash catalog reads the fixture and slash exec strips the slash`() = runBlocking {
         val listener = FakeServer { frame ->

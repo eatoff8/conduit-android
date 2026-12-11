@@ -178,4 +178,81 @@ class SessionAuthorityTest {
         revisions.clear()
         assertEquals(0L, revisions.expected("live-1"))
     }
+
+    // --- execution generation (#136) ---
+
+    @Test
+    fun `a stale generation is told apart by its reason and by its message`() {
+        val byData = error(4001, "stale_generation", """{"reason":"stale_generation","execution_generation":9}""")
+        assertTrue(SessionAuthority.isStaleGeneration(byData))
+        assertTrue(SessionAuthority.isStaleGeneration(error(4001, "Stale_Generation")))
+        assertFalse(SessionAuthority.isStaleGeneration(error(4001, "invalid_params", """{"reason":"invalid_params"}""")))
+        assertFalse(SessionAuthority.isStaleGeneration(error(4000, "invalid params")))
+        assertFalse(SessionAuthority.isStaleGeneration(error(-32000, "boom")))
+    }
+
+    @Test
+    fun `a result generation reads top level then info, whole numbers only`() {
+        assertEquals(
+            7L,
+            SessionAuthority.executionGenerationOf(json.parseToJsonElement("""{"execution_generation":7}""")),
+        )
+        assertEquals(
+            8L,
+            SessionAuthority.executionGenerationOf(
+                json.parseToJsonElement("""{"info":{"execution_generation":8}}"""),
+            ),
+        )
+        assertNull(SessionAuthority.executionGenerationOf(json.parseToJsonElement("""{"execution_generation":"7"}""")))
+        assertNull(SessionAuthority.executionGenerationOf(json.parseToJsonElement("""{"execution_generation":7.5}""")))
+        assertNull(SessionAuthority.executionGenerationOf(json.parseToJsonElement("""{}""")))
+        assertNull(SessionAuthority.executionGenerationOf(null))
+    }
+
+    @Test
+    fun `an event generation reads the frame first then its payload`() {
+        assertEquals(
+            11L,
+            SessionAuthority.eventExecutionGeneration(
+                frame("""{"session_id":"s1","payload":{"execution_generation":11}}"""),
+            ),
+        )
+        assertEquals(
+            12L,
+            SessionAuthority.eventExecutionGeneration(
+                frame("""{"session_id":"s1","execution_generation":12,"payload":{"execution_generation":11}}"""),
+            ),
+        )
+        assertNull(
+            SessionAuthority.eventExecutionGeneration(frame("""{"session_id":"s1","payload":{}}""")),
+        )
+    }
+
+    @Test
+    fun `a generation only moves forward and unknown sessions know none`() {
+        val generations = SessionGenerations()
+        assertNull(generations.known("chat-1"))
+        generations.note("chat-1", 5L)
+        generations.note("chat-1", 3L)
+        assertEquals(5L, generations.known("chat-1"))
+        generations.note("", 12L)
+        generations.note(null, 12L)
+        generations.note("chat-1", null)
+        generations.note("chat-1", -1L)
+        assertEquals(5L, generations.known("chat-1"))
+    }
+
+    @Test
+    fun `a snapshot notes its generation under the ids it names and the ids given`() {
+        val generations = SessionGenerations()
+        generations.noteFromResult(
+            json.parseToJsonElement("""{"session_id":"live-1","stored_session_id":"stored-1","execution_generation":4}"""),
+            "stored-1",
+        )
+        assertEquals(4L, generations.known("live-1"))
+        assertEquals(4L, generations.known("stored-1"))
+        assertNull(generations.known("other"))
+        generations.clear()
+        assertNull(generations.known("live-1"))
+    }
 }
