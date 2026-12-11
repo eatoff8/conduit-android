@@ -162,6 +162,29 @@ fun SignInScreen(
         return
     }
 
+    // Issue #104: a public-http sign-in attempt waits here; nothing (probe or
+    // credentials) is sent until the user taps "Connect anyway".
+    state.pendingInsecureHost?.let { host ->
+        AlertDialog(
+            onDismissRequest = viewModel::onCancelInsecure,
+            title = { Text(tr("Unencrypted connection")) },
+            text = {
+                Text(
+                    trf(
+                        "%s is a public address reached over http://, so this connection is not encrypted. Your username, password, session token or Cloudflare secret, if entered, will be sent in cleartext and could be read or changed along the way.",
+                        host,
+                    )
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = viewModel::onConfirmInsecure) { Text(tr("Connect anyway")) }
+            },
+            dismissButton = {
+                TextButton(onClick = viewModel::onCancelInsecure) { Text(tr("Cancel")) }
+            },
+        )
+    }
+
     if (confirmForget) {
         ConfirmationDialog(
             title = tr("Remove Dashboard?"),

@@ -274,6 +274,7 @@
     <string name="l_20ccbc66c1be" formatted="false">"創意"</string>
     <string name="l_20f86aff7842" formatted="false">"主控台沒有回傳設定。"</string>
     <string name="l_20fe199e48d4" formatted="false">"已有另一支手機完成配對。在這裡配對會將其通知移轉到這支手機。"</string>
+    <string name="l_212da055aa1d" formatted="false">"%s 是公開位址，且透過 http:// 連線，連線本身未加密。若你已輸入使用者名稱、密碼、工作階段權杖或 Cloudflare 密鑰，它們將以明文傳送，可能在傳送途中被讀取或竄改。"</string>
     <string name="l_215ce5dfea5c" formatted="false">"以全螢幕打開"</string>
     <string name="l_216fcddff2f9" formatted="false">"等寬字體"</string>
     <string name="l_2181f599443f" formatted="false">"失敗中"</string>
@@ -1912,6 +1913,7 @@
     <string name="l_f0d34fcb855e" formatted="false">"已設定照片"</string>
     <string name="l_f0d8b2adf36b" formatted="false">"移除最後一輪使用者與助理的對話"</string>
     <string name="l_f0eb2b1f5ea4" formatted="false">"職責"</string>
+    <string name="l_f104e81fdb78" formatted="false">"未加密的連線"</string>
     <string name="l_f165e35939d5" formatted="false">"喚醒詞"</string>
     <string name="l_f169a8ba960a" formatted="false">"藍圖"</string>
     <string name="l_f18d1683ef56" formatted="false">"從 %s 下降"</string>
@@ -1967,6 +1969,7 @@
     <string name="l_f9442961fd8c" formatted="false">"封存一段時間無人處理的聊天。釘選的聊天會保留，且不會刪除任何內容。"</string>
     <string name="l_f9504a1a3370" formatted="false">"新增機器人"</string>
     <string name="l_f9a0ebd4c8a8" formatted="false">"沒有工作階段"</string>
+    <string name="l_f9a4440fa3c1" formatted="false">"仍要連線"</string>
     <string name="l_f9cf0fb32204" formatted="false">"請 Hermes 確認你的 HTTPS 位址"</string>
     <string name="l_f9d504bc5c82" formatted="false">"Hermes 儲存此聊天後，其中的檔案、頁面和連結會顯示在這裡。"</string>
     <string name="l_f9ddd8d0778d" formatted="false">"對方的 Hermes 無法開始群組"</string>

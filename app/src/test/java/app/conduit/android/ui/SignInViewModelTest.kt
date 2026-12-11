@@ -181,6 +181,183 @@ class SignInViewModelTest {
         assertEquals(SignInStep.Token, vm.state.value.step)
     }
 
+    // --- public-http confirmation (issue #104) ---
+
+    @Test
+    fun `public http password sign-in sends nothing until confirmed`() = runTest {
+        val conn = FakeConnection()
+        val auth = FakeAuthSource(authRequired = true, password = true)
+        val vm = SignInViewModel(conn, auth)
+        vm.onUrlChange("http://203.0.113.5:9119")
+        vm.onUsernameChange("user"); vm.onPasswordChange("secret")
+
+        // The probe is a connection too (it can carry a Cloudflare secret):
+        // checkUrl is withheld before it, and the password sign-in is
+        // withheld again before any credential is sent. No ack persists.
+        vm.checkUrl(); advanceUntilIdle()
+        assertEquals(0, conn.signInCalls)
+        assertEquals(0, auth.statusCalls)
+        assertEquals("203.0.113.5", vm.state.value.pendingInsecureHost)
+        assertFalse(vm.state.value.busy)
+        assertFalse(vm.state.value.signedIn)
+
+        vm.onConfirmInsecure(); advanceUntilIdle()
+        assertEquals(1, auth.statusCalls)
+        assertEquals(SignInStep.Password, vm.state.value.step)
+        assertNull(vm.state.value.pendingInsecureHost)
+        assertEquals(0, conn.signInCalls)
+
+        vm.signInWithPassword(); advanceUntilIdle()
+        assertEquals(0, conn.signInCalls)
+        assertEquals("203.0.113.5", vm.state.value.pendingInsecureHost)
+        assertFalse(vm.state.value.signedIn)
+
+        vm.onConfirmInsecure(); advanceUntilIdle()
+        assertEquals(1, conn.signInCalls)
+        assertTrue(vm.state.value.signedIn)
+        assertNull(vm.state.value.pendingInsecureHost)
+        assertEquals(
+            Credentials("http://203.0.113.5:9119", AuthMode.Password("user", "secret")),
+            conn.lastCredentials,
+        )
+    }
+
+    @Test
+    fun `cancelling the public http confirmation sends nothing`() = runTest {
+        val conn = FakeConnection()
+        val auth = FakeAuthSource(authRequired = true, password = true)
+        val vm = SignInViewModel(conn, auth)
+        vm.onUrlChange("http://203.0.113.5:9119")
+        vm.onUsernameChange("user"); vm.onPasswordChange("secret")
+
+        vm.checkUrl(); advanceUntilIdle()
+        assertEquals("203.0.113.5", vm.state.value.pendingInsecureHost)
+        vm.onCancelInsecure()
+        assertNull(vm.state.value.pendingInsecureHost)
+        assertFalse(vm.state.value.busy)
+        assertEquals(0, auth.statusCalls)
+        assertEquals(0, conn.signInCalls)
+
+        vm.checkUrl(); advanceUntilIdle()
+        vm.onConfirmInsecure(); advanceUntilIdle()
+        assertEquals(SignInStep.Password, vm.state.value.step)
+
+        vm.signInWithPassword(); advanceUntilIdle()
+        assertEquals("203.0.113.5", vm.state.value.pendingInsecureHost)
+        vm.onCancelInsecure()
+        assertNull(vm.state.value.pendingInsecureHost)
+        assertFalse(vm.state.value.busy)
+        assertFalse(vm.state.value.signedIn)
+        assertEquals(0, conn.signInCalls)
+    }
+
+    @Test
+    fun `public http loopback connect waits for confirmation`() = runTest {
+        val conn = FakeConnection()
+        val auth = FakeAuthSource(authRequired = false)
+        val vm = SignInViewModel(conn, auth)
+        vm.onUrlChange("http://203.0.113.5:9119")
+
+        vm.checkUrl(); advanceUntilIdle()
+        assertEquals("203.0.113.5", vm.state.value.pendingInsecureHost)
+        assertEquals(0, auth.statusCalls)
+        assertEquals(0, conn.signInCalls)
+
+        vm.onConfirmInsecure(); advanceUntilIdle()
+        assertTrue(vm.state.value.signedIn)
+        assertNull(conn.lastCredentials!!.mode)
+        assertEquals(1, conn.signInCalls)
+        assertNull(vm.state.value.pendingInsecureHost)
+    }
+
+    @Test
+    fun `public http token sign-in waits for confirmation`() = runTest {
+        val conn = FakeConnection()
+        val auth = FakeAuthSource(authRequired = true, password = false)
+        val vm = SignInViewModel(conn, auth)
+        vm.onUrlChange("http://203.0.113.5:9119")
+
+        vm.checkUrl(); advanceUntilIdle()
+        vm.onConfirmInsecure(); advanceUntilIdle()
+        assertEquals(SignInStep.Token, vm.state.value.step)
+
+        vm.onTokenChange("tok")
+        vm.signInWithToken(); advanceUntilIdle()
+        assertEquals(0, conn.signInCalls)
+        assertEquals("203.0.113.5", vm.state.value.pendingInsecureHost)
+
+        vm.onConfirmInsecure(); advanceUntilIdle()
+        assertEquals(1, conn.signInCalls)
+        assertTrue(vm.state.value.signedIn)
+        assertEquals(AuthMode.Token("tok"), conn.lastCredentials!!.mode)
+    }
+
+    @Test
+    fun `public http connect link sends nothing until confirmed`() = runTest {
+        val conn = FakeConnection()
+        val auth = FakeAuthSource(authRequired = true, password = true)
+        val vm = SignInViewModel(conn, auth)
+
+        vm.applyConnectLink(
+            ConnectLink(url = "http://203.0.113.7:9119", username = "nick", password = "secret", token = null),
+        )
+        assertEquals(0, conn.signInCalls)
+        assertEquals(0, auth.statusCalls)
+        assertNull(vm.state.value.pendingInsecureHost)
+
+        // The one tap a crafted conduit://connect link hopes for.
+        vm.connectConfirmed(); advanceUntilIdle()
+        assertEquals(0, conn.signInCalls)
+        assertEquals(0, auth.statusCalls)
+        assertEquals("203.0.113.7", vm.state.value.pendingInsecureHost)
+        assertFalse(vm.state.value.signedIn)
+
+        vm.onConfirmInsecure(); advanceUntilIdle()
+        assertEquals(1, auth.statusCalls)
+        assertEquals(1, conn.signInCalls)
+        assertTrue(vm.state.value.signedIn)
+        assertEquals(
+            Credentials("http://203.0.113.7:9119", AuthMode.Password("nick", "secret")),
+            conn.lastCredentials,
+        )
+    }
+
+    @Test
+    fun `private http sign-in connects without confirmation`() = runTest {
+        for (url in listOf("http://192.168.1.4:9119", "http://100.64.1.2:9119")) {
+            val conn = FakeConnection()
+            val auth = FakeAuthSource(authRequired = true, password = true)
+            val vm = SignInViewModel(conn, auth)
+            vm.onUrlChange(url)
+            vm.checkUrl(); advanceUntilIdle()
+            assertEquals("no confirmation expected for $url", null, vm.state.value.pendingInsecureHost)
+            assertEquals(SignInStep.Password, vm.state.value.step)
+
+            vm.onUsernameChange("user"); vm.onPasswordChange("secret")
+            vm.signInWithPassword(); advanceUntilIdle()
+            assertEquals(1, conn.signInCalls)
+            assertTrue(vm.state.value.signedIn)
+            assertNull(vm.state.value.pendingInsecureHost)
+        }
+    }
+
+    @Test
+    fun `https sign-in connects without confirmation`() = runTest {
+        val conn = FakeConnection()
+        val auth = FakeAuthSource(authRequired = true, password = true)
+        val vm = SignInViewModel(conn, auth)
+        vm.onUrlChange("https://dash.example")
+        vm.checkUrl(); advanceUntilIdle()
+        assertNull(vm.state.value.pendingInsecureHost)
+        assertEquals(SignInStep.Password, vm.state.value.step)
+
+        vm.onUsernameChange("user"); vm.onPasswordChange("secret")
+        vm.signInWithPassword(); advanceUntilIdle()
+        assertEquals(1, conn.signInCalls)
+        assertTrue(vm.state.value.signedIn)
+        assertNull(vm.state.value.pendingInsecureHost)
+    }
+
     // --- the saved dashboard (iOS SavedDashboard / Sign Out) ---
 
     @Test
@@ -321,10 +498,16 @@ class SignInViewModelTest {
         val password: Boolean = false,
         val statusThrows: Throwable? = null,
     ) : DashboardAuthSource {
+        var statusCalls = 0
+        var needsPasswordCalls = 0
         override suspend fun status(baseUrl: String): JsonObject {
+            statusCalls++
             statusThrows?.let { throw it }
             return buildJsonObject { put("auth_required", authRequired) }
         }
-        override suspend fun needsPassword(baseUrl: String): Boolean = password
+        override suspend fun needsPassword(baseUrl: String): Boolean {
+            needsPasswordCalls++
+            return password
+        }
     }
 }
