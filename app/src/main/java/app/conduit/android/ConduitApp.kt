@@ -319,6 +319,13 @@ class ConduitApp : Application() {
         val pushDashboard = DashboardRequest { method, path, profile, query, body ->
             connection.dashboardPluginRequest(method, path, profile, query, body)
         }
+        val currentDashboardScope = {
+            (connection.savedCredentials()?.baseUrl ?: credentialStore.load()?.baseUrl)
+                ?.trim()
+                ?.trimEnd('/')
+                ?.lowercase()
+                .orEmpty()
+        }
         directPushWatcher = DirectHostPushWatcher(
             dashboard = pushDashboard,
             activeProfile = { connection.savedCredentials()?.profile ?: credentialStore.load()?.profile ?: "default" },
@@ -328,6 +335,14 @@ class ConduitApp : Application() {
             // One /calls read per sweep gates rings polling (calls enabled for
             // the profile); a failed read fails closed for that sweep.
             callsStatus = { profile -> app.conduit.android.data.HermesCallsApi(pushDashboard).status(profile) },
+            readReplyCursor = { key -> pushStore.directReplyCursors[key] },
+            writeReplyCursor = { key, cursor ->
+                val current = pushStore.directReplyCursors
+                if (current[key] != cursor) {
+                    pushStore.directReplyCursors = (current - key) + (key to cursor)
+                }
+            },
+            replyCursorScope = currentDashboardScope,
         )
         pushService = PushService(
             store = pushStore,
@@ -347,6 +362,7 @@ class ConduitApp : Application() {
                     }
                 } else {
                     directPushWatcher.stop()
+                    directPushWatcher.clearReplyCursors()
                     DirectPushJobService.cancel(this)
                 }
             },

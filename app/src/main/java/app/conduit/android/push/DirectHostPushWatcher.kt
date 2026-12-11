@@ -21,6 +21,7 @@ import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.put
 
 /**
@@ -54,6 +55,29 @@ data class DirectAlert(
     val sessionIds: List<String> = emptyList(),
     /** The workstream the wait belongs to (`/waiting` `work`), when it is one's. */
     val workRef: String? = null,
+    /** Where the chat lives (its project, job, or workstream, from `quiet-turns` `place`); null when absent. */
+    val place: String? = null,
+)
+
+/** One recent chat row from `GET /api/profiles/sessions`, trimmed to what reply polling checks. */
+data class SessionActivityRow(
+    val id: String,
+    val title: String?,
+    val activitySeconds: Double,
+    val messageCount: Int,
+)
+
+/** One entry from `POST /api/plugins/conduit_push/sessions/latest-preview`. */
+data class LatestPreviewRow(
+    val role: String,
+    val text: String?,
+    val atSeconds: Double?,
+)
+
+/** One reply decision from `GET /api/plugins/conduit_push/notifications/quiet-turns`. */
+data class QuietTurnDecision(
+    val quiet: Boolean,
+    val place: String?,
 )
 
 /** One row of the host's rings feed (`GET /calls/rings`): a call the host placed, or one settled since. */
@@ -82,11 +106,15 @@ data class RingFeedPage(
  * Day-1 zero-config Direct Connection watcher.
  *
  * Polls `/api/plugins/conduit_push/waiting` (profile-scoped),
- * `/api/plugins/conduit_push/calls/rings` (profile-scoped), and
+ * `/api/plugins/conduit_push/calls/rings` (profile-scoped),
+ * `/api/profiles/sessions` (profile-scoped, paired with `/sessions/latest-preview`,
+ * `/notifications/muted-chats`, and `/notifications/quiet-turns` to surface
+ * finished replies when `/waiting` does not list them), and
  * `/api/plugins/conduit_push/pulse/feed` (root-scoped) over the existing
  * authenticated [DashboardRequest] pipeline, deduplicates items through
- * [DirectPollMemory] so the same approval, question, reply, call, or Pulse card
- * never notifies twice, and dispatches alerts to [onAlert] ([PushNotifier]).
+ * [DirectPollMemory] so the same approval, question, workstream wait, reply,
+ * call, or Pulse card never notifies twice, and dispatches alerts to [onAlert]
+ * ([PushNotifier]).
  *
  * The rings feed is how a Direct (relay-unpaired) profile hears a call at all:
  * the host records a call there when a relay-unpaired profile has a computer
@@ -116,9 +144,16 @@ class DirectHostPushWatcher(
      * fails closed for that sweep: this cycle's rings wait for the next one.
      */
     private val callsStatus: (suspend (String) -> HermesCallsStatus?)? = null,
+    /** Persisted per-profile reply watermark read (host epoch seconds); defaults to memory-only for JVM tests. */
+    private val readReplyCursor: (String) -> Double? = { null },
+    /** Persisted per-profile reply watermark write (host epoch seconds); defaults to no-op for JVM tests. */
+    private val writeReplyCursor: (String, Double) -> Unit = { _, _ -> },
+    /** Optional host/dashboard scope prefix for reply cursors so switching hosts resets the watermark cleanly. */
+    private val replyCursorScope: () -> String = { "" },
 ) {
     private val pollMutex = Mutex()
     private val loopLock = Any()
+    private val replyCursorLock = Any()
 
     @Volatile
     private var loopJob: Job? = null
@@ -135,8 +170,24 @@ class DirectHostPushWatcher(
     @Volatile
     private var ringsUnsupportedUntilMs: Long = 0L
 
+    @Volatile
+    private var repliesUnsupportedUntilMs: Long = 0L
+
+    @Volatile
+    private var quietTurnsUnsupportedUntilMs: Long = 0L
+
+    @Volatile
+    private var mutedChatsUnsupportedUntilMs: Long = 0L
+
     /** Per-profile rings-feed cursor (epoch seconds); touched only under [pollMutex], like the polls it serves. */
     private val ringCursors = mutableMapOf<String, Double>()
+
+    /** Per-profile reply watermark cache (host epoch seconds), hydrated from [readReplyCursor]. */
+    private val replyCursors = mutableMapOf<String, Double>()
+
+    /** Incremented by [clearReplyCursors] so an in-flight sweep from before disarm never repopulates cursors or alerts. */
+    @Volatile
+    private var replyCursorGeneration: Long = 0L
 
     val isRunning: Boolean
         get() = loopJob?.isActive == true
@@ -175,12 +226,23 @@ class DirectHostPushWatcher(
         waitingUnsupportedUntilMs = 0L
         pulseUnsupportedUntilMs = 0L
         ringsUnsupportedUntilMs = 0L
+        repliesUnsupportedUntilMs = 0L
+        quietTurnsUnsupportedUntilMs = 0L
+        mutedChatsUnsupportedUntilMs = 0L
+    }
+
+    /** Clears cached in-memory reply cursors (e.g., when Direct Connection is turned off). */
+    fun clearReplyCursors() {
+        synchronized(replyCursorLock) {
+            replyCursorGeneration += 1L
+            replyCursors.clear()
+        }
     }
 
     /**
-     * Runs one sweep of `/waiting`, `/calls/rings`, and `/pulse/feed`, returning
-     * the number of newly announced alerts. Safe to call from both foreground
-     * loops and [DirectPushJobService].
+     * Runs one sweep of `/waiting`, `/calls/rings`, `/api/profiles/sessions`
+     * (replies), and `/pulse/feed`, returning the number of newly announced
+     * alerts. Safe to call from both foreground loops and [DirectPushJobService].
      */
     suspend fun pollOnce(profileOverride: String? = null): Int = pollMutex.withLock {
         if (!isSignedIn()) return@withLock 0
@@ -213,6 +275,21 @@ class DirectHostPushWatcher(
                 }
                 PollOutcome.Unsupported -> {
                     ringsUnsupportedUntilMs = nowMs + unsupportedBackoffMs
+                }
+                PollOutcome.TransientError -> {
+                    anyTransientError = true
+                }
+            }
+        }
+
+        if (nowMs >= repliesUnsupportedUntilMs) {
+            when (val result = pollReplies(profile, nowMs)) {
+                is PollOutcome.Ok -> {
+                    dispatched += result.dispatched
+                    anySuccess = true
+                }
+                PollOutcome.Unsupported -> {
+                    repliesUnsupportedUntilMs = nowMs + unsupportedBackoffMs
                 }
                 PollOutcome.TransientError -> {
                     anyTransientError = true
@@ -347,6 +424,186 @@ class DirectHostPushWatcher(
         return PollOutcome.Ok(dispatched)
     }
 
+    internal suspend fun pollReplies(profile: String, nowMs: Long = clock()): PollOutcome {
+        val startGeneration = replyCursorGeneration
+        val query = buildList {
+            if (profile == DEFAULT_PROFILE) add("profile" to profile)
+            addAll(SESSION_REPLIES_QUERY)
+            add("limit" to SESSION_REPLIES_LIMIT.toString())
+            add("offset" to "0")
+        }
+        val response = try {
+            dashboard.request("GET", PROFILE_SESSIONS_PATH, profile, query, null)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: DashboardHttpException) {
+            return if (e.status in UNSUPPORTED_HTTP_STATUSES) PollOutcome.Unsupported else PollOutcome.TransientError
+        } catch (_: Throwable) {
+            return PollOutcome.TransientError
+        }
+
+        if (replyCursorGeneration != startGeneration) {
+            return PollOutcome.Ok(0)
+        }
+
+        if (response["sessions"] !is JsonArray) {
+            return PollOutcome.Ok(0)
+        }
+
+        val rows = parseSessionSnapshots(response, profile)
+        val scope = replyCursorScope().trim()
+        val cursorKey = if (scope.isEmpty()) profile.lowercase() else "$scope|${profile.lowercase()}"
+        val currentCursor = loadReplyCursor(cursorKey)
+        if (currentCursor == null) {
+            val seed = rows.maxOfOrNull { it.activitySeconds } ?: 0.0
+            saveReplyCursor(cursorKey, seed, startGeneration)
+            return PollOutcome.Ok(0)
+        }
+
+        val candidates = rows
+            .filter { it.activitySeconds > currentCursor }
+            .sortedWith(compareBy<SessionActivityRow> { it.activitySeconds }.thenBy { it.id })
+        if (candidates.isEmpty()) {
+            return PollOutcome.Ok(0)
+        }
+
+        val previewBody = buildJsonObject {
+            put("ids", buildJsonArray { candidates.forEach { add(JsonPrimitive(it.id)) } })
+        }
+        val previewResponse = try {
+            dashboard.request("POST", LATEST_PREVIEW_PATH, profile, emptyList(), previewBody)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: DashboardHttpException) {
+            return if (e.status in UNSUPPORTED_HTTP_STATUSES) PollOutcome.Unsupported else PollOutcome.TransientError
+        } catch (_: Throwable) {
+            return PollOutcome.TransientError
+        }
+
+        if (replyCursorGeneration != startGeneration) {
+            return PollOutcome.Ok(0)
+        }
+
+        if (previewResponse["sessions"] !is JsonObject) {
+            return PollOutcome.TransientError
+        }
+
+        val previews = parseLatestPreviews(previewResponse)
+        val hasAssistantCandidate = candidates.any { session ->
+            isNewAssistantReply(previews[session.id], currentCursor)
+        }
+        val mutedSessionIds = if (hasAssistantCandidate && nowMs >= mutedChatsUnsupportedUntilMs) {
+            fetchMutedSessionIds(profile, nowMs)
+        } else {
+            emptySet()
+        }
+
+        var dispatched = 0
+        var safeCursor: Double? = null
+        var pendingTimestamp: Double? = null
+        var failed = false
+
+        for (session in candidates) {
+            if (replyCursorGeneration != startGeneration) {
+                return PollOutcome.Ok(dispatched)
+            }
+            val ts = session.activitySeconds
+            if (pendingTimestamp != null && ts > pendingTimestamp) {
+                safeCursor = pendingTimestamp
+            }
+            pendingTimestamp = ts
+
+            val preview = previews[session.id] ?: continue
+            if (!isNewAssistantReply(preview, currentCursor)) continue
+            if (session.id in mutedSessionIds) continue
+
+            val alertId = sessionReplyAlertId(profile, session.id, preview.atSeconds ?: session.activitySeconds)
+            if (memory.hasSeen(alertId)) continue
+
+            val decision = if (nowMs >= quietTurnsUnsupportedUntilMs) {
+                fetchQuietTurn(profile, session.id, nowMs)
+            } else {
+                null
+            }
+            if (replyCursorGeneration != startGeneration) {
+                return PollOutcome.Ok(dispatched)
+            }
+            if (decision?.quiet == true) continue
+
+            val alert = sessionReplyAlert(session, preview, profile, decision?.place)
+            try {
+                onAlert(alert)
+                dispatched += 1
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                failed = true
+                break
+            }
+            memory.claim(alert.id)
+        }
+
+        if (!failed && pendingTimestamp != null) {
+            safeCursor = pendingTimestamp
+        }
+        if (safeCursor != null) {
+            saveReplyCursor(cursorKey, safeCursor, startGeneration)
+        }
+        return PollOutcome.Ok(dispatched)
+    }
+
+    private fun loadReplyCursor(cursorKey: String): Double? = synchronized(replyCursorLock) {
+        replyCursors[cursorKey] ?: readReplyCursor(cursorKey)
+            ?.takeIf { it.isFinite() && it >= 0.0 }
+            ?.also { replyCursors[cursorKey] = it }
+    }
+
+    private fun saveReplyCursor(cursorKey: String, value: Double, expectedGeneration: Long) {
+        if (!value.isFinite() || value < 0.0) return
+        val next = synchronized(replyCursorLock) {
+            if (replyCursorGeneration != expectedGeneration) return
+            val previous = replyCursors[cursorKey]
+            val advanced = if (previous == null) value else maxOf(previous, value)
+            replyCursors[cursorKey] = advanced
+            advanced
+        }
+        writeReplyCursor(cursorKey, next)
+    }
+
+    private suspend fun fetchMutedSessionIds(profile: String, nowMs: Long): Set<String> = try {
+        val response = dashboard.request("GET", MUTED_CHATS_PATH, profile, emptyList(), null)
+        parseMutedSessionIds(response)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: DashboardHttpException) {
+        if (e.status in UNSUPPORTED_HTTP_STATUSES) {
+            mutedChatsUnsupportedUntilMs = nowMs + unsupportedBackoffMs
+        }
+        emptySet()
+    } catch (_: Throwable) {
+        emptySet()
+    }
+
+    private suspend fun fetchQuietTurn(profile: String, sessionId: String, nowMs: Long): QuietTurnDecision? = try {
+        val response = dashboard.request(
+            "GET",
+            QUIET_TURNS_PATH,
+            profile,
+            listOf("session_id" to sessionId),
+            null,
+        )
+        parseQuietTurn(response)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: DashboardHttpException) {
+        if (e.status in UNSUPPORTED_HTTP_STATUSES) {
+            quietTurnsUnsupportedUntilMs = nowMs + unsupportedBackoffMs
+        }
+        null
+    } catch (_: Throwable) {
+        null
+    }
+
     internal suspend fun pollPulseFeed(): PollOutcome {
         val response = try {
             // Strictly root-scoped: "default" omits ?profile= in Connection.dashboardPluginRequest.
@@ -384,10 +641,22 @@ class DirectHostPushWatcher(
         const val WAITING_PATH = "/api/plugins/conduit_push/waiting"
         const val RINGS_PATH = "/api/plugins/conduit_push/calls/rings"
         const val PULSE_FEED_PATH = "/api/plugins/conduit_push/pulse/feed"
+        const val PROFILE_SESSIONS_PATH = "/api/profiles/sessions"
+        const val LATEST_PREVIEW_PATH = "/api/plugins/conduit_push/sessions/latest-preview"
+        const val QUIET_TURNS_PATH = "/api/plugins/conduit_push/notifications/quiet-turns"
+        const val MUTED_CHATS_PATH = "/api/plugins/conduit_push/notifications/muted-chats"
         const val DEFAULT_PROFILE = "default"
         const val DEFAULT_POLL_INTERVAL_MS = 20_000L
         const val MAX_BACKOFF_MS = 5L * 60L * 1000L
         const val UNSUPPORTED_BACKOFF_MS = 10L * 60L * 1000L
+        private const val SESSION_REPLIES_LIMIT = 50
+        private val EXCLUDED_REPLY_SOURCES = setOf("cron", "kanban", "oneshot", "tool")
+        private val SESSION_REPLIES_QUERY = listOf(
+            "min_messages" to "1",
+            "archived" to "exclude",
+            "order" to "recent",
+            "exclude_sources" to "cron,kanban,oneshot,tool",
+        )
         private const val MAX_BACKOFF_SHIFT = 4
         private val UNSUPPORTED_HTTP_STATUSES = setOf(404, 405, 501)
         /** The host's ring kinds (`calls_store.RING_KINDS`); a row naming any other kind is junk to this build. */
@@ -501,6 +770,7 @@ class DirectHostPushWatcher(
                     callObj != null || kind == "call" -> "call.requested"
                     kind == "approval" -> "approval.needed"
                     kind == "question" -> "input.needed"
+                    kind == "workstream" -> "input.needed"
                     kind == "reply" || kind == "response" || kind == "response.ready" -> "response.ready"
                     else -> return@forEach
                 }
@@ -508,8 +778,16 @@ class DirectHostPushWatcher(
                 val durableId = row.str("stored_session_id") ?: row.str("session_key")
                 val title = row.str("title")
                 val body = row.str("summary") ?: row.str("body") ?: row.str("text")
+                val workAtMs = if (kind == "workstream") {
+                    (row["at"] as? JsonPrimitive)?.doubleOrNull
+                        ?.takeIf { it.isFinite() && it >= 0.0 }
+                        ?.let { Math.round(it * 1000.0) }
+                } else {
+                    null
+                }
+                val alertId = if (workAtMs != null) "wait:$profile:$id:$workAtMs" else "wait:$profile:$id"
                 alerts += DirectAlert(
-                    id = "wait:$profile:$id",
+                    id = alertId,
                     type = type,
                     profile = row.str("profile") ?: profile,
                     sessionId = sessionId,
@@ -605,6 +883,111 @@ class DirectHostPushWatcher(
             return alerts
         }
 
+        /**
+         * Parses `GET /api/profiles/sessions` into recent visible chat snapshots
+         * belonging to [profile]. Pure function for JVM tests.
+         */
+        fun parseSessionSnapshots(response: JsonObject, profile: String): List<SessionActivityRow> {
+            val sessions = response["sessions"] as? JsonArray ?: return emptyList()
+            val expectedProfile = profile.trim()
+            val rows = mutableListOf<SessionActivityRow>()
+            sessions.forEach { element ->
+                val row = element as? JsonObject ?: return@forEach
+                val id = row.str("id") ?: return@forEach
+                val owner = row.str("profile") ?: return@forEach
+                if (!owner.equals(expectedProfile, ignoreCase = true)) return@forEach
+                if (row.isTruthyFlag("archived") || row.isTruthyFlag("hidden")) return@forEach
+                val source = row.str("source")?.lowercase()
+                if (source != null && source in EXCLUDED_REPLY_SOURCES) return@forEach
+                val messageCount = (row["message_count"] as? JsonPrimitive)?.let { it.intOrNull ?: it.doubleOrNull?.toInt() } ?: 0
+                if (messageCount < 1) return@forEach
+                val activity = (row["last_active"] as? JsonPrimitive)?.doubleOrNull
+                    ?: (row["started_at"] as? JsonPrimitive)?.doubleOrNull
+                    ?: return@forEach
+                if (!activity.isFinite() || activity < 0.0) return@forEach
+                rows += SessionActivityRow(
+                    id = id,
+                    title = row.str("title"),
+                    activitySeconds = activity,
+                    messageCount = messageCount,
+                )
+            }
+            return rows
+        }
+
+        /**
+         * Parses `POST /api/plugins/conduit_push/sessions/latest-preview`:
+         * per session id, its newest visible message (`role`, `text`, `at`).
+         */
+        fun parseLatestPreviews(response: JsonObject): Map<String, LatestPreviewRow> {
+            val sessions = response["sessions"] as? JsonObject ?: return emptyMap()
+            val found = mutableMapOf<String, LatestPreviewRow>()
+            sessions.forEach { (id, element) ->
+                val row = element as? JsonObject ?: return@forEach
+                val role = row.str("role")?.lowercase() ?: return@forEach
+                val at = (row["at"] as? JsonPrimitive)?.doubleOrNull?.takeIf { it.isFinite() && it >= 0.0 }
+                found[id] = LatestPreviewRow(
+                    role = role,
+                    text = row.str("text"),
+                    atSeconds = at,
+                )
+            }
+            return found
+        }
+
+        /** Parses `GET /api/plugins/conduit_push/notifications/quiet-turns`. */
+        fun parseQuietTurn(response: JsonObject): QuietTurnDecision? {
+            val turn = response["turn"] as? JsonObject ?: return null
+            val quiet = (turn["quiet"] as? JsonPrimitive)?.booleanOrNull ?: return null
+            return QuietTurnDecision(quiet = quiet, place = turn.str("place"))
+        }
+
+        /** Parses `GET /api/plugins/conduit_push/notifications/muted-chats` into muted session IDs. */
+        fun parseMutedSessionIds(response: JsonObject): Set<String> {
+            val chats = response["chats"] as? JsonArray ?: return emptySet()
+            val ids = mutableSetOf<String>()
+            chats.forEach { element ->
+                val row = element as? JsonObject ?: return@forEach
+                (row["session_ids"] as? JsonArray)?.forEach { item ->
+                    (item as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }?.let(ids::add)
+                }
+                row.str("session_id")?.let(ids::add)
+            }
+            return ids
+        }
+
+        internal fun isNewAssistantReply(preview: LatestPreviewRow?, cursorSeconds: Double): Boolean {
+            if (preview == null || preview.role != "assistant") return false
+            val at = preview.atSeconds ?: return true
+            return at > cursorSeconds
+        }
+
+        internal fun sessionReplyAlertId(profile: String, sessionId: String, stampSeconds: Double): String {
+            val stampMs = Math.round(stampSeconds * 1000.0)
+            return "sessionreply:$profile:$sessionId:$stampMs"
+        }
+
+        internal fun sessionReplyAlert(
+            session: SessionActivityRow,
+            preview: LatestPreviewRow,
+            profile: String,
+            place: String?,
+        ): DirectAlert {
+            val stampSeconds = preview.atSeconds ?: session.activitySeconds
+            return DirectAlert(
+                id = sessionReplyAlertId(profile, session.id, stampSeconds),
+                type = "response.ready",
+                profile = profile,
+                sessionId = session.id,
+                durableSessionId = session.id,
+                sessionTitle = session.title,
+                title = session.title,
+                body = preview.text,
+                collapseId = "direct-reply-$profile-${session.id}",
+                place = place,
+            )
+        }
+
         private fun firstSessionId(row: JsonObject): String? =
             allSessionIds(row).firstOrNull() ?: row.str("stored_session_id") ?: row.str("session_id")
 
@@ -622,6 +1005,13 @@ class DirectHostPushWatcher(
 
         private fun JsonObject.scalarText(key: String): String? =
             (this[key] as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
+
+        private fun JsonObject.isTruthyFlag(key: String): Boolean {
+            val prim = this[key] as? JsonPrimitive ?: return false
+            prim.booleanOrNull?.let { return it }
+            prim.intOrNull?.let { return it != 0 }
+            return false
+        }
 
         private fun JsonObject.isNullOrAbsent(key: String): Boolean {
             val value = this[key] ?: return true
