@@ -160,10 +160,7 @@ object NotificationActions {
             durableSessionId = routing.text("stored_session_id") ?: routing.text("session_key"),
             hasDecision = routing["decision"] is JsonObject,
             hasCall = routing["call"] is JsonObject,
-            alternateSessionIds = TapChat.sanitizeAlternates(
-                chat,
-                listOfNotNull(routing.text("session_id")) + routingSessionIds,
-            ),
+            alternateSessionIds = TapChat.sanitizeAlternates(chat, routingSessionIds),
         )
     }
 

@@ -465,10 +465,7 @@ class PushNotifier(
                     durableSessionId = routed.string("stored_session_id") ?: routed.string("session_key"),
                     hasDecision = routed["decision"] is JsonObject,
                     hasCall = routed["call"] is JsonObject,
-                    alternateSessionIds = TapChat.sanitizeAlternates(
-                        chat,
-                        listOfNotNull(routed.string("session_id")) + routingSessionIds,
-                    ),
+                    alternateSessionIds = TapChat.sanitizeAlternates(chat, routingSessionIds),
                 )
             }
         }
