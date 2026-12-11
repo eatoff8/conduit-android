@@ -710,7 +710,7 @@ private fun RulesField(text: String, max: Int, onChange: (String) -> Unit) {
         )
         Text(
             text = trf(
-                "%d / %d. One line per thing worth a call; Hermes checks it before each call it decides to make.",
+                "%s / %s. One line per thing worth a call; Hermes checks it before each call it decides to make.",
                 text.codePointCount(0, text.length),
                 max,
             ),

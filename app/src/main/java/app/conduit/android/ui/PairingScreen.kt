@@ -866,7 +866,7 @@ private fun E2EEStatusContent(
             }
             SettingsStatusPill(
                 label = when {
-                    e2e.hasKeys -> trf("Sealed · %d active", e2e.activeKeyCount)
+                    e2e.hasKeys -> trf("Sealed · %s active", e2e.activeKeyCount)
                     state.activeTransport == ActivePushTransport.DIRECT -> tr("Direct TLS")
                     else -> tr("Not provisioned")
                 },

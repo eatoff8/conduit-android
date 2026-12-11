@@ -451,7 +451,7 @@ fun LocationSettingsScreen(onBack: () -> Unit) {
         // Saved places (kind circles, Private pill, inline radius slider)
         item(key = "loc-places") {
             LocationSectionCard(
-                title = trf("Saved places (%d/%d)", config.places.size, LocationSavedPlace.MAX_COUNT),
+                title = trf("Saved places (%s/%s)", config.places.size, LocationSavedPlace.MAX_COUNT),
                 icon = Icons.Rounded.LocationOn,
                 tint = ConduitColors.Accent,
             ) {
@@ -854,7 +854,7 @@ private fun SavedPlaceRow(
                         SettingsStatusPill(label = tr("Private"), color = ConduitColors.Scheduled)
                     }
                     Text(
-                        text = trf("%d m", sliderRadius.roundToInt()),
+                        text = trf("%s m", sliderRadius.roundToInt()),
                         style = MaterialTheme.typography.labelSmall.tabularNumbers(),
                         color = ConduitColors.TextTertiary,
                     )
@@ -903,7 +903,7 @@ private fun SavedPlaceRow(
                         color = ConduitColors.TextSecondary,
                     )
                     Text(
-                        text = trf("%d m", sliderRadius.roundToInt()),
+                        text = trf("%s m", sliderRadius.roundToInt()),
                         style = MaterialTheme.typography.labelLarge.tabularNumbers(),
                         color = ConduitColors.Accent,
                     )

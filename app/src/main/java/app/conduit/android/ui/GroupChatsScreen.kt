@@ -237,7 +237,7 @@ fun GroupChatsScreen(connection: ConduitConnection, onBack: () -> Unit) {
         Column(Modifier.fillMaxSize()) {
             ConduitTopBar(
                 title = tr("Group Chats"),
-                subtitle = if (controller.rooms.isNotEmpty()) trf("%d rooms", controller.rooms.size) else null,
+                subtitle = if (controller.rooms.isNotEmpty()) trf("%s rooms", controller.rooms.size) else null,
                 onBack = onBack,
                 actions = {
                     if (!controller.unsupported && controller.capabilities != null) {
@@ -630,7 +630,7 @@ private fun GroupRoomScreen(
     val roomContext = state.driver?.roomContext
     val leadMemberId = roomContext?.takeIf { it.routing == GroupRouting.Lead }?.leadMemberId?.takeIf { it.isNotBlank() }
     val subtitle = buildString {
-        append(trf("%d members", state.room.members.size))
+        append(trf("%s members", state.room.members.size))
         if (state.room.isDisbanded) {
             append(" · ")
             append(tr("Disbanded"))

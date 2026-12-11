@@ -86,7 +86,7 @@ fun ApprovalCard(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     FilledTonalButton(onClick = { onChoice("once") }, enabled = enabled) { Text(tr("Once")) }
-                    FilledTonalButton(onClick = { onChoice("session") }, enabled = enabled) { Text("This session") }
+                    FilledTonalButton(onClick = { onChoice("session") }, enabled = enabled) { Text(tr("This session")) }
                     FilledTonalButton(onClick = { onChoice("always") }, enabled = enabled) { Text(tr("Always")) }
                     Button(onClick = { onChoice("deny") }, enabled = enabled) { Text(tr("Deny")) }
                 }

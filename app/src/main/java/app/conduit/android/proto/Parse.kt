@@ -576,7 +576,7 @@ object Parse {
             if (count == null && title != null) {
                 title
             } else if (count != null) {
-                trf("%d background agents finished", count)
+                trf("%s background agents finished", count)
             } else {
                 tr("Background agent work finished")
             }
