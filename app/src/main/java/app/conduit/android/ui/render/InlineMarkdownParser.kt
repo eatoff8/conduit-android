@@ -172,7 +172,9 @@ object InlineMarkdownParser {
                     val safeUrl = sanitizeUrl(parsed.url)
                     if (safeUrl != null) {
                         pushLink(LinkAnnotation.Url(safeUrl, linkStyle))
+                        pushStringAnnotation(tag = "URL", annotation = safeUrl)
                         append(label)
+                        pop()
                         pop()
                     } else {
                         append(label)
@@ -190,11 +192,13 @@ object InlineMarkdownParser {
                     val nextDec = activeDecorations + TextDecoration.Underline
                     if (safeUrl != null) {
                         pushLink(LinkAnnotation.Url(safeUrl, linkStyle))
+                        pushStringAnnotation(tag = "URL", annotation = safeUrl)
                         if (depth < MAX_DEPTH) {
                             appendInline(s, parsed.labelStart, parsed.labelEnd, palette, linkStyle, depth + 1, nextDec)
                         } else {
                             append(s, parsed.labelStart, parsed.labelEnd)
                         }
+                        pop()
                         pop()
                     } else {
                         if (depth < MAX_DEPTH) {
@@ -238,7 +242,9 @@ object InlineMarkdownParser {
                     if (urlEnd > i + 8) {
                         val url = s.substring(i, urlEnd)
                         pushLink(LinkAnnotation.Url(url, linkStyle))
+                        pushStringAnnotation(tag = "URL", annotation = url)
                         append(url)
+                        pop()
                         pop()
                         i = urlEnd
                         continue

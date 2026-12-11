@@ -87,6 +87,13 @@ import app.conduit.android.ui.theme.ConduitColors
 import coil3.compose.AsyncImage
 import kotlinx.coroutines.delay
 import java.util.Locale
+import android.content.Intent
+import android.net.Uri
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.TextLayoutResult
 
 /** The body's size and leading at the default text size; Settings › Chat scales both. */
 private val MESSAGE_TEXT_SIZE = 17.sp
@@ -347,8 +354,8 @@ private fun RenderMarkdownBlocks(
                         InlineMarkdownParser.parse(block.text, palette)
                     }
                     SelectionContainer {
-                        Text(
-                            text = annotated,
+                        LinkTapText(
+                            annotated = annotated,
                             style = headingStyle,
                             modifier = Modifier.padding(top = if (block.level <= 2) 4.dp else 2.dp),
                         )
@@ -360,8 +367,8 @@ private fun RenderMarkdownBlocks(
                         InlineMarkdownParser.parse(block.text, palette)
                     }
                     SelectionContainer {
-                        Text(
-                            text = annotated,
+                        LinkTapText(
+                            annotated = annotated,
                             style = bodyStyle,
                         )
                     }
@@ -555,8 +562,8 @@ private fun ConduitListBlock(
                 SelectionContainer(
                     modifier = if (usesAccentSurface) Modifier else Modifier.weight(1f),
                 ) {
-                    Text(
-                        text = annotated,
+                    LinkTapText(
+                        annotated = annotated,
                         style = bodyStyle,
                     )
                 }
@@ -697,8 +704,8 @@ private fun ConduitTableBlock(
                         val annotated = remember(safe, palette) { InlineMarkdownParser.parse(safe, palette) }
                         val align = block.alignments.getOrNull(colIdx).toTextAlign()
                         SelectionContainer {
-                            Text(
-                                text = annotated,
+                            LinkTapText(
+                                annotated = annotated,
                                 style = headerStyle.copy(textAlign = align),
                                 modifier = Modifier
                                     .widthIn(min = 104.dp, max = 220.dp)
@@ -720,8 +727,8 @@ private fun ConduitTableBlock(
                             val annotated = remember(safe, palette) { InlineMarkdownParser.parse(safe, palette) }
                             val align = block.alignments.getOrNull(colIdx).toTextAlign()
                             SelectionContainer {
-                                Text(
-                                    text = annotated,
+                                LinkTapText(
+                                    annotated = annotated,
                                     style = cellStyle.copy(textAlign = align),
                                     modifier = Modifier
                                         .widthIn(min = 104.dp, max = 220.dp)
@@ -842,6 +849,48 @@ private fun ConduitDetailsBlock(
             }
         }
     }
+}
+
+/**
+ * Markdown text with working link taps (#137): `Text` renders
+ * `LinkAnnotation.Url` as styling only, so chat links read as links and did
+ * nothing when touched. `onTextLayout` captures the layout, and a tap
+ * without movement opens the annotation under the finger in the browser —
+ * the same `ACTION_VIEW` the app's cards and HTML previews use. Drags stay
+ * selection gestures inside the enclosing SelectionContainer; a failed
+ * intent is swallowed quietly.
+ */
+@Composable
+private fun LinkTapText(
+    annotated: AnnotatedString,
+    style: TextStyle,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
+    Text(
+        text = annotated,
+        style = style,
+        modifier = modifier.pointerInput(annotated) {
+            detectTapGestures { position ->
+                val result = layout ?: return@detectTapGestures
+                // The parser tags every link with a "URL" string annotation
+                // alongside the styling-only LinkAnnotation.Url; resolving the
+                // tap through getStringAnnotations needs no layout-annotation
+                // API (TextLayoutResult has none in this Compose version).
+                val offset = result.getOffsetForPosition(position)
+                val url = annotated.getStringAnnotations(start = offset, end = offset)
+                    .firstOrNull { it.tag == "URL" }
+                    ?.item
+                if (url != null) {
+                    runCatching {
+                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                    }
+                }
+            }
+        },
+        onTextLayout = { layout = it },
+    )
 }
 
 /**
