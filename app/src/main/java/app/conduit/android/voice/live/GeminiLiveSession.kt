@@ -201,10 +201,13 @@ class GeminiLiveSession(
                 connection.socket = if (token.provider == DirectLiveProvider.Grok) {
                     openRelay?.invoke(socketListener) ?: throw GeminiLiveTokenException(tr("Could not open the Grok Live connection."))
                 } else {
-                    val request = Request.Builder().url(token.connectUrl)
-                        .apply { if (token.isQwen) header("Authorization", "Bearer " + token.token) }
+                    val request = buildWebSocketRequest(token)
+                    client.newBuilder()
+                        .followRedirects(false)
+                        .followSslRedirects(false)
+                        .pingInterval(PING_SECONDS, TimeUnit.SECONDS)
                         .build()
-                    client.newBuilder().pingInterval(PING_SECONDS, TimeUnit.SECONDS).build().newWebSocket(request, socketListener)
+                        .newWebSocket(request, socketListener)
                 }
                 synchronized(lock) {
                     if (reason == Reason.GoAway && active != null) handoff = connection else active = connection
@@ -331,5 +334,11 @@ class GeminiLiveSession(
         const val RECONNECT_DELAY_MS = 800L
         /** About half a second of microphone audio: past it, a new chunk is dropped, not queued late. */
         const val MAX_QUEUED_AUDIO_BYTES = 16_000L
+
+        /** Builds the WebSocket upgrade request with query or Bearer-header auth from [token]. */
+        internal fun buildWebSocketRequest(token: GeminiLiveToken): Request =
+            Request.Builder().url(token.connectUrl).apply {
+                token.upgradeHeaders.forEach { (name, value) -> header(name, value) }
+            }.build()
     }
 }

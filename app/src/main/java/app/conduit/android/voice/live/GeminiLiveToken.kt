@@ -10,15 +10,29 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 
+/** How a direct live WebSocket authenticates on its HTTP upgrade. */
+enum class GeminiLiveAuthMode {
+    /** Appends `?access_token=<token>` to the WebSocket URL (AI Studio ephemeral token). */
+    AccessTokenQuery,
+    /** Sends `Authorization: Bearer <token>` on the WebSocket upgrade header (Qwen, OAuth / Vertex / AI Ultra). */
+    BearerHeader,
+    /** Appends `?key=<token>` to the WebSocket URL when explicitly requested by the host. */
+    ApiKeyQuery,
+}
+
 /**
  * Gemini Live credentials come from the Hermes host, never the phone: the
- * `conduit_push` dashboard plugin keeps the Gemini key and mints a single-use
- * ephemeral token per WebSocket (iOS `GeminiLiveTokenClient`,
+ * `conduit_push` dashboard plugin keeps the Gemini key (or future OAuth/provider
+ * auth) and mints a single-use token per WebSocket (iOS `GeminiLiveTokenClient`,
  * `Conduit/Voice/GeminiLive/GeminiLiveTokenClient.swift`, and
  * `Shared/GeminiLive/GeminiLiveToken.swift`).
  */
 sealed class GeminiLiveAvailability {
-    data class Available(val model: String) : GeminiLiveAvailability()
+    data class Available(
+        val model: String,
+        val auth: String? = null,
+        val voice: String? = null,
+    ) : GeminiLiveAvailability()
     /** Reachable, but the host can't serve Gemini Live; [reason] is its own explanation. */
     data class Unavailable(val reason: String?) : GeminiLiveAvailability()
     /** The conduit_push plugin (or its Gemini Live routes) isn't installed. */
@@ -63,14 +77,48 @@ class GeminiLiveToken(
     val webSocketUrl: String,
     val voice: String?,
     val provider: DirectLiveProvider = DirectLiveProvider.Gemini,
+    val authMode: GeminiLiveAuthMode = if (provider == DirectLiveProvider.Qwen) GeminiLiveAuthMode.BearerHeader else GeminiLiveAuthMode.AccessTokenQuery,
+    val auth: String? = null,
+    val headers: Map<String, String> = emptyMap(),
 ) {
     val isQwen: Boolean get() = provider == DirectLiveProvider.Qwen
 
-    /** The URL to open: the plugin's WebSocket URL with the single-use token as `access_token`. */
+    /**
+     * The URL to open: for header-authenticated tokens (Qwen, OAuth / Vertex / AI Ultra bearer),
+     * the credential stays out of the URL; for query-authenticated tokens, it is appended unless
+     * the plugin already placed `access_token=` or `key=` on the URL.
+     */
     val connectUrl: String
-        get() = if (isQwen) webSocketUrl // Qwen authenticates in the upgrade header, never in a URL.
-        else if ("access_token=" in webSocketUrl) webSocketUrl
-        else webSocketUrl + (if ('?' in webSocketUrl) "&" else "?") + "access_token=" + java.net.URLEncoder.encode(token, "UTF-8")
+        get() = when {
+            isQwen || authMode == GeminiLiveAuthMode.BearerHeader -> webSocketUrl
+            "access_token=" in webSocketUrl || "key=" in webSocketUrl -> webSocketUrl
+            authMode == GeminiLiveAuthMode.ApiKeyQuery ->
+                webSocketUrl + (if ('?' in webSocketUrl) "&" else "?") + "key=" + java.net.URLEncoder.encode(token, "UTF-8")
+            else ->
+                webSocketUrl + (if ('?' in webSocketUrl) "&" else "?") + "access_token=" + java.net.URLEncoder.encode(token, "UTF-8")
+        }
+
+    /**
+     * Upgrade headers to send on a `wss://` WebSocket handshake: `Authorization: Bearer` for
+     * header-authenticated tokens plus any safe host-supplied headers (e.g. `x-goog-user-project`).
+     * Never emitted over cleartext `ws://`.
+     */
+    val upgradeHeaders: Map<String, String>
+        get() {
+            if (!webSocketUrl.lowercase().startsWith("wss://")) return emptyMap()
+            val out = linkedMapOf<String, String>()
+            val usesBearer = (isQwen || authMode == GeminiLiveAuthMode.BearerHeader) && token.isNotEmpty()
+            headers.forEach { (name, value) ->
+                if (!usesBearer || !name.equals("Authorization", ignoreCase = true)) {
+                    out[name] = value
+                }
+            }
+            if (usesBearer) out["Authorization"] = "Bearer $token"
+            return out
+        }
+
+    override fun toString(): String =
+        "GeminiLiveToken(provider=$provider, model=$model, authMode=$authMode, auth=$auth, voice=$voice, token=<redacted>)"
 }
 
 class GeminiLiveTokenException(message: String) : Exception(message)
@@ -88,6 +136,7 @@ class GeminiLiveTokenClient(
         val response = try {
             call("GET", statusPath, null, DEFAULT_TIMEOUT_MS)
         } catch (e: DashboardHttpException) {
+            pluginOffReason(e)?.let { return GeminiLiveAvailability.Unavailable(it) }
             if (isMissingRoute(e)) return GeminiLiveAvailability.PluginMissing
             throw e
         }
@@ -100,6 +149,9 @@ class GeminiLiveTokenClient(
         val response = try {
             call("POST", tokenPath, JsonObject(emptyMap()), TOKEN_TIMEOUT_MS)
         } catch (e: DashboardHttpException) {
+            pluginOffReason(e)?.let {
+                throw GeminiLiveTokenException(GeminiLiveAvailability.Unavailable(it).userFacingReason(provider) ?: GeminiLiveAvailability.notAvailable(provider))
+            }
             if (isMissingRoute(e)) throw GeminiLiveTokenException(GeminiLiveAvailability.PluginMissing.userFacingReason(provider)!!)
             throw e
         }
@@ -115,6 +167,9 @@ class GeminiLiveTokenClient(
         val response = try {
             call("GET", statusPath, null, GROK_STATUS_TIMEOUT_MS)
         } catch (e: DashboardHttpException) {
+            pluginOffReason(e)?.let {
+                throw GeminiLiveTokenException(GeminiLiveAvailability.Unavailable(it).userFacingReason(provider) ?: GeminiLiveAvailability.notAvailable(provider))
+            }
             if (isMissingRoute(e)) throw GeminiLiveTokenException(GeminiLiveAvailability.PluginMissing.userFacingReason(provider)!!)
             throw e
         }
@@ -126,8 +181,9 @@ class GeminiLiveTokenClient(
             token = "",
             model = availability.model,
             webSocketUrl = "",
-            voice = (response["voice"] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull?.takeIf { it.isNotEmpty() },
+            voice = availability.voice,
             provider = provider,
+            auth = availability.auth,
         )
     }
 
@@ -154,7 +210,28 @@ class GeminiLiveTokenClient(
         /** The most persona a call's instructions carry. */
         const val PERSONALITY_LIMIT = 8000
 
+        private val BEARER_AUTH_VALUES = setOf(
+            "bearer", "oauth", "oauth2", "ai_ultra", "subscription", "vertex", "google_oauth",
+        )
+        private val API_KEY_QUERY_VALUES = setOf("key", "api_key_query")
+        private val HEADER_NAME_PATTERN = Regex("^[A-Za-z0-9!#$%&'*+.^_`|~-]+$")
+        private val RESERVED_UPGRADE_HEADERS = setOf(
+            "host", "upgrade", "connection", "origin", "cookie", "content-length", "transfer-encoding",
+        )
+
         fun isMissingRoute(e: DashboardHttpException): Boolean = e.status == 404 || e.status == 410
+
+        /**
+         * A 404 whose detail explains that this profile turned the plugin off is not a missing
+         * plugin (iOS `DashboardTicketBridgeError.pluginOffDetail`).
+         */
+        fun pluginOffReason(e: DashboardHttpException): String? {
+            if (e.status != 404) return null
+            val detail = e.detail.trim()
+            if (detail.isEmpty()) return null
+            val lower = detail.lowercase()
+            return if ("disabled" in lower || "turned off" in lower) detail else null
+        }
 
         fun availability(response: JsonObject, provider: DirectLiveProvider = DirectLiveProvider.Gemini): GeminiLiveAvailability {
             val reason = response.str("reason") ?: response.str("detail") ?: response.str("error")
@@ -164,7 +241,11 @@ class GeminiLiveTokenClient(
                 DirectLiveProvider.Grok -> GrokLiveAdapter.DEFAULT_MODEL
                 DirectLiveProvider.Gemini -> GeminiLiveProtocol.MODEL
             }
-            return GeminiLiveAvailability.Available(response.str("model")?.takeIf { it.isNotEmpty() } ?: fallback)
+            return GeminiLiveAvailability.Available(
+                model = response.str("model")?.takeIf { it.isNotEmpty() } ?: fallback,
+                auth = response.str("auth")?.takeIf { it.isNotEmpty() },
+                voice = response.str("voice")?.takeIf { it.isNotEmpty() },
+            )
         }
 
         /** Used only when the host's Qwen status names no model. */
@@ -187,13 +268,54 @@ class GeminiLiveTokenClient(
             val named = response.str("provider")
             if (named != null && named != provider.key) throw GeminiLiveTokenException(invalid)
             if (provider == DirectLiveProvider.Qwen && !QwenLiveAdapter.isValidCredential(url, token)) throw GeminiLiveTokenException(invalid)
+            val auth = response.str("auth")?.takeIf { it.isNotEmpty() }
+            val authMode = inferAuthMode(response, provider, token)
+            val headers = parseSafeHeaders(response["headers"] as? JsonObject)
             return GeminiLiveToken(
                 token = token,
                 model = model,
                 webSocketUrl = url,
                 voice = response.str("voice"),
                 provider = provider,
+                authMode = authMode,
+                auth = auth,
+                headers = headers,
             )
+        }
+
+        private fun inferAuthMode(
+            response: JsonObject,
+            provider: DirectLiveProvider,
+            token: String,
+        ): GeminiLiveAuthMode {
+            if (provider == DirectLiveProvider.Qwen) return GeminiLiveAuthMode.BearerHeader
+            if (response.bool("use_bearer_header") == true) return GeminiLiveAuthMode.BearerHeader
+            val authType = response.str("auth_type")?.trim()?.lowercase()
+            val tokenType = response.str("token_type")?.trim()?.lowercase()
+            val auth = response.str("auth")?.trim()?.lowercase()
+            if (authType in BEARER_AUTH_VALUES || tokenType in BEARER_AUTH_VALUES || auth in BEARER_AUTH_VALUES) {
+                return GeminiLiveAuthMode.BearerHeader
+            }
+            if (authType in API_KEY_QUERY_VALUES) return GeminiLiveAuthMode.ApiKeyQuery
+            // Standard Google OAuth 2.0 access tokens (`ya29.*`) authenticate in the upgrade header,
+            // never as an AI Studio ephemeral `access_token` query parameter.
+            if (token.startsWith("ya29.")) return GeminiLiveAuthMode.BearerHeader
+            return GeminiLiveAuthMode.AccessTokenQuery
+        }
+
+        private fun parseSafeHeaders(raw: JsonObject?): Map<String, String> {
+            if (raw == null || raw.isEmpty()) return emptyMap()
+            val out = linkedMapOf<String, String>()
+            for ((rawName, element) in raw) {
+                val name = rawName.trim()
+                val lower = name.lowercase()
+                if (name.isEmpty() || !HEADER_NAME_PATTERN.matches(name)) continue
+                if (lower in RESERVED_UPGRADE_HEADERS || lower.startsWith("sec-websocket-")) continue
+                val value = (element as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull?.trim() ?: continue
+                if (value.isEmpty() || '\r' in value || '\n' in value) continue
+                out[name] = value
+            }
+            return out
         }
 
         fun personality(response: JsonObject): String? {
