@@ -1,14 +1,14 @@
 package app.conduit.android.ui
 
-import app.conduit.android.data.tr
-import app.conduit.android.data.trf
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,28 +24,42 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.SwapVert
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.EditNote
+import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.FolderOff
+import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.SearchOff
+import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -55,30 +69,55 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import app.conduit.android.data.ProjectSort
-import app.conduit.android.proto.ProjectSessionLane
-import app.conduit.android.proto.SessionSummary
-import app.conduit.android.proto.ProjectSummary
+import app.conduit.android.data.tr
+import app.conduit.android.data.trf
 import app.conduit.android.net.runCatchingDashboard
+import app.conduit.android.proto.ProjectSessionLane
+import app.conduit.android.proto.ProjectSummary
+import app.conduit.android.proto.SessionSummary
+import app.conduit.android.ui.theme.AccentButtonStyle
+import app.conduit.android.ui.theme.ConduitAccentButton
+import app.conduit.android.ui.theme.ConduitAddButton
 import app.conduit.android.ui.theme.ConduitBackdrop
+import app.conduit.android.ui.theme.ConduitCapsuleIconButton
 import app.conduit.android.ui.theme.ConduitColors
+import app.conduit.android.ui.theme.ConduitControlCapsule
+import app.conduit.android.ui.theme.ConduitEmptyState
+import app.conduit.android.ui.theme.ConduitMotion
+import app.conduit.android.ui.theme.ConduitRadius
+import app.conduit.android.ui.theme.ConduitSettingsCard
+import app.conduit.android.ui.theme.ConduitSpacing
+import app.conduit.android.ui.theme.ConduitTopBar
+import app.conduit.android.ui.theme.ConduitUnreadDot
+import app.conduit.android.ui.theme.ConfirmationDialog
+import app.conduit.android.ui.theme.SettingsNoticeBanner
+import app.conduit.android.ui.theme.SettingsStatusPill
+import app.conduit.android.ui.theme.conduitPressable
+import app.conduit.android.ui.theme.conduitSoftEdgeFade
+import app.conduit.android.ui.theme.rememberReduceMotion
 import kotlinx.coroutines.launch
 
 /**
- * Projects: the list behind the Chats header's folder-grid button, with its
- * heading, unread dots and New Project (iOS `V2ChatsView.projectsList`,
- * V2ChatsView.swift:2820-2890 and 3760-3900), and a project's page
- * (V2ProjectPage.swift:13-671). Plan 2 task 2.7 slice B.
+ * Projects list and detail page using `ConduitTopBar`, `ConduitControlCapsule`,
+ * `ConduitAddButton`, `ConduitSettingsCard`, `ConduitEmptyState`, and `Icons.Rounded.*` while
+ * preserving search, sort, pull-to-refresh, `ProjectCreateSheet`, Rename, Delete, and thread lines.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -106,8 +145,6 @@ fun ProjectsScreen(
         opened = project
         pageLoading = true
         scope.launch {
-            // A failed read lands on the page's unavailable state (with Try
-            // Again), never a page stuck loading or blank (iOS V2ProjectPage).
             val result = runCatchingDashboard { viewModel.loadPage(project) }
             if (opened?.id == project.id) {
                 page = result.getOrElse { ProjectPageState(project = project, failed = true) }
@@ -149,6 +186,7 @@ fun ProjectsScreen(
         ConduitBackdrop {
             Column(modifier = Modifier.fillMaxSize()) {
                 ProjectsHeader(
+                    count = state.projects.size,
                     onBack = onBack,
                     onNewProject = { createOpen = true },
                     sort = state.sort,
@@ -158,14 +196,11 @@ fun ProjectsScreen(
                     ProjectSearchField(query = state.query, onQuery = viewModel::setQuery)
                 }
                 state.error?.let { message ->
-                    Text(
-                        text = tr(message),
-                        color = ConduitColors.Attention,
-                        fontSize = 13.sp,
+                    SettingsNoticeBanner(
+                        message = tr(message),
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { viewModel.dismissError() }
-                            .padding(horizontal = 16.dp, vertical = 6.dp),
+                            .padding(horizontal = ConduitSpacing.ScreenHorizontal, vertical = 4.dp)
+                            .clickable { viewModel.dismissError() },
                     )
                 }
                 PullToRefreshBox(
@@ -174,17 +209,49 @@ fun ProjectsScreen(
                     modifier = Modifier.fillMaxSize(),
                 ) {
                     when {
-                        state.loading && state.projects.isEmpty() ->
-                            EmptyState(tr("Loading projects…"))
-                        state.projects.isEmpty() && state.loadFailed -> ProjectsLoadFailure(
-                            onRetry = viewModel::refresh,
-                        )
-                        state.projects.isEmpty() -> NoProjects(onNewProject = { createOpen = true })
-                        // iOS "No Matching Projects" / "Try a different search."
-                        state.shown.isEmpty() -> NoMatchingProjects()
+                        state.loading && state.projects.isEmpty() -> {
+                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                CircularProgressIndicator(color = ConduitColors.Accent, strokeWidth = 2.dp)
+                            }
+                        }
+                        state.projects.isEmpty() && state.loadFailed -> {
+                            ConduitEmptyState(
+                                icon = Icons.Rounded.FolderOff,
+                                title = tr("Couldn’t Load Projects"),
+                                description = tr("Hermes didn’t answer. Pull down or try again."),
+                                actionLabel = tr("Try Again"),
+                                actionIcon = Icons.Rounded.Refresh,
+                                onAction = viewModel::refresh,
+                            )
+                        }
+                        state.projects.isEmpty() -> {
+                            ConduitEmptyState(
+                                icon = Icons.Rounded.FolderOpen,
+                                title = tr("No Projects"),
+                                description = tr("Projects you make here or in Hermes Desktop show here."),
+                                actionLabel = tr("New Project"),
+                                actionIcon = Icons.Rounded.Add,
+                                onAction = { createOpen = true },
+                            )
+                        }
+                        state.shown.isEmpty() -> {
+                            ConduitEmptyState(
+                                icon = Icons.Rounded.SearchOff,
+                                title = tr("No Matching Projects"),
+                                description = tr("Try a different search."),
+                            )
+                        }
                         else -> LazyColumn(
-                            modifier = Modifier.fillMaxSize(),
-                            contentPadding = PaddingValues(bottom = 24.dp),
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .conduitSoftEdgeFade(top = 8.dp, bottom = 16.dp),
+                            contentPadding = PaddingValues(
+                                start = ConduitSpacing.ScreenHorizontal,
+                                end = ConduitSpacing.ScreenHorizontal,
+                                top = 8.dp,
+                                bottom = 28.dp,
+                            ),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             items(items = state.shown, key = { it.listId }) { project ->
                                 ProjectRow(
@@ -215,13 +282,16 @@ fun ProjectsScreen(
         )
     }
     deleteProject?.let { project ->
-        DeleteProjectDialog(
-            title = project.title,
-            onDismiss = { deleteProject = null },
-            onDelete = {
+        ConfirmationDialog(
+            title = tr("Delete project?"),
+            message = trf("This removes %s from Hermes. Its folders, files and conversations are kept.", project.title),
+            confirmLabel = tr("Delete"),
+            isDestructive = true,
+            onConfirm = {
                 deleteProject = null
                 scope.launch { viewModel.deleteProject(project) }
             },
+            onDismiss = { deleteProject = null },
         )
     }
     renameSession?.let { session ->
@@ -262,93 +332,72 @@ fun ProjectsScreen(
 
 @Composable
 private fun ProjectsHeader(
+    count: Int,
     onBack: () -> Unit,
     onNewProject: () -> Unit,
     sort: ProjectSort,
     onSort: (ProjectSort) -> Unit,
 ) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .statusBarsPadding()
-            .padding(horizontal = 12.dp, vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        GlassCircleButton(contentDescription = tr("Back"), onClick = onBack) {
-            Icon(
-                ConduitIcons.ChevronBack,
-                contentDescription = null,
-                tint = ConduitColors.TextPrimary,
-                modifier = Modifier.size(18.dp),
-            )
-        }
-        Text(
-            text = tr("Projects"),
-            color = ConduitColors.TextPrimary,
-            fontSize = 22.sp,
-            fontWeight = FontWeight.Bold,
-            modifier = Modifier
-                .weight(1f)
-                .padding(start = 12.dp),
-        )
-        // The sort button (iOS `projectSortMenu`, V2ChatsView.swift:2997-3021): Recent or Name.
-        var sortOpen by remember { mutableStateOf(false) }
-        Box {
-            Box(
-                modifier = Modifier
-                    .size(36.dp)
-                    .clickable { sortOpen = true },
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    Icons.Filled.SwapVert,
-                    contentDescription = tr("Sort Projects"),
-                    tint = ConduitColors.TextSecondary,
-                    modifier = Modifier.size(20.dp),
-                )
-            }
-            DropdownMenu(expanded = sortOpen, onDismissRequest = { sortOpen = false }) {
-                ProjectSort.entries.forEach { option ->
-                    DropdownMenuItem(
-                        text = {
-                            Text(
-                                tr(option.title),
-                                fontWeight = if (option == sort) FontWeight.SemiBold else FontWeight.Normal,
-                            )
-                        },
+    val view = LocalView.current
+    var sortOpen by remember { mutableStateOf(false) }
+
+    ConduitTopBar(
+        title = tr("Projects"),
+        subtitle = if (count > 0) trf("%d projects", count) else null,
+        onBack = onBack,
+        actions = {
+            ConduitControlCapsule {
+                Box {
+                    ConduitCapsuleIconButton(
+                        icon = Icons.Rounded.SwapVert,
+                        contentDescription = tr("Sort Projects"),
                         onClick = {
-                            sortOpen = false
-                            onSort(option)
+                            Haptics.tap(view)
+                            sortOpen = true
                         },
                     )
+                    DropdownMenu(expanded = sortOpen, onDismissRequest = { sortOpen = false }) {
+                        ProjectSort.entries.forEach { option ->
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = tr(option.title),
+                                        fontWeight = if (option == sort) FontWeight.SemiBold else FontWeight.Normal,
+                                    )
+                                },
+                                trailingIcon = if (option == sort) {
+                                    {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Check,
+                                            contentDescription = null,
+                                            tint = ConduitColors.Accent,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    }
+                                } else {
+                                    null
+                                },
+                                onClick = {
+                                    sortOpen = false
+                                    onSort(option)
+                                },
+                            )
+                        }
+                    }
                 }
             }
-        }
-        Spacer(Modifier.width(4.dp))
-        // Bots Home's glass +, as the heading's New Project has it
-        // (V2ChatsView.swift:2894-2904).
-        Box(
-            modifier = Modifier
-                .size(36.dp)
-                .background(ConduitColors.Accent.copy(alpha = 0.12f), CircleShape)
-                .clickable(onClick = onNewProject),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                ConduitIcons.Add,
+            Spacer(Modifier.width(4.dp))
+            ConduitAddButton(
                 contentDescription = tr("New Project"),
-                tint = ConduitColors.Accent,
-                modifier = Modifier.size(16.dp),
+                onClick = {
+                    Haptics.tap(view)
+                    onNewProject()
+                },
             )
-        }
-    }
+        },
+    )
 }
 
-/**
- * One project: its tile, title, Discovered badge, path and conversation
- * count. Touch and hold renames or deletes it when Hermes lets it
- * (iOS `projectActionsMenu`, SidebarView.swift:730-748).
- */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ProjectRow(
@@ -360,127 +409,173 @@ private fun ProjectRow(
     onRename: () -> Unit,
     onDelete: () -> Unit,
 ) {
+    val reduceMotion = rememberReduceMotion()
+    val interactionSource = remember { MutableInteractionSource() }
     var menuOpen by remember { mutableStateOf(false) }
+    val shape = RoundedCornerShape(ConduitRadius.SettingsCard)
+
     Box {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .conduitPressable(interactionSource = interactionSource, reduceMotion = reduceMotion)
+                .clip(shape)
+                .background(ConduitColors.CardFill, shape)
+                .border(0.5.dp, ConduitColors.CardStroke, shape)
+                .combinedClickable(
+                    interactionSource = interactionSource,
+                    indication = ripple(bounded = true, color = ConduitColors.TextPrimary.copy(alpha = 0.08f)),
+                    onClick = onClick,
+                    onLongClick = { if (editable) menuOpen = true },
+                ),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box {
+                    ProjectTile(project = project, size = 44.dp)
+                    if (unread) {
+                        ConduitUnreadDot(
+                            size = 10.dp,
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(top = 1.dp, end = 1.dp),
+                        )
+                    }
+                }
+                Spacer(Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = tr(project.title),
+                            color = ConduitColors.TextPrimary,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        if (project.isAuto) {
+                            SettingsStatusPill(
+                                label = tr("Discovered"),
+                                color = ConduitColors.TextSecondary,
+                            )
+                        }
+                    }
+                    project.primaryPath?.takeIf { it.isNotBlank() }?.let { path ->
+                        Text(
+                            text = path,
+                            color = ConduitColors.TextSecondary,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontFamily = FontFamily.Monospace,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = project.sessionCount.toString(),
+                    color = ConduitColors.TextSecondary,
+                    style = MaterialTheme.typography.labelLarge.tabularNumbers(),
+                )
+                Spacer(Modifier.width(4.dp))
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                    contentDescription = null,
+                    tint = ConduitColors.TextTertiary,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+        }
+        DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+            DropdownMenuItem(
+                text = { Text(tr("Rename…")) },
+                leadingIcon = { Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                enabled = !busy,
+                onClick = { menuOpen = false; onRename() },
+            )
+            DropdownMenuItem(
+                text = { Text(tr("Delete"), color = ConduitColors.Destructive) },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Rounded.DeleteOutline,
+                        contentDescription = null,
+                        tint = ConduitColors.Destructive,
+                        modifier = Modifier.size(18.dp),
+                    )
+                },
+                enabled = !busy,
+                onClick = { menuOpen = false; onDelete() },
+            )
+        }
+    }
+}
+
+@Composable
+private fun ProjectSearchField(query: String, onQuery: (String) -> Unit) {
+    val shape = RoundedCornerShape(ConduitRadius.ControlCapsule)
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .combinedClickable(onClick = onClick, onLongClick = { if (editable) menuOpen = true })
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+            .padding(horizontal = ConduitSpacing.ScreenHorizontal, vertical = 6.dp)
+            .heightIn(min = 44.dp)
+            .clip(shape)
+            .background(ConduitColors.ComposerSurface, shape)
+            .border(1.dp, ConduitColors.ComposerStroke, shape)
+            .padding(horizontal = 14.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Box {
-            ProjectTile(project = project, size = 44.dp)
-            if (unread) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(top = 1.dp, end = 1.dp)
-                        .size(12.dp)
-                        .background(ConduitColors.Accent, CircleShape),
+        Icon(
+            imageVector = Icons.Rounded.Search,
+            contentDescription = null,
+            tint = ConduitColors.TextSecondary,
+            modifier = Modifier.size(18.dp),
+        )
+        Box(modifier = Modifier.weight(1f)) {
+            if (query.isEmpty()) {
+                Text(
+                    text = tr("Search projects"),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = ConduitColors.TextSecondary,
+                )
+            }
+            BasicTextField(
+                value = query,
+                onValueChange = onQuery,
+                singleLine = true,
+                textStyle = MaterialTheme.typography.bodyMedium.copy(color = ConduitColors.TextPrimary),
+                cursorBrush = SolidColor(ConduitColors.Accent),
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+        if (query.isNotEmpty()) {
+            Box(
+                modifier = Modifier
+                    .size(28.dp)
+                    .clip(CircleShape)
+                    .clickable(role = Role.Button) { onQuery("") }
+                    .semantics { contentDescription = tr("Clear search") },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Close,
+                    contentDescription = null,
+                    tint = ConduitColors.TextSecondary,
+                    modifier = Modifier.size(16.dp),
                 )
             }
         }
-        Spacer(Modifier.width(14.dp))
-        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = tr(project.title),
-                    color = ConduitColors.TextPrimary,
-                    fontSize = 17.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                if (project.isAuto) {
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        text = tr("Discovered"),
-                        color = ConduitColors.TextSecondary,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium,
-                        modifier = Modifier
-                            .border(1.dp, ConduitColors.overlay(0.18f), RoundedCornerShape(50))
-                            .padding(horizontal = 6.dp, vertical = 1.dp),
-                    )
-                }
-            }
-            project.primaryPath?.takeIf { it.isNotBlank() }?.let { path ->
-                Text(
-                    text = path,
-                    color = ConduitColors.TextPrimary.copy(alpha = 0.58f),
-                    fontSize = 13.sp,
-                    fontFamily = FontFamily.Monospace,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-        }
-        Spacer(Modifier.width(6.dp))
-        Text(
-            text = project.sessionCount.toString(),
-            color = ConduitColors.TextPrimary.copy(alpha = 0.45f),
-            fontSize = 15.sp,
-        )
-    }
-    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-        DropdownMenuItem(
-            text = { Text(tr("Rename…")) },
-            leadingIcon = { Icon(Icons.Filled.Edit, contentDescription = null) },
-            enabled = !busy,
-            onClick = { menuOpen = false; onRename() },
-        )
-        DropdownMenuItem(
-            text = { Text(tr("Delete"), color = DestructiveRed) },
-            leadingIcon = { Icon(Icons.Filled.Delete, contentDescription = null, tint = DestructiveRed) },
-            enabled = !busy,
-            onClick = { menuOpen = false; onDelete() },
-        )
-    }
     }
 }
 
-/** iOS's destructive red. */
-private val DestructiveRed = Color(0xFFFF453A)
-
-/** The search above the list (iOS `searchable`, "Search projects"). */
-@Composable
-private fun ProjectSearchField(query: String, onQuery: (String) -> Unit) {
-    OutlinedTextField(
-        value = query,
-        onValueChange = onQuery,
-        placeholder = { Text(tr("Search projects")) },
-        leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
-        singleLine = true,
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 4.dp),
-    )
-}
-
-/** A search with no match (iOS "No Matching Projects", "Try a different search."). */
-@Composable
-private fun NoMatchingProjects() {
-    Column(
-        modifier = Modifier.fillMaxSize().padding(32.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically),
-    ) {
-        Text(
-            text = tr("No Matching Projects"),
-            color = ConduitColors.TextPrimary,
-            fontSize = 17.sp,
-            fontWeight = FontWeight.SemiBold,
-        )
-        Text(
-            text = tr("Try a different search."),
-            color = ConduitColors.TextSecondary,
-            fontSize = 14.sp,
-        )
-    }
-}
-
-/** iOS `RenameSheet` for a project: "Rename project", placeholder "Project name". */
 @Composable
 private fun RenameProjectDialog(
     initialName: String,
@@ -493,58 +588,54 @@ private fun RenameProjectDialog(
     val changed = trimmed.isNotEmpty() && trimmed != initialName.trim()
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(tr("Rename project")) },
+        shape = RoundedCornerShape(24.dp),
+        containerColor = MaterialTheme.colorScheme.surface,
+        title = { Text(tr("Rename project"), style = MaterialTheme.typography.titleMedium) },
         text = {
             OutlinedTextField(
                 value = draft,
                 onValueChange = { draft = it },
                 placeholder = { Text(tr("Project name")) },
                 singleLine = true,
+                colors = editorFieldColors(),
                 modifier = Modifier.fillMaxWidth().focusRequester(focus),
             )
         },
         confirmButton = {
-            TextButton(enabled = changed, onClick = { onRename(trimmed) }) { Text(tr("Rename")) }
+            TextButton(enabled = changed, onClick = { onRename(trimmed) }) {
+                Text(tr("Rename"), color = if (changed) ConduitColors.Accent else ConduitColors.TextSecondary, fontWeight = FontWeight.SemiBold)
+            }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text(tr("Cancel")) } },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(tr("Cancel"), color = ConduitColors.TextSecondary) }
+        },
     )
     LaunchedEffect(Unit) { focus.requestFocus() }
 }
 
-/** iOS's "Delete project?" alert (SidebarView.swift:572-583). */
+/** A project's colored folder tile; Home gets a house (`Icons.Rounded.Home` / `Icons.Rounded.Folder`). */
 @Composable
-private fun DeleteProjectDialog(title: String, onDismiss: () -> Unit, onDelete: () -> Unit) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(tr("Delete project?")) },
-        text = { Text(trf("This removes %s from Hermes. Its folders, files and conversations are kept.", title)) },
-        confirmButton = { TextButton(onClick = onDelete) { Text(tr("Delete"), color = DestructiveRed) } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text(tr("Cancel")) } },
-    )
-}
-
-/** A project's colored folder tile; Home gets a house (iOS `V2ProjectTile`). */
-@Composable
-internal fun ProjectTile(project: ProjectSummary, size: androidx.compose.ui.unit.Dp) {
+internal fun ProjectTile(project: ProjectSummary, size: Dp) {
     val color = projectColor(project)
     val shape = RoundedCornerShape(size * 0.3f)
     Box(
         modifier = Modifier
             .size(size)
+            .clip(shape)
             .background(color.copy(alpha = 0.16f), shape)
-            .border(1.dp, color.copy(alpha = 0.35f), shape),
+            .border(1.dp, color.copy(alpha = 0.32f), shape),
         contentAlignment = Alignment.Center,
     ) {
         Icon(
-            if (project.isHome) ConduitIcons.House else ConduitIcons.Folder,
+            imageVector = if (project.isHome) Icons.Rounded.Home else Icons.Rounded.Folder,
             contentDescription = null,
             tint = color,
-            modifier = Modifier.size(size * 0.42f),
+            modifier = Modifier.size(size * 0.46f),
         )
     }
 }
 
-/** A project's colour: its own hex, else gold for Home and orange for a repo (iOS `V2ProjectTile.color`). */
+/** A project's colour: its own hex, else accent for Home and amber for a repo. */
 internal fun projectColor(project: ProjectSummary): Color {
     val hex = project.colorHex?.trim().orEmpty()
     if (hex.isNotEmpty()) parseHexColor(hex)?.let { return it }
@@ -562,59 +653,6 @@ private fun parseHexColor(value: String): Color? {
     return Color(argb.toInt())
 }
 
-@Composable
-private fun ProjectsLoadFailure(onRetry: () -> Unit) {
-    Column(
-        modifier = Modifier.fillMaxSize().padding(24.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
-    ) {
-        Text(
-            text = tr("Couldn’t Load Projects"),
-            color = ConduitColors.TextPrimary,
-            fontSize = 18.sp,
-            fontWeight = FontWeight.SemiBold,
-        )
-        Spacer(Modifier.height(6.dp))
-        Text(
-            text = tr("Hermes didn’t answer. Pull down or try again."),
-            color = ConduitColors.TextSecondary,
-            fontSize = 15.sp,
-        )
-        Spacer(Modifier.height(12.dp))
-        TextButton(onClick = onRetry) { Text(tr("Try Again")) }
-    }
-}
-
-@Composable
-private fun NoProjects(onNewProject: () -> Unit) {
-    Column(
-        modifier = Modifier.fillMaxSize().padding(24.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
-    ) {
-        Text(
-            text = tr("No Projects"),
-            color = ConduitColors.TextPrimary,
-            fontSize = 18.sp,
-            fontWeight = FontWeight.SemiBold,
-        )
-        Spacer(Modifier.height(6.dp))
-        Text(
-            text = tr("Projects you make here or in Hermes Desktop show here."),
-            color = ConduitColors.TextSecondary,
-            fontSize = 15.sp,
-        )
-        Spacer(Modifier.height(12.dp))
-        TextButton(onClick = onNewProject) { Text(tr("New Project")) }
-    }
-}
-
-/**
- * One project's page: header, the profile filter when two or more profiles
- * have chats here, and each lane as a collapsible folder row with its chats
- * on a thread line (`V2ProjectPage`, V2ProjectPage.swift:168-475).
- */
 @Composable
 private fun ProjectPageScreen(
     project: ProjectSummary,
@@ -634,102 +672,96 @@ private fun ProjectPageScreen(
     val shownFilter = profileFilter?.takeIf { filter -> mixed.any { it.equals(filter, ignoreCase = true) } }
     val lanes = page?.lanes(shownFilter).orEmpty()
     val allSessions = page?.parts.orEmpty().flatMap { it.lanes }.flatMap { it.sessions }
-    // New conversation starts in the project's folder; Home has none, so its chat is a plain
-    // one, and a folderless project offers none, since the chat wouldn't show in it
-    // (iOS `canStartConversation`, V2ProjectPage.swift:72-81).
     val hasFolder = !project.primaryPath.isNullOrBlank()
     val canStartConversation = hasFolder || project.isHome
-    // The profiles it can start in: the page's, then each other with this project.
     val newChatProfiles = (listOf(ownerProfile) + page?.parts.orEmpty().map { it.profile })
         .distinctBy { it.lowercase() }
     val newConversationLabel =
         if (!hasFolder && project.isHome) tr("New Chat") else trf("New conversation in %s", project.title)
+    val count = if (page != null) allSessions.size else project.sessionCount
 
     ConduitBackdrop {
         Column(modifier = Modifier.fillMaxSize()) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .statusBarsPadding()
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                GlassCircleButton(contentDescription = tr("Back"), onClick = onBack) {
-                    Icon(
-                        ConduitIcons.ChevronBack,
-                        contentDescription = null,
-                        tint = ConduitColors.TextPrimary,
-                        modifier = Modifier.size(18.dp),
-                    )
-                }
-                Text(
-                    text = page?.project?.title ?: project.title,
-                    color = ConduitColors.TextPrimary,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier
-                        .weight(1f)
-                        .padding(start = 12.dp, end = 12.dp),
-                )
-                if (canStartConversation) {
-                    NewConversationButton(
-                        label = newConversationLabel,
-                        profiles = newChatProfiles.takeIf { shownFilter == null && it.size > 1 }.orEmpty(),
-                        pageProfile = shownFilter ?: ownerProfile,
-                        onStart = onNewConversation,
-                        asText = false,
-                    )
-                }
-            }
+            ConduitTopBar(
+                title = page?.project?.title ?: project.title,
+                subtitle = trf("%s conversations", count),
+                onBack = onBack,
+                actions = if (canStartConversation) {
+                    {
+                        NewConversationButton(
+                            label = newConversationLabel,
+                            profiles = newChatProfiles.takeIf { shownFilter == null && it.size > 1 }.orEmpty(),
+                            pageProfile = shownFilter ?: ownerProfile,
+                            onStart = onNewConversation,
+                            asButton = false,
+                        )
+                    }
+                } else {
+                    null
+                },
+            )
+
             LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .conduitSoftEdgeFade(top = 8.dp, bottom = 16.dp),
+                contentPadding = PaddingValues(
+                    start = ConduitSpacing.ScreenHorizontal,
+                    end = ConduitSpacing.ScreenHorizontal,
+                    top = 6.dp,
+                    bottom = 28.dp,
+                ),
             ) {
-                item {
-                    Row(
-                        modifier = Modifier.padding(bottom = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+                item(key = "hero") {
+                    ConduitSettingsCard(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 12.dp),
                     ) {
-                        ProjectTile(project = project, size = 56.dp)
-                        Spacer(Modifier.width(16.dp))
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(3.dp),
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Text(
-                                text = page?.project?.title ?: project.title,
-                                color = ConduitColors.TextPrimary,
-                                fontSize = 22.sp,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            project.primaryPath?.takeIf { it.isNotBlank() }?.let { path ->
+                            ProjectTile(project = project, size = 56.dp)
+                            Spacer(Modifier.width(14.dp))
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(3.dp),
+                            ) {
                                 Text(
-                                    text = path,
-                                    color = ConduitColors.TextPrimary.copy(alpha = 0.58f),
-                                    fontSize = 13.sp,
-                                    fontFamily = FontFamily.Monospace,
-                                    maxLines = 1,
+                                    text = page?.project?.title ?: project.title,
+                                    color = ConduitColors.TextPrimary,
+                                    style = MaterialTheme.typography.titleLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 2,
                                     overflow = TextOverflow.Ellipsis,
                                 )
+                                project.primaryPath?.takeIf { it.isNotBlank() }?.let { path ->
+                                    Text(
+                                        text = path,
+                                        color = ConduitColors.TextSecondary,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontFamily = FontFamily.Monospace,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                Text(
+                                    text = trf("%s conversations", count),
+                                    color = ConduitColors.TextSecondary,
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
                             }
-                            val count = if (page != null) allSessions.size else project.sessionCount
-                            Text(
-                                text = trf("%s conversations", count),
-                                color = ConduitColors.TextSecondary,
-                                fontSize = 15.sp,
-                            )
                         }
                     }
                 }
+
                 if (mixed.isNotEmpty()) {
-                    item {
+                    item(key = "profiles") {
                         Row(
                             modifier = Modifier
-                                .padding(bottom = 8.dp)
+                                .padding(bottom = 10.dp)
                                 .horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
@@ -747,61 +779,49 @@ private fun ProjectPageScreen(
                         }
                     }
                 }
+
                 when {
-                    loading && page == null -> item {
+                    loading && page == null -> item(key = "loading") {
                         Box(
                             modifier = Modifier.fillMaxWidth().heightIn(min = 140.dp),
                             contentAlignment = Alignment.Center,
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
                                 CircularProgressIndicator(
-                                    modifier = Modifier.size(16.dp),
-                                    color = ConduitColors.TextSecondary,
-                                    strokeWidth = 1.5.dp,
+                                    modifier = Modifier.size(18.dp),
+                                    color = ConduitColors.Accent,
+                                    strokeWidth = 2.dp,
                                 )
-                                Text(tr("Loading conversations…"), color = ConduitColors.TextSecondary)
+                                Text(
+                                    text = tr("Loading conversations…"),
+                                    color = ConduitColors.TextSecondary,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                )
                             }
                         }
                     }
-                    (page == null || page.failed) && lanes.isEmpty() -> item {
-                        Column(
-                            modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            Text(
-                                text = tr("Conversations unavailable"),
-                                color = ConduitColors.TextPrimary,
-                                fontSize = 17.sp,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                            Text(
-                                text = tr("Couldn't load this project's conversations."),
-                                color = ConduitColors.TextSecondary,
-                                fontSize = 14.sp,
-                            )
-                            TextButton(onClick = onRetry) { Text(tr("Try Again")) }
-                        }
+                    (page == null || page.failed) && lanes.isEmpty() -> item(key = "failed") {
+                        ConduitEmptyState(
+                            icon = Icons.Rounded.FolderOff,
+                            title = tr("Conversations unavailable"),
+                            description = tr("Couldn't load this project's conversations."),
+                            actionLabel = tr("Try Again"),
+                            actionIcon = Icons.Rounded.Refresh,
+                            onAction = onRetry,
+                        )
                     }
-                    page != null && lanes.all { it.sessions.isEmpty() } -> item {
+                    page != null && lanes.all { it.sessions.isEmpty() } -> item(key = "empty") {
                         Column(
-                            modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp),
+                            modifier = Modifier.fillMaxWidth(),
                             horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            Text(
-                                text = tr("No Conversations"),
-                                color = ConduitColors.TextPrimary,
-                                fontSize = 17.sp,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                            Text(
-                                text = tr("This project does not have any conversations yet."),
-                                color = ConduitColors.TextSecondary,
-                                fontSize = 14.sp,
+                            ConduitEmptyState(
+                                icon = Icons.Rounded.FolderOpen,
+                                title = tr("No Conversations"),
+                                description = tr("This project does not have any conversations yet."),
                             )
                             if (canStartConversation) {
                                 NewConversationButton(
@@ -809,7 +829,7 @@ private fun ProjectPageScreen(
                                     profiles = newChatProfiles.takeIf { shownFilter == null && it.size > 1 }.orEmpty(),
                                     pageProfile = shownFilter ?: ownerProfile,
                                     onStart = onNewConversation,
-                                    asText = true,
+                                    asButton = true,
                                 )
                             }
                         }
@@ -842,31 +862,36 @@ private fun ProjectPageScreen(
                                 ) {
                                     Box(
                                         modifier = Modifier
-                                            .padding(start = 21.dp)
+                                            .padding(start = 18.dp, end = 6.dp)
                                             .fillMaxHeight()
                                             .width(1.5.dp)
                                             .background(ConduitColors.TextPrimary.copy(alpha = 0.16f)),
                                     )
                                     var rowMenu by remember { mutableStateOf(false) }
-                                    Box {
+                                    Box(modifier = Modifier.weight(1f)) {
                                         SessionRow(
                                             session = session,
                                             done = false,
                                             onClick = { onOpenChat(session.id, session.profile) },
                                             onLongClick = { rowMenu = true },
                                         )
-                                        // A chat's touch-and-hold Rename… and Delete on the page
-                                        // (iOS `V2ProjectPage` rows, onRename / onDelete).
                                         DropdownMenu(expanded = rowMenu, onDismissRequest = { rowMenu = false }) {
                                             DropdownMenuItem(
                                                 text = { Text(tr("Rename…")) },
-                                                leadingIcon = { Icon(Icons.Filled.Edit, contentDescription = null) },
+                                                leadingIcon = {
+                                                    Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(18.dp))
+                                                },
                                                 onClick = { rowMenu = false; onRenameSession(session) },
                                             )
                                             DropdownMenuItem(
-                                                text = { Text(tr("Delete"), color = DestructiveRed) },
+                                                text = { Text(tr("Delete"), color = ConduitColors.Destructive) },
                                                 leadingIcon = {
-                                                    Icon(Icons.Filled.Delete, contentDescription = null, tint = DestructiveRed)
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.DeleteOutline,
+                                                        contentDescription = null,
+                                                        tint = ConduitColors.Destructive,
+                                                        modifier = Modifier.size(18.dp),
+                                                    )
                                                 },
                                                 onClick = { rowMenu = false; onDeleteSession(session) },
                                             )
@@ -883,21 +908,18 @@ private fun ProjectPageScreen(
     }
 }
 
-/**
- * New conversation (iOS `newConversationButton`, V2ProjectPage.swift:540-570):
- * one tap starts it in the page's profile; with two or more profiles that
- * have this project, a menu asks which. [asText] is the empty page's button.
- */
 @Composable
 private fun NewConversationButton(
     label: String,
     profiles: List<String>,
     pageProfile: String,
     onStart: (String?) -> Unit,
-    asText: Boolean,
+    asButton: Boolean,
 ) {
+    val view = LocalView.current
     var menuOpen by remember { mutableStateOf(false) }
     val onClick: () -> Unit = {
+        Haptics.tap(view)
         if (profiles.size > 1) {
             menuOpen = true
         } else {
@@ -905,20 +927,20 @@ private fun NewConversationButton(
         }
     }
     Box {
-        if (asText) {
-            TextButton(onClick = onClick) { Text(tr("New conversation")) }
+        if (asButton) {
+            ConduitAccentButton(
+                label = tr("New conversation"),
+                icon = Icons.Rounded.Add,
+                style = AccentButtonStyle.PRIMARY,
+                onClick = onClick,
+            )
         } else {
-            Box(
-                modifier = Modifier
-                    .size(36.dp)
-                    .clickable(onClick = onClick),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    ConduitIcons.Compose,
+            ConduitControlCapsule {
+                ConduitCapsuleIconButton(
+                    icon = Icons.Rounded.EditNote,
                     contentDescription = label,
                     tint = ConduitColors.Accent,
-                    modifier = Modifier.size(20.dp),
+                    onClick = onClick,
                 )
             }
         }
@@ -940,33 +962,41 @@ private fun LaneHeader(
     collapsed: Boolean,
     onClick: () -> Unit,
 ) {
+    val reduceMotion = rememberReduceMotion()
+    val chevronRotation by animateFloatAsState(
+        targetValue = if (collapsed) -90f else 0f,
+        animationSpec = ConduitMotion.easeSpec(reduceMotion = reduceMotion),
+        label = "laneChevron",
+    )
+
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 40.dp)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp),
+            .heightIn(min = 42.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Icon(
-            ConduitIcons.ChevronRight,
+            imageVector = Icons.Rounded.KeyboardArrowDown,
             contentDescription = null,
             tint = ConduitColors.TextSecondary,
             modifier = Modifier
-                .size(11.dp)
-                .rotate(if (collapsed) 0f else 90f),
+                .size(18.dp)
+                .rotate(chevronRotation),
         )
         Icon(
-            ConduitIcons.Folder,
+            imageVector = Icons.Rounded.Folder,
             contentDescription = null,
             tint = projectColor(project),
-            modifier = Modifier.size(15.dp),
+            modifier = Modifier.size(16.dp),
         )
         Text(
             text = tr(lane.title),
             color = ConduitColors.TextPrimary,
-            fontSize = 15.sp,
+            style = MaterialTheme.typography.titleSmall,
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -974,23 +1004,23 @@ private fun LaneHeader(
         lanePath(lane, project)?.let { path ->
             Text(
                 text = path,
-                color = ConduitColors.TextPrimary.copy(alpha = 0.45f),
-                fontSize = 12.sp,
+                color = ConduitColors.TextSecondary,
+                style = MaterialTheme.typography.labelSmall,
                 fontFamily = FontFamily.Monospace,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false),
             )
         }
         Spacer(Modifier.weight(1f))
         Text(
             text = lane.sessions.size.toString(),
-            color = ConduitColors.TextSecondary,
-            fontSize = 13.sp,
+            color = ConduitColors.TextTertiary,
+            style = MaterialTheme.typography.labelMedium.tabularNumbers(),
         )
     }
 }
 
-/** The lane's folder relative to the project's when it sits inside it (iOS `lanePath`). */
 private fun lanePath(lane: ProjectSessionLane, project: ProjectSummary): String? {
     val raw = lane.path?.trim()?.takeIf { it.isNotEmpty() } ?: return null
     val root = project.primaryPath?.trim()?.takeIf { it.isNotEmpty() } ?: return raw
@@ -1000,27 +1030,29 @@ private fun lanePath(lane: ProjectSessionLane, project: ProjectSummary): String?
 
 @Composable
 private fun ProfileFilterChip(label: String, selected: Boolean, onClick: () -> Unit) {
+    val shape = CircleShape
     Box(
         modifier = Modifier
-            .heightIn(min = 32.dp)
+            .heightIn(min = 34.dp)
+            .clip(shape)
             .background(
-                if (selected) ConduitColors.Accent.copy(alpha = 0.16f) else Color.Transparent,
-                RoundedCornerShape(16.dp),
+                if (selected) ConduitColors.Accent.copy(alpha = 0.18f) else ConduitColors.CardFill,
+                shape,
             )
             .border(
-                1.dp,
-                if (selected) Color.Transparent else ConduitColors.overlay(0.14f),
-                RoundedCornerShape(16.dp),
+                width = 0.5.dp,
+                color = if (selected) ConduitColors.Accent.copy(alpha = 0.45f) else ConduitColors.CardStroke,
+                shape = shape,
             )
-            .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 4.dp),
+            .clickable(role = Role.Tab, onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 6.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             text = tr(label),
-            color = if (selected) ConduitColors.TextPrimary else ConduitColors.TextSecondary,
-            fontSize = 15.sp,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+            color = if (selected) ConduitColors.Accent else ConduitColors.TextSecondary,
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
             maxLines = 1,
         )
     }

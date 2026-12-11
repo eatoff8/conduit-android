@@ -198,4 +198,49 @@ class DashboardHttpTest {
             )
         }
     }
+
+    @Test
+    fun `http 429 on GET honors short Retry-After and succeeds on retry`() = runBlocking {
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(429)
+                .setHeader("Retry-After", "2")
+                .setBody("Too Many Requests"),
+        )
+        server.enqueue(MockResponse().setBody("""{"sessions":[]}"""))
+        val waited = mutableListOf<Long>()
+        val http = DashboardHttp(baseUrl(), AuthMode.Token("tok"), client, delayMs = { waited += it })
+
+        val answer = http.json("GET", "/api/profiles/sessions")
+
+        assertEquals(listOf(2_000L), waited)
+        assertTrue(answer.containsKey("sessions"))
+        assertEquals(2, server.requestCount)
+    }
+
+    @Test
+    fun `http 429 exceeding auto-retry surfaces retryAfterSeconds and allows recovery`() = runBlocking {
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(429)
+                .setHeader("Retry-After", "15")
+                .setBody("Too Many Requests"),
+        )
+        server.enqueue(MockResponse().setBody("""{"ok":true}"""))
+        val waited = mutableListOf<Long>()
+        val http = DashboardHttp(baseUrl(), AuthMode.Token("tok"), client, delayMs = { waited += it })
+
+        try {
+            http.json("GET", "/api/profiles/sessions")
+            fail("expected 429 refusal")
+        } catch (e: DashboardHttpException) {
+            assertEquals(429, e.status)
+            assertEquals(15L, e.retryAfterSeconds)
+            assertEquals("Hermes is busy right now. Try again in 15 seconds.", e.userMessage)
+        }
+        assertTrue(waited.isEmpty())
+
+        val recovered = http.json("GET", "/api/profiles/sessions")
+        assertTrue(recovered["ok"]!!.jsonPrimitive.boolean)
+    }
 }

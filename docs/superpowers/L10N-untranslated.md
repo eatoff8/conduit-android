@@ -41,6 +41,11 @@ Shown in English in every language until iOS has a translation to copy (port, do
 ### `push/NotificationE2E.kt`
 - HmacSHA256
 
+### `push/PushTransport.kt`
+- Firebase (FCM)
+- UnifiedPush
+- Direct Connection
+
 ### `ui/BotScreenView.kt`
 - ConduitBotScreen
 
@@ -50,14 +55,27 @@ Shown in English in every language until iOS has a translation to copy (port, do
 ### `ui/ConnectionSetupScreen.kt`
 - 1. Tailscale is installed on the Hermes machine.
 
+### `ui/PulseLookViews.kt`
+- EEEE, MMMM d, yyyy
+- EEE, MMM d
+
+### `ui/PulseScreen.kt`
+- thumbs up
+- thumbs down
+
 ### `ui/ScheduledJobsScreen.kt`
 - yyyy-MM-dd HH:mm
 
-### `ui/SettingsInfoScreens.kt`
-- Hermes Conduit
-
 ### `ui/VoiceSettingsScreen.kt`
 - MMM d, h:mm a
+
+### `ui/render/MarkdownSplitter.kt`
+- <!doctype html
+
+### `voice/AndroidDictationDriver.kt`
+- %s failed with error %s
+- no recognizer worked: Hermes takes the dictation
+- recognizer error %s
 
 ### `voice/PcmRecorder.kt`
 - MissingPermission
@@ -121,15 +139,17 @@ reach them. Wrap them where they are drawn (`Text(tr(item.title))`) or turn the 
 - Play
 - Desktop
 
-### `ui/MessageActions.kt`
-- Steer
-- Queue
-- Interrupt
+### `ui/SessionsScreen.kt`
+- Pinned
+- Needs you
 
 ### `ui/cards/ReviewCard.kt`
 - Phone
 - Tablet
 - Desktop
+
+### `ui/render/CodeHighlighter.kt`
+- None
 
 ### `ui/theme/Appearance.kt`
 - Dark
@@ -143,3 +163,11 @@ reach them. Wrap them where they are drawn (`Text(tr(item.title))`) or turn the 
 - Pink
 - Squircle
 - Circle
+
+### `ui/theme/BottomChrome.kt`
+- Bots
+- Chats
+- Tasks
+- Pulse
+- Artifacts
+- Settings

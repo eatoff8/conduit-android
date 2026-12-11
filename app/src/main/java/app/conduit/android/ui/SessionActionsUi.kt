@@ -42,7 +42,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.conduit.android.data.SessionManagement
@@ -65,9 +64,6 @@ sealed interface SessionAction {
     data object Archive : SessionAction
     data object Delete : SessionAction
 }
-
-/** iOS's destructive red. */
-private val Destructive = Color(0xFFFF453A)
 
 /**
  * A row's touch-and-hold menu, in iOS order: Rename…, Pin/Unpin, Reorder
@@ -113,8 +109,8 @@ fun SessionActionsMenu(
             onClick = { onDismiss(); onAction(SessionAction.Archive) },
         )
         DropdownMenuItem(
-            text = { Text(tr("Delete"), color = Destructive) },
-            leadingIcon = { Icon(Icons.Filled.Delete, contentDescription = null, tint = Destructive) },
+            text = { Text(tr("Delete"), color = ConduitColors.Destructive) },
+            leadingIcon = { Icon(Icons.Filled.Delete, contentDescription = null, tint = ConduitColors.Destructive) },
             onClick = { onDismiss(); onAction(SessionAction.Delete) },
         )
     }
@@ -210,7 +206,7 @@ fun DeleteSessionDialog(onDismiss: () -> Unit, onDelete: () -> Unit) {
         title = { Text(tr("Delete conversation?")) },
         text = { Text(tr("This permanently deletes the conversation and cannot be undone.")) },
         confirmButton = {
-            TextButton(onClick = onDelete) { Text(tr("Delete"), color = Destructive) }
+            TextButton(onClick = onDelete) { Text(tr("Delete"), color = ConduitColors.Destructive) }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text(tr("Cancel")) } },
     )

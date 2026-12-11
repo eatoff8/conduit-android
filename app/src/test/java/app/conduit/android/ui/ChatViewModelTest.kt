@@ -3,10 +3,16 @@ package app.conduit.android.ui
 import app.conduit.android.data.ChatIds
 import app.conduit.android.data.ChatState
 import app.conduit.android.data.Credentials
+import app.conduit.android.data.ModelConfirmRequired
+import app.conduit.android.data.ModelInfo
+import app.conduit.android.data.ProfileModelDefaults
+import app.conduit.android.data.ProviderInfo
 import app.conduit.android.net.AuthMode
 import app.conduit.android.net.RpcSocketClosedException
 import app.conduit.android.net.SocketState
 import app.conduit.android.proto.Approval
+import app.conduit.android.proto.BotProfile
+import app.conduit.android.proto.BotRosterSnapshot
 import app.conduit.android.proto.ChatMessage
 import app.conduit.android.proto.MessageReaction
 import app.conduit.android.proto.ReactionTarget
@@ -1170,5 +1176,134 @@ class ChatViewModelTest {
         assertEquals(listOf("send when connected"), HeldSends.all(stored).map { it.text })
         assertEquals("typing", vm.composer.value)
         assertTrue(conn.sendCalls.isEmpty())
+    }
+
+    // --- model picker (#5) and default bot display name (#7) ---
+
+    @Test
+    fun `loads model catalog and switches active model and reasoning immediately`() = runTest {
+        val conn = FakeConnection()
+        val anthropic = ProviderInfo(
+            name = "anthropic",
+            displayName = "Anthropic",
+            models = listOf(
+                ModelInfo("claude-sonnet-4", "Claude Sonnet 4", reasoningCapable = true),
+                ModelInfo("claude-opus-4", "Claude Opus 4", reasoningCapable = true),
+            ),
+            isCurrent = true,
+        )
+        conn.modelDefaultsResult = ProfileModelDefaults(
+            providers = listOf(anthropic),
+            model = "claude-sonnet-4",
+            provider = "anthropic",
+            reasoning = "medium",
+        )
+        conn.botRosterResult = BotRosterSnapshot(
+            bots = listOf(BotProfile(name = "default", isDefault = true, displayName = "photon", model = "claude-sonnet-4")),
+        )
+
+        val vm = ChatViewModel(conn, ids)
+        advanceUntilIdle()
+
+        assertEquals("claude-sonnet-4", vm.modelState.value.model)
+        assertEquals("anthropic", vm.modelState.value.provider)
+        assertEquals("medium", vm.modelState.value.reasoning)
+        assertEquals(1, vm.modelState.value.providers.size)
+
+        var dismissed = false
+        vm.selectModel(provider = "anthropic", model = "claude-opus-4", reasoning = "high") { dismissed = true }
+        advanceUntilIdle()
+
+        assertTrue(dismissed)
+        assertEquals(listOf(Triple("anthropic", "claude-opus-4", "high")), conn.setMainModelCalls)
+        assertEquals("claude-opus-4", vm.modelState.value.model)
+        assertEquals("high", vm.modelState.value.reasoning)
+        assertEquals("claude-opus-4", vm.botRoster.value.single().model)
+    }
+
+    @Test
+    fun `model switch requiring confirmation surfaces confirmPrompt without mutating active model`() = runTest {
+        val conn = FakeConnection()
+        conn.modelDefaultsResult = ProfileModelDefaults(
+            providers = listOf(
+                ProviderInfo(
+                    name = "anthropic",
+                    models = listOf(
+                        ModelInfo("claude-sonnet-4", null, true),
+                        ModelInfo("claude-opus-4", null, true),
+                    ),
+                    isCurrent = true,
+                ),
+            ),
+            model = "claude-sonnet-4",
+            provider = "anthropic",
+            reasoning = "medium",
+        )
+        conn.setMainModelError = ModelConfirmRequired("Opus costs more per token. Continue?")
+
+        val vm = ChatViewModel(conn, ids)
+        advanceUntilIdle()
+
+        var dismissed = false
+        vm.selectModel("anthropic", "claude-opus-4", "medium") { dismissed = true }
+        advanceUntilIdle()
+
+        assertFalse(dismissed)
+        assertEquals("claude-sonnet-4", vm.modelState.value.model)
+        assertEquals("Opus costs more per token. Continue?", vm.modelState.value.confirmPrompt?.message)
+
+        vm.dismissModelConfirm()
+        assertNull(vm.modelState.value.confirmPrompt)
+    }
+
+    @Test
+    fun `selectReasoning updates reasoning effort while keeping current provider and model`() = runTest {
+        val conn = FakeConnection()
+        conn.modelDefaultsResult = ProfileModelDefaults(
+            providers = listOf(ProviderInfo("openai", listOf(ModelInfo("gpt-5", null, true)), isCurrent = true)),
+            model = "gpt-5",
+            provider = "openai",
+            reasoning = "low",
+        )
+
+        val vm = ChatViewModel(conn, ids)
+        advanceUntilIdle()
+
+        vm.selectReasoning("xhigh")
+        advanceUntilIdle()
+
+        assertEquals(listOf(Triple("openai", "gpt-5", "xhigh")), conn.setMainModelCalls)
+        assertEquals("xhigh", vm.modelState.value.reasoning)
+        assertEquals("gpt-5", vm.modelState.value.model)
+    }
+
+    @Test
+    fun `resolvedAgentName and replyTo use custom default bot name photon`() = runTest {
+        val conn = FakeConnection()
+        conn.botRosterResult = BotRosterSnapshot(
+            bots = listOf(BotProfile(name = "default", isDefault = true, displayName = "photon")),
+        )
+
+        val vm = ChatViewModel(conn, ids)
+        advanceUntilIdle()
+
+        assertEquals("photon", vm.resolvedAgentName())
+        vm.replyTo("Here is your summary.")
+        assertEquals("photon", vm.replyReference.value?.authorName)
+    }
+
+    @Test
+    fun `modelProvidersIncludingCurrent adds missing provider or seeds empty provider models`() {
+        val added = modelProvidersIncludingCurrent(emptyList(), model = "gpt-5", provider = "openai")
+        assertEquals(1, added.size)
+        assertEquals("openai", added.single().name)
+        assertEquals(listOf("gpt-5"), added.single().models.map { it.id })
+
+        val seeded = modelProvidersIncludingCurrent(
+            listOf(ProviderInfo(name = "anthropic", models = emptyList())),
+            model = "claude-sonnet-4",
+            provider = "anthropic",
+        )
+        assertEquals(listOf("claude-sonnet-4"), seeded.single().models.map { it.id })
     }
 }

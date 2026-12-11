@@ -1,7 +1,5 @@
 package app.conduit.android.ui
 
-import app.conduit.android.data.tr
-import app.conduit.android.data.trf
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -9,6 +7,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -29,18 +28,29 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.CalendarMonth
-import androidx.compose.material.icons.outlined.Delete
-import androidx.compose.material.icons.outlined.History
-import androidx.compose.material.icons.outlined.Pause
-import androidx.compose.material.icons.outlined.PlayArrow
-import androidx.compose.material.icons.outlined.TextFields
-import androidx.compose.material3.AlertDialog
+import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.CalendarMonth
+import androidx.compose.material.icons.rounded.ChatBubbleOutline
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.FormatQuote
+import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.MoreHoriz
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.PushPin
+import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.TextFields
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
@@ -61,6 +71,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -80,16 +92,30 @@ import app.conduit.android.data.CronPins
 import app.conduit.android.data.CronRun
 import app.conduit.android.data.CronScheduleDraft
 import app.conduit.android.data.CronScheduleText
+import app.conduit.android.data.tr
+import app.conduit.android.data.trf
 import app.conduit.android.net.dashboardErrorMessage
+import app.conduit.android.ui.theme.AccentButtonStyle
+import app.conduit.android.ui.theme.ConduitAccentButton
+import app.conduit.android.ui.theme.ConduitCircleButton
 import app.conduit.android.ui.theme.ConduitColors
+import app.conduit.android.ui.theme.ConduitEmptyState
+import app.conduit.android.ui.theme.ConduitHairlineDivider
+import app.conduit.android.ui.theme.ConduitRadius
+import app.conduit.android.ui.theme.ConduitSectionHeader
+import app.conduit.android.ui.theme.ConduitSettingsCard
+import app.conduit.android.ui.theme.ConduitSpacing
+import app.conduit.android.ui.theme.ConfirmationDialog
+import app.conduit.android.ui.theme.LocalShellBottomChrome
+import app.conduit.android.ui.theme.SettingsNoticeBanner
+import app.conduit.android.ui.theme.SettingsSegmentedBar
+import app.conduit.android.ui.theme.SettingsStatusPill
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import java.io.IOException
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import java.time.format.DateTimeParseException
-
-private val ScheduledDestructive = Color(0xFFFF453A)
 
 /** The scheduled jobs' reads and writes, one write at a time (iOS `AppState+ScheduledJobs`). */
 internal class ScheduledController(
@@ -139,7 +165,6 @@ internal class ScheduledController(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            // One whole sentence per action, as iOS words them.
             val reason = describe(e)
             error = when (action) {
                 CronJobAction.PAUSE -> trf("Could not pause scheduled job: %s", reason)
@@ -159,7 +184,6 @@ internal class ScheduledController(
         return try {
             api.delete(job.id, profile)
             jobs = jobs.filterNot { it.id == job.id }
-            // A deleted job's pin goes with it (iOS V2ScheduledList's alert).
             CronPins.forget(context, profile, job.id)
             true
         } catch (e: CancellationException) {
@@ -176,8 +200,6 @@ internal class ScheduledController(
     suspend fun create(draft: CronJobDraft) {
         val api = api ?: throw IOException(tr("Connect to Hermes to check."))
         val body = draft.createBody() ?: return
-        // Both from the form as it was asked to save: the Advanced rows stay
-        // editable while Hermes answers (iOS CronJobEditorSheet.save).
         val followUp = draft.createFollowUpUpdates()
         val created = api.create(body, profile)
         if (created == null) {
@@ -185,14 +207,12 @@ internal class ScheduledController(
             return
         }
         jobs = (jobs.filterNot { it.id == created.id } + created).sortedBy { it.displayName.lowercase() }
-        // Hermes' create takes no monitor; the new job gets it as one edit.
         if (followUp != null) {
             try {
                 api.update(created.id, followUp, profile)?.let { replace(it) }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                // The job itself is saved; only its advanced settings aren't.
                 error = trf("The job is saved, but not its advanced settings: %s", describe(e))
             }
         }
@@ -274,68 +294,84 @@ internal class ScheduledController(
 }
 
 /**
- * The Tasks tab's Scheduled page, copied from iOS `V2ScheduledList`
- * (`Conduit/Views/V2/V2TasksView.swift`), `CronJobDetailSheet`
- * (`SidebarView.swift:2888-3039`) and `CronJobEditorSheet`: New job and From
- * a blueprint over the list, pinned jobs first, then each job's name,
- * schedule, next run and an on/off switch in one card, the list's footer; a
- * job's details as Settings cards with Pause or Resume, Run now, Edit and
- * Delete as glass buttons, then its prompt and run history; and an editor of
- * Name, Prompt, Schedule, Delivery and Advanced cards.
- *
- * Not ported yet: "Show runs in Chats", the notify and "let the bot act"
- * switches, the per-job Model page, and the profile-zone label on a
- * wall-clock schedule.
+ * The Tasks tab's Scheduled Jobs page, using `ConduitSettingsCard`,
+ * `ConduitSectionHeader`, `ConduitAccentButton`, `ConduitEmptyState`, and `Icons.Rounded.*`
+ * while preserving `CronAdvancedCard`, `CronBlueprintSheet`, `JobDetailSheet`, and inline Switch.
  */
 @Composable
-fun ScheduledJobsScreen(connection: ConduitConnection) {
+fun ScheduledJobsScreen(
+    connection: ConduitConnection,
+    createTrigger: Int = 0,
+    blueprintTrigger: Int = 0,
+    refreshTrigger: Int = 0,
+    onActiveCountChanged: ((Int) -> Unit)? = null,
+) {
     val context = LocalContext.current
     val api = remember(connection) { connection.cronApi() }
     val profile = remember(connection) { connection.savedCredentials()?.profile ?: "default" }
     val controller = remember(api, profile, context) { ScheduledController(api, profile, context) }
     val scope = rememberCoroutineScope()
     val pinKeys by CronPins.keys.collectAsStateWithLifecycle()
+    val bottomChrome = LocalShellBottomChrome.current
+
     var openJob by remember { mutableStateOf<CronJob?>(null) }
     var deleteTarget by remember { mutableStateOf<CronJob?>(null) }
     var editor by remember { mutableStateOf<EditorTarget?>(null) }
     var blueprintsOpen by remember { mutableStateOf(false) }
 
     LaunchedEffect(controller) { controller.load() }
+    LaunchedEffect(controller.jobs) {
+        onActiveCountChanged?.invoke(controller.jobs.count { it.isActive })
+    }
+    LaunchedEffect(createTrigger) {
+        if (createTrigger > 0 && api != null) editor = EditorTarget.Create
+    }
+    LaunchedEffect(blueprintTrigger) {
+        if (blueprintTrigger > 0 && api != null) blueprintsOpen = true
+    }
+    LaunchedEffect(refreshTrigger) {
+        if (refreshTrigger > 0) controller.load()
+    }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        controller.error?.let {
-            Row(
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    it,
-                    color = ScheduledDestructive,
-                    fontSize = 13.sp,
-                    lineHeight = 17.sp,
-                    modifier = Modifier.weight(1f),
-                )
-                TextButton(onClick = { scope.launch { controller.load() } }) { Text(tr("Try Again")) }
-            }
+        controller.error?.let { err ->
+            SettingsNoticeBanner(
+                message = err,
+                isError = true,
+                modifier = Modifier.padding(horizontal = ConduitSpacing.ScreenHorizontal, vertical = 4.dp),
+                trailing = {
+                    TextButton(onClick = { scope.launch { controller.load() } }) {
+                        Text(tr("Try Again"), color = ConduitColors.Accent, fontWeight = FontWeight.SemiBold)
+                    }
+                },
+            )
         }
         when {
-            !controller.loaded && controller.loading ->
+            !controller.loaded && controller.loading -> {
                 Box(Modifier.fillMaxWidth().height(140.dp), Alignment.Center) {
                     CircularProgressIndicator(color = ConduitColors.Accent, strokeWidth = 2.dp)
                 }
-            controller.jobs.isEmpty() -> EmptyScheduledJobs(
-                enabled = api != null,
-                onCreate = { editor = EditorTarget.Create },
-                onBlueprint = { blueprintsOpen = true },
-            )
+            }
+            controller.jobs.isEmpty() -> {
+                EmptyScheduledJobs(
+                    enabled = api != null,
+                    onCreate = { editor = EditorTarget.Create },
+                    onBlueprint = { blueprintsOpen = true },
+                )
+            }
             else -> {
                 val (pinned, others) = CronPinLogic.split(controller.jobs, pinKeys, profile)
                 LazyColumn(
-                    modifier = Modifier.navigationBarsPadding(),
-                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(
+                        start = ConduitSpacing.ScreenHorizontal,
+                        end = ConduitSpacing.ScreenHorizontal,
+                        top = 8.dp,
+                        bottom = if (bottomChrome > 0.dp) bottomChrome + 24.dp else 28.dp,
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    item {
+                    item(key = "create_buttons") {
                         CreateButtons(
                             enabled = api != null,
                             onCreate = { editor = EditorTarget.Create },
@@ -343,14 +379,23 @@ fun ScheduledJobsScreen(connection: ConduitConnection) {
                         )
                     }
                     if (pinned.isNotEmpty()) {
-                        item { JobSectionHeader(tr("Pinned")) }
-                        item {
+                        item(key = "header_pinned") {
+                            ConduitSectionHeader(
+                                title = tr("Pinned"),
+                                count = pinned.size,
+                                horizontalPadding = 2.dp,
+                            )
+                        }
+                        item(key = "cards_pinned") {
                             JobCards(
                                 jobs = pinned,
                                 pinnedIds = pinned.mapTo(HashSet()) { it.id },
                                 busy = controller.actingId != null,
                                 onOpen = { openJob = it },
                                 onTogglePin = { job -> CronPins.toggle(context, profile, job.id) },
+                                onRunNow = { job ->
+                                    scope.launch { controller.perform(CronJobAction.TRIGGER, job) }
+                                },
                                 onToggle = { job, on ->
                                     scope.launch {
                                         controller.perform(if (on) CronJobAction.RESUME else CronJobAction.PAUSE, job)
@@ -360,15 +405,25 @@ fun ScheduledJobsScreen(connection: ConduitConnection) {
                         }
                     }
                     if (others.isNotEmpty()) {
-                        // A "Jobs" header only when it separates the jobs from pins.
-                        if (pinned.isNotEmpty()) item { JobSectionHeader(tr("Jobs")) }
-                        item {
+                        if (pinned.isNotEmpty()) {
+                            item(key = "header_jobs") {
+                                ConduitSectionHeader(
+                                    title = tr("Jobs"),
+                                    count = others.size,
+                                    horizontalPadding = 2.dp,
+                                )
+                            }
+                        }
+                        item(key = "cards_others") {
                             JobCards(
                                 jobs = others,
                                 pinnedIds = emptySet(),
                                 busy = controller.actingId != null,
                                 onOpen = { openJob = it },
                                 onTogglePin = { job -> CronPins.toggle(context, profile, job.id) },
+                                onRunNow = { job ->
+                                    scope.launch { controller.perform(CronJobAction.TRIGGER, job) }
+                                },
                                 onToggle = { job, on ->
                                     scope.launch {
                                         controller.perform(if (on) CronJobAction.RESUME else CronJobAction.PAUSE, job)
@@ -377,13 +432,12 @@ fun ScheduledJobsScreen(connection: ConduitConnection) {
                             )
                         }
                     }
-                    item {
+                    item(key = "footer") {
                         Text(
-                            tr("Each run is saved as its own conversation. Chats lists them under the Scheduled filter. Ask Hermes to add or change a schedule."),
+                            text = tr("Each run is saved as its own conversation. Chats lists them under the Scheduled filter. Ask Hermes to add or change a schedule."),
                             color = ConduitColors.TextSecondary,
-                            fontSize = 13.sp,
-                            lineHeight = 17.sp,
-                            modifier = Modifier.padding(top = 6.dp),
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.padding(top = 4.dp, start = 2.dp, end = 2.dp),
                         )
                     }
                 }
@@ -392,7 +446,6 @@ fun ScheduledJobsScreen(connection: ConduitConnection) {
     }
 
     openJob?.let { shown ->
-        // The list's copy, so a pause or an edit shows in the open sheet.
         val job = controller.jobs.firstOrNull { it.id == shown.id } ?: shown
         JobDetailSheet(
             controller = controller,
@@ -403,17 +456,16 @@ fun ScheduledJobsScreen(connection: ConduitConnection) {
         )
     }
     deleteTarget?.let { job ->
-        AlertDialog(
-            onDismissRequest = { deleteTarget = null },
-            title = { Text(tr("Delete scheduled job?")) },
-            text = { Text(trf("This removes %s from Hermes, so it won't run again. Chats from its past runs are kept.", job.displayName)) },
-            confirmButton = {
-                TextButton(onClick = {
-                    deleteTarget = null
-                    scope.launch { if (controller.delete(job)) openJob = null }
-                }) { Text(tr("Delete"), color = ScheduledDestructive) }
+        ConfirmationDialog(
+            title = tr("Delete scheduled job?"),
+            message = trf("This removes %s from Hermes, so it won't run again. Chats from its past runs are kept.", job.displayName),
+            confirmLabel = tr("Delete"),
+            isDestructive = true,
+            onConfirm = {
+                deleteTarget = null
+                scope.launch { if (controller.delete(job)) openJob = null }
             },
-            dismissButton = { TextButton(onClick = { deleteTarget = null }) { Text(tr("Cancel")) } },
+            onDismiss = { deleteTarget = null },
         )
     }
     editor?.let { target ->
@@ -446,9 +498,8 @@ private fun nextRunLine(job: CronJob): String {
 }
 
 /**
- * A Settings card, as iOS `ConduitSettingsSection` (`AuxiliaryViews.swift:5356`):
- * a small glyph and its name over a quiet rounded card, the same shape
- * `PairingSection` and [ProfileSettingsScreen] draw.
+ * A Settings card backed by [ConduitSettingsCard], shared with [CronBlueprintSheet] and
+ * [CronAdvancedCard].
  */
 @Composable
 internal fun ScheduledSection(
@@ -460,43 +511,42 @@ internal fun ScheduledSection(
     Column {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.padding(horizontal = 16.dp),
+            modifier = Modifier.padding(horizontal = 4.dp),
         ) {
-            Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(12.dp))
+            Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(14.dp))
             Spacer(Modifier.width(6.dp))
             Text(
                 text = tr(title),
                 color = ConduitColors.TextSecondary,
-                fontSize = 13.sp,
-                lineHeight = 16.sp,
+                style = MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
         }
         Spacer(Modifier.height(8.dp))
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(ConduitColors.overlay(0.05f), RoundedCornerShape(20.dp))
-                .border(0.5.dp, ConduitColors.overlay(0.07f), RoundedCornerShape(20.dp))
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
-            content = content,
-        )
+        ConduitSettingsCard(
+            modifier = Modifier.fillMaxWidth(),
+            cornerRadius = ConduitRadius.SettingsCard,
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+                content = content,
+            )
+        }
     }
 }
 
-/** iOS `SettingsMetricRow`: a name on the left, what it is on the right. */
 @Composable
 private fun MetricLine(label: String, value: String, valueColor: Color = ConduitColors.TextPrimary) {
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(tr(label), color = ConduitColors.TextSecondary, fontSize = 15.sp)
+        Text(tr(label), color = ConduitColors.TextSecondary, style = MaterialTheme.typography.bodyMedium)
         Spacer(Modifier.width(16.dp))
         Text(
             text = value,
             color = valueColor,
-            fontSize = 15.sp,
+            style = MaterialTheme.typography.bodyMedium,
             fontWeight = FontWeight.Medium,
             textAlign = TextAlign.End,
             modifier = Modifier.weight(1f),
@@ -504,180 +554,58 @@ private fun MetricLine(label: String, value: String, valueColor: Color = Conduit
     }
 }
 
-/**
- * iOS `conduitGlassControl` (Theme.swift:830): a full-width glass button with
- * a glyph and its name. A plain one is a quiet overlay, a tinted one washes
- * its tint, and a prominent one is the accent itself with a dark label.
- */
-@Composable
-private fun GlassAction(
-    text: String,
-    icon: ImageVector,
-    modifier: Modifier = Modifier,
-    tint: Color? = null,
-    prominent: Boolean = false,
-    labelColor: Color? = null,
-    enabled: Boolean = true,
-    onClick: () -> Unit,
-) {
-    val shape = RoundedCornerShape(16.dp)
-    val fill = when {
-        prominent -> ConduitColors.Accent.copy(alpha = if (enabled) 0.92f else 0.40f)
-        tint != null -> tint.copy(alpha = if (enabled) 0.16f else 0.07f)
-        else -> ConduitColors.overlay(if (enabled) 0.06f else 0.03f)
-    }
-    val content = when {
-        !enabled -> ConduitColors.TextSecondary
-        prominent -> ConduitColors.Background
-        else -> labelColor ?: ConduitColors.Accent
-    }
-    Row(
-        horizontalArrangement = Arrangement.Center,
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = modifier
-            .fillMaxWidth()
-            .heightIn(min = 48.dp)
-            .clip(shape)
-            .background(fill)
-            .border(0.5.dp, ConduitColors.overlay(0.10f), shape)
-            .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 12.dp),
-    ) {
-        Icon(icon, contentDescription = null, tint = content, modifier = Modifier.size(16.dp))
-        Spacer(Modifier.width(8.dp))
-        Text(
-            text = text,
-            color = content,
-            fontSize = 15.sp,
-            lineHeight = 19.sp,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-    }
-}
-
-/** iOS `.settingsPrimary` (AuxiliaryViews.swift:5608): an accent capsule with a glyph. */
-@Composable
-private fun NewJobButton(enabled: Boolean, onCreate: () -> Unit) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier
-            .heightIn(min = 38.dp)
-            .clip(CircleShape)
-            .background(if (enabled) ConduitColors.Accent else ConduitColors.Accent.copy(alpha = 0.45f))
-            .clickable(enabled = enabled, onClick = onCreate)
-            .padding(horizontal = 16.dp, vertical = 10.dp),
-    ) {
-        Icon(
-            ConduitIcons.Add,
-            contentDescription = null,
-            tint = ConduitColors.Background,
-            modifier = Modifier.size(14.dp),
-        )
-        Spacer(Modifier.width(6.dp))
-        Text(
-            text = tr("New job"),
-            color = ConduitColors.Background,
-            fontSize = 15.sp,
-            fontWeight = FontWeight.SemiBold,
-        )
-    }
-}
-
-/** iOS `.settings`: a quiet capsule with a glyph, beside New job. */
-@Composable
-private fun BlueprintButton(enabled: Boolean, onBlueprint: () -> Unit) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier
-            .heightIn(min = 38.dp)
-            .clip(CircleShape)
-            .background(ConduitColors.overlay(if (enabled) 0.07f else 0.03f))
-            .border(0.5.dp, ConduitColors.overlay(0.10f), CircleShape)
-            .clickable(enabled = enabled, onClick = onBlueprint)
-            .padding(horizontal = 16.dp, vertical = 10.dp),
-    ) {
-        Icon(
-            ConduitIcons.Grid,
-            contentDescription = null,
-            tint = if (enabled) ConduitColors.Accent else ConduitColors.TextSecondary,
-            modifier = Modifier.size(14.dp),
-        )
-        Spacer(Modifier.width(6.dp))
-        Text(
-            text = tr("From a blueprint"),
-            color = if (enabled) ConduitColors.Accent else ConduitColors.TextSecondary,
-            fontSize = 15.sp,
-            fontWeight = FontWeight.SemiBold,
-        )
-    }
-}
-
-/** New job and From a blueprint, over the list or in its empty state (iOS `createButtons`). */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun CreateButtons(enabled: Boolean, onCreate: () -> Unit, onBlueprint: () -> Unit) {
     FlowRow(
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        NewJobButton(enabled = enabled, onCreate = onCreate)
-        BlueprintButton(enabled = enabled, onBlueprint = onBlueprint)
+        ConduitAccentButton(
+            label = tr("New job"),
+            icon = Icons.Rounded.Add,
+            style = AccentButtonStyle.PRIMARY,
+            enabled = enabled,
+            onClick = onCreate,
+        )
+        ConduitAccentButton(
+            label = tr("From a blueprint"),
+            icon = Icons.Rounded.AutoAwesome,
+            style = AccentButtonStyle.TONAL,
+            enabled = enabled,
+            onClick = onBlueprint,
+        )
     }
 }
 
-/** The list's section name, as iOS draws Pinned and Jobs (a footnote, not shouty). */
-@Composable
-private fun JobSectionHeader(title: String) {
-    Text(
-        text = title,
-        color = ConduitColors.TextSecondary,
-        fontSize = 13.sp,
-        lineHeight = 16.sp,
-        fontWeight = FontWeight.SemiBold,
-        modifier = Modifier.padding(horizontal = 16.dp),
-    )
-}
-
-/** iOS `ContentUnavailableView`: the clock, what is missing, and the two ways to start one. */
 @Composable
 private fun EmptyScheduledJobs(enabled: Boolean, onCreate: () -> Unit, onBlueprint: () -> Unit) {
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 24.dp),
+            .verticalScroll(rememberScrollState()),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Spacer(Modifier.height(60.dp))
-        Icon(
-            ConduitIcons.Clock,
-            contentDescription = null,
-            tint = ConduitColors.TextSecondary,
-            modifier = Modifier.size(44.dp),
+        ConduitEmptyState(
+            icon = Icons.Rounded.Schedule,
+            title = tr("No Scheduled Jobs"),
+            description = tr("Scheduled jobs from Hermes appear here."),
+            actionLabel = if (enabled) tr("New job") else null,
+            actionIcon = Icons.Rounded.Add,
+            onAction = if (enabled) onCreate else null,
         )
-        Spacer(Modifier.height(10.dp))
-        Text(
-            text = tr("No Scheduled Jobs"),
-            color = ConduitColors.TextPrimary,
-            fontSize = 17.sp,
-            fontWeight = FontWeight.SemiBold,
-            textAlign = TextAlign.Center,
-        )
-        Spacer(Modifier.height(4.dp))
-        Text(
-            text = tr("Scheduled jobs from Hermes appear here."),
-            color = ConduitColors.TextSecondary,
-            fontSize = 13.sp,
-            lineHeight = 17.sp,
-            textAlign = TextAlign.Center,
-        )
-        Spacer(Modifier.height(16.dp))
-        CreateButtons(enabled = enabled, onCreate = onCreate, onBlueprint = onBlueprint)
+        if (enabled) {
+            ConduitAccentButton(
+                label = tr("From a blueprint"),
+                icon = Icons.Rounded.AutoAwesome,
+                style = AccentButtonStyle.TONAL,
+                onClick = onBlueprint,
+            )
+            Spacer(Modifier.height(24.dp))
+        }
     }
 }
 
-/** The jobs in one rounded group, as iOS's inset-grouped Section holds them. */
 @Composable
 private fun JobCards(
     jobs: List<CronJob>,
@@ -685,39 +613,32 @@ private fun JobCards(
     busy: Boolean,
     onOpen: (CronJob) -> Unit,
     onTogglePin: (CronJob) -> Unit,
+    onRunNow: (CronJob) -> Unit,
     onToggle: (CronJob, Boolean) -> Unit,
 ) {
-    val shape = RoundedCornerShape(20.dp)
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(shape)
-            .background(ConduitColors.overlay(0.05f), shape)
-            .border(0.5.dp, ConduitColors.overlay(0.07f), shape),
+    ConduitSettingsCard(
+        modifier = Modifier.fillMaxWidth(),
+        cornerRadius = ConduitRadius.SettingsCard,
     ) {
-        jobs.forEachIndexed { index, job ->
-            if (index > 0) {
-                Box(
-                    modifier = Modifier
-                        .padding(start = 14.dp)
-                        .fillMaxWidth()
-                        .height(0.5.dp)
-                        .background(ConduitColors.overlay(0.07f)),
+        Column(modifier = Modifier.fillMaxWidth()) {
+            jobs.forEachIndexed { index, job ->
+                if (index > 0) {
+                    ConduitHairlineDivider(insetStart = 14.dp, insetEnd = 14.dp)
+                }
+                JobRow(
+                    job = job,
+                    pinned = job.id in pinnedIds,
+                    busy = busy,
+                    onOpen = { onOpen(job) },
+                    onTogglePin = { onTogglePin(job) },
+                    onRunNow = { onRunNow(job) },
+                    onToggle = { on -> onToggle(job, on) },
                 )
             }
-            JobRow(
-                job = job,
-                pinned = job.id in pinnedIds,
-                busy = busy,
-                onOpen = { onOpen(job) },
-                onTogglePin = { onTogglePin(job) },
-                onToggle = { on -> onToggle(job, on) },
-            )
         }
     }
 }
 
-/** iOS `V2ScheduledList`'s row: the name (a pin when pinned), its schedule and next run, and a switch. */
 @Composable
 private fun JobRow(
     job: CronJob,
@@ -725,57 +646,72 @@ private fun JobRow(
     busy: Boolean,
     onOpen: () -> Unit,
     onTogglePin: () -> Unit,
+    onRunNow: () -> Unit,
     onToggle: (Boolean) -> Unit,
 ) {
+    val view = LocalView.current
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onOpen)
+            .clickable(role = Role.Button, onClick = onOpen)
             .padding(start = 14.dp, end = 6.dp, top = 12.dp, bottom = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (pinned) {
                     Icon(
-                        ConduitIcons.Pin,
+                        imageVector = Icons.Rounded.PushPin,
                         contentDescription = tr("Pinned"),
                         tint = ConduitColors.Accent,
-                        modifier = Modifier.size(11.dp),
+                        modifier = Modifier.size(13.dp),
                     )
                 }
                 Text(
-                    tr(job.displayName),
+                    text = job.displayName,
                     color = ConduitColors.TextPrimary,
-                    fontSize = 16.sp,
-                    lineHeight = 21.sp,
+                    style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
                 )
+                if (job.isFinished || !job.enabled) {
+                    SettingsStatusPill(
+                        label = job.statusLabel,
+                        color = if (job.isFinished) ConduitColors.TextSecondary else ConduitColors.Attention,
+                    )
+                }
             }
             Text(
-                CronScheduleText.describe(job) ?: tr("No schedule"),
+                text = CronScheduleText.describe(job) ?: tr("No schedule"),
                 color = ConduitColors.TextSecondary,
-                fontSize = 15.sp,
-                lineHeight = 20.sp,
+                style = MaterialTheme.typography.bodySmall,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            val nextColor = if (job.isActive) ConduitColors.Scheduled else ConduitColors.TextPrimary.copy(alpha = 0.45f)
+            val nextColor = if (job.isActive) ConduitColors.Scheduled else ConduitColors.TextTertiary
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                 Icon(
-                    ConduitIcons.Clock,
+                    imageVector = Icons.Rounded.Schedule,
                     contentDescription = null,
                     tint = nextColor,
-                    modifier = Modifier.size(12.dp),
+                    modifier = Modifier.size(13.dp),
                 )
                 Text(
                     text = nextRunLine(job),
                     color = nextColor,
-                    fontSize = 13.sp,
-                    lineHeight = 16.sp,
+                    style = MaterialTheme.typography.labelSmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            job.lastError?.takeIf { it.isNotBlank() }?.let { err ->
+                Text(
+                    text = err,
+                    color = ConduitColors.Destructive,
+                    style = MaterialTheme.typography.labelSmall,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -785,44 +721,70 @@ private fun JobRow(
             Switch(
                 checked = job.enabled,
                 enabled = !busy,
-                onCheckedChange = onToggle,
+                onCheckedChange = {
+                    Haptics.tap(view)
+                    onToggle(it)
+                },
                 colors = accentSwitchColors(),
             )
         }
-        // iOS's context menu's Pin/Unpin: touch and hold there, the row's
-        // menu here, since a Compose row has no swipe actions.
-        JobRowMenu(pinned = pinned, onTogglePin = onTogglePin)
+        JobRowMenu(
+            pinned = pinned,
+            enabled = !busy,
+            onTogglePin = onTogglePin,
+            onRunNow = onRunNow,
+        )
     }
 }
 
-/** A job row's ⋯ menu: Pin, or Unpin (iOS `V2ScheduledList.actions`' first entry). */
 @Composable
-private fun JobRowMenu(pinned: Boolean, onTogglePin: () -> Unit) {
+private fun JobRowMenu(
+    pinned: Boolean,
+    enabled: Boolean,
+    onTogglePin: () -> Unit,
+    onRunNow: () -> Unit,
+) {
     var open by remember { mutableStateOf(false) }
     Box {
         Box(
             modifier = Modifier
                 .size(38.dp)
                 .clip(CircleShape)
-                .clickable { open = true },
+                .clickable(role = Role.Button) { open = true },
             contentAlignment = Alignment.Center,
         ) {
             Icon(
-                ConduitIcons.Ellipsis,
+                imageVector = Icons.Rounded.MoreHoriz,
                 contentDescription = tr("More"),
                 tint = ConduitColors.TextSecondary,
-                modifier = Modifier.size(16.dp),
+                modifier = Modifier.size(20.dp),
             )
         }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             DropdownMenuItem(
+                text = { Text(tr("Run now"), color = ConduitColors.TextPrimary) },
+                enabled = enabled,
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Rounded.PlayArrow,
+                        contentDescription = null,
+                        tint = ConduitColors.Accent,
+                        modifier = Modifier.size(18.dp),
+                    )
+                },
+                onClick = {
+                    open = false
+                    onRunNow()
+                },
+            )
+            DropdownMenuItem(
                 text = { Text(if (pinned) tr("Unpin") else tr("Pin"), color = ConduitColors.TextPrimary) },
                 leadingIcon = {
                     Icon(
-                        ConduitIcons.Pin,
+                        imageVector = Icons.Rounded.PushPin,
                         contentDescription = null,
                         tint = ConduitColors.Accent,
-                        modifier = Modifier.size(16.dp),
+                        modifier = Modifier.size(18.dp),
                     )
                 },
                 onClick = {
@@ -834,49 +796,38 @@ private fun JobRowMenu(pinned: Boolean, onTogglePin: () -> Unit) {
     }
 }
 
-/** A sheet's title bar, as iOS `ConduitSheetHeader`: the name centered, a glass close. */
+/** Sheet title bar shared with [CronBlueprintSheet] and [CronAdvancedCard]. */
 @Composable
 internal fun SheetHeader(title: String, onClose: () -> Unit) {
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 8.dp),
+            .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 10.dp),
     ) {
         Text(
             text = tr(title),
             color = ConduitColors.TextPrimary,
-            fontSize = 17.sp,
-            lineHeight = 22.sp,
+            style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.SemiBold,
             textAlign = TextAlign.Center,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.align(Alignment.Center).padding(horizontal = 52.dp),
         )
-        val shape = RoundedCornerShape(18.dp)
-        Box(
-            modifier = Modifier
-                .align(Alignment.CenterEnd)
-                .size(44.dp)
-                .clip(shape)
-                .background(ConduitColors.overlay(0.06f))
-                .border(0.5.dp, ConduitColors.overlay(0.10f), shape)
-                .clickable(onClick = onClose),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                ConduitIcons.Xmark,
-                contentDescription = trf("Close %s", title),
-                tint = ConduitColors.TextPrimary,
-                modifier = Modifier.size(15.dp),
-            )
-        }
+        ConduitCircleButton(
+            icon = Icons.Rounded.Close,
+            contentDescription = trf("Close %s", title),
+            onClick = onClose,
+            size = 40.dp,
+            iconSize = 18.dp,
+            modifier = Modifier.align(Alignment.CenterEnd),
+        )
     }
 }
 
 @Composable
 internal fun SectionFootnote(text: String) {
-    Text(text, color = ConduitColors.TextSecondary, fontSize = 13.sp, lineHeight = 17.sp)
+    Text(text, color = ConduitColors.TextSecondary, style = MaterialTheme.typography.bodySmall)
 }
 
 private fun runTime(raw: String?): String {
@@ -885,12 +836,6 @@ private fun runTime(raw: String?): String {
     return CronScheduleText.absoluteDateText(date)
 }
 
-/**
- * A job's details (iOS `CronJobDetailSheet`): its name over the Settings card
- * of Status, Schedule, Next run, Last run, Delivery and Model; Pause or Resume
- * and Run now side by side, then Edit job and Delete job; the prompt, which
- * can be selected and copied, and the run history.
- */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun JobDetailSheet(
@@ -919,7 +864,7 @@ private fun JobDetailSheet(
                     .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
-                ScheduledSection(job.displayName, ConduitIcons.Clock, ConduitColors.Accent) {
+                ScheduledSection(job.displayName, Icons.Rounded.Schedule, ConduitColors.Accent) {
                     MetricLine(tr("Status"), job.statusLabel)
                     MetricLine(tr("Schedule"), CronScheduleText.describe(job) ?: "—")
                     MetricLine(tr("Next run"), if (job.isFinished) "—" else runTime(job.nextRunAt))
@@ -931,15 +876,14 @@ private fun JobDetailSheet(
                     }
                 }
                 job.lastError?.takeIf { it.isNotBlank() }?.let {
-                    Text(it, color = ScheduledDestructive, fontSize = 13.sp, lineHeight = 17.sp)
+                    SettingsNoticeBanner(message = it, isError = true)
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    // A finished one-shot job has nothing left to pause or resume.
                     if (!job.isFinished) {
-                        GlassAction(
-                            text = if (job.enabled) tr("Pause") else tr("Resume"),
-                            icon = if (job.enabled) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
-                            tint = ConduitColors.Attention,
+                        ConduitAccentButton(
+                            label = if (job.enabled) tr("Pause") else tr("Resume"),
+                            icon = if (job.enabled) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                            style = AccentButtonStyle.TONAL,
                             enabled = !acting,
                             modifier = Modifier.weight(1f),
                             onClick = {
@@ -952,10 +896,10 @@ private fun JobDetailSheet(
                             },
                         )
                     }
-                    GlassAction(
-                        text = if (working) tr("Working…") else tr("Run now"),
-                        icon = Icons.Outlined.PlayArrow,
-                        prominent = true,
+                    ConduitAccentButton(
+                        label = if (working) tr("Working…") else tr("Run now"),
+                        icon = Icons.Rounded.PlayArrow,
+                        style = AccentButtonStyle.PRIMARY,
                         enabled = !acting,
                         modifier = Modifier.weight(1f),
                         onClick = {
@@ -965,70 +909,77 @@ private fun JobDetailSheet(
                         },
                     )
                 }
-                GlassAction(tr("Edit job"), ConduitIcons.Pencil, onClick = onEdit)
-                GlassAction(
-                    text = tr("Delete job"),
-                    icon = Icons.Outlined.Delete,
-                    tint = ScheduledDestructive,
-                    labelColor = ScheduledDestructive,
-                    enabled = !acting,
-                    onClick = onDelete,
-                )
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    ConduitAccentButton(
+                        label = tr("Edit job"),
+                        icon = Icons.Rounded.Edit,
+                        style = AccentButtonStyle.TONAL,
+                        modifier = Modifier.weight(1f),
+                        onClick = onEdit,
+                    )
+                    ConduitAccentButton(
+                        label = tr("Delete job"),
+                        icon = Icons.Rounded.DeleteOutline,
+                        style = AccentButtonStyle.DESTRUCTIVE,
+                        enabled = !acting,
+                        modifier = Modifier.weight(1f),
+                        onClick = onDelete,
+                    )
+                }
                 job.prompt?.takeIf { it.isNotBlank() }?.let { prompt ->
-                    ScheduledSection(tr("Prompt"), ConduitIcons.TextQuote, ConduitColors.Aura) {
+                    ScheduledSection(tr("Prompt"), Icons.Rounded.FormatQuote, ConduitColors.Aura) {
                         SelectionContainer {
                             Text(
                                 text = prompt,
                                 color = ConduitColors.TextPrimary,
-                                fontSize = 16.sp,
-                                lineHeight = 21.sp,
+                                style = MaterialTheme.typography.bodyMedium,
                             )
                         }
                     }
                 }
-                ScheduledSection(tr("Run history"), Icons.Outlined.History, ConduitColors.Aura) {
+                ScheduledSection(tr("Run history"), Icons.Rounded.History, ConduitColors.Aura) {
                     when {
                         controller.runsFailure != null && !controller.runsLoaded -> {
                             SectionFootnote(controller.runsFailure.orEmpty())
                             TextButton(onClick = { scope.launch { controller.loadRuns(job) } }) {
-                                Text(tr("Try Again"))
+                                Text(tr("Try Again"), color = ConduitColors.Accent)
                             }
                         }
-                        !controller.runsLoaded ->
+                        !controller.runsLoaded -> {
                             CircularProgressIndicator(
                                 color = ConduitColors.TextSecondary,
                                 strokeWidth = 2.dp,
                                 modifier = Modifier.size(16.dp),
                             )
+                        }
                         controller.runs.isEmpty() -> SectionFootnote(tr("This job has not run yet."))
-                        else -> controller.runs.forEach { run ->
+                        else -> controller.runs.forEachIndexed { idx, run ->
+                            if (idx > 0) ConduitHairlineDivider(insetStart = 0.dp, insetEnd = 0.dp)
                             Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                                 Column(
                                     modifier = Modifier.weight(1f),
                                     verticalArrangement = Arrangement.spacedBy(2.dp),
                                 ) {
                                     Text(
-                                        tr(run.displayName),
+                                        text = run.displayName,
                                         color = ConduitColors.TextPrimary,
-                                        fontSize = 15.sp,
-                                        lineHeight = 19.sp,
+                                        style = MaterialTheme.typography.bodyMedium,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                     )
                                     Text(
-                                        run.model ?: "Hermes",
+                                        text = run.model ?: "Hermes",
                                         color = ConduitColors.TextSecondary,
-                                        fontSize = 12.sp,
-                                        lineHeight = 15.sp,
+                                        style = MaterialTheme.typography.labelSmall,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                     )
                                 }
                                 Spacer(Modifier.width(10.dp))
                                 Text(
-                                    run.timeLabel(),
+                                    text = run.timeLabel(),
                                     color = ConduitColors.TextTertiary,
-                                    fontSize = 11.sp,
+                                    style = MaterialTheme.typography.labelSmall.tabularNumbers(),
                                     maxLines = 1,
                                 )
                             }
@@ -1043,12 +994,6 @@ private fun JobDetailSheet(
 private val DAY_LABELS = listOf("Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat")
 private val ONCE_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
 
-/**
- * New and Edit for a scheduled job (iOS `CronJobEditorSheet`): a card per
- * part of the form — Name, Prompt, Schedule, Delivery and the Advanced fold
- * (run mode, script, change monitor, skills, continuity) — and Cancel and
- * Create or Save at its foot.
- */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun JobEditorSheet(
@@ -1068,13 +1013,10 @@ private fun JobEditorSheet(
     var hourText by remember { mutableStateOf(draft.schedule.hour.toString()) }
     var minuteText by remember { mutableStateOf(draft.schedule.minute.toString().padStart(2, '0')) }
     var deliveryOpen by remember { mutableStateOf(false) }
-    /** Whether this Hermes keeps change monitors and continuity (0.21.6+). */
     var supportsAdvancedRun by remember { mutableStateOf(false) }
-    /** The profile's installed skills; null until the first read answers. */
     var installedSkills by remember { mutableStateOf<List<String>?>(null) }
     var skillsFailed by remember { mutableStateOf(false) }
 
-    // The profile's installed skills for the Advanced card's picker (iOS `CronSkillsPicker`).
     val loadSkills: () -> Unit = {
         scope.launch {
             try {
@@ -1119,12 +1061,12 @@ private fun JobEditorSheet(
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState())
                     .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp),
-                verticalArrangement = Arrangement.spacedBy(24.dp),
+                verticalArrangement = Arrangement.spacedBy(20.dp),
             ) {
                 failure?.let {
-                    Text(it, color = ScheduledDestructive, fontSize = 13.sp, lineHeight = 17.sp)
+                    SettingsNoticeBanner(message = it, isError = true)
                 }
-                ScheduledSection(tr("Name"), Icons.Outlined.TextFields, ConduitColors.Accent) {
+                ScheduledSection(tr("Name"), Icons.Rounded.TextFields, ConduitColors.Accent) {
                     OutlinedTextField(
                         value = draft.name,
                         onValueChange = { draft = draft.copy(name = it) },
@@ -1135,7 +1077,7 @@ private fun JobEditorSheet(
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
-                ScheduledSection(tr("Prompt"), ConduitIcons.TextBubble, ConduitColors.Aura) {
+                ScheduledSection(tr("Prompt"), Icons.Rounded.ChatBubbleOutline, ConduitColors.Aura) {
                     OutlinedTextField(
                         value = draft.prompt,
                         onValueChange = { draft = draft.copy(prompt = it) },
@@ -1147,17 +1089,24 @@ private fun JobEditorSheet(
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
-                ScheduledSection(tr("Schedule"), Icons.Outlined.CalendarMonth, ConduitColors.Attention) {
-                    SegmentedChoice(
+                ScheduledSection(tr("Schedule"), Icons.Rounded.CalendarMonth, ConduitColors.Attention) {
+                    SettingsSegmentedBar(
                         options = listOf(
-                            CronScheduleDraft.Mode.TIME to tr("At a time"),
-                            CronScheduleDraft.Mode.INTERVAL to tr("Every…"),
-                            CronScheduleDraft.Mode.ONCE to tr("Once"),
-                            CronScheduleDraft.Mode.CUSTOM to tr("Custom"),
+                            CronScheduleDraft.Mode.TIME,
+                            CronScheduleDraft.Mode.INTERVAL,
+                            CronScheduleDraft.Mode.ONCE,
+                            CronScheduleDraft.Mode.CUSTOM,
                         ),
-                        selected = schedule.mode,
-                        enabled = !saving,
-                        onSelect = { mode -> setSchedule { it.copy(mode = mode) } },
+                        selectedOption = schedule.mode,
+                        labelOf = { mode ->
+                            when (mode) {
+                                CronScheduleDraft.Mode.TIME -> tr("At a time")
+                                CronScheduleDraft.Mode.INTERVAL -> tr("Every…")
+                                CronScheduleDraft.Mode.ONCE -> tr("Once")
+                                CronScheduleDraft.Mode.CUSTOM -> tr("Custom")
+                            }
+                        },
+                        onSelect = { mode -> if (!saving) setSchedule { it.copy(mode = mode) } },
                     )
                     when (schedule.mode) {
                         CronScheduleDraft.Mode.TIME -> {
@@ -1173,7 +1122,7 @@ private fun JobEditorSheet(
                                             setSchedule { it.copy(hour = h) }
                                         }
                                     },
-                                    label = { Text("Hour") },
+                                    label = { Text(tr("Hour")) },
                                     singleLine = true,
                                     enabled = !saving,
                                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
@@ -1188,7 +1137,7 @@ private fun JobEditorSheet(
                                             setSchedule { it.copy(minute = m) }
                                         }
                                     },
-                                    label = { Text("Minute") },
+                                    label = { Text(tr("Minute")) },
                                     singleLine = true,
                                     enabled = !saving,
                                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
@@ -1205,7 +1154,7 @@ private fun JobEditorSheet(
                                     TextButton(
                                         enabled = !saving,
                                         onClick = { setSchedule { it.copy(days = days) } },
-                                    ) { Text(tr(label), fontSize = 13.sp) }
+                                    ) { Text(tr(label), style = MaterialTheme.typography.labelMedium, color = ConduitColors.Accent) }
                                 }
                             }
                             WeekdayCircles(
@@ -1229,15 +1178,21 @@ private fun JobEditorSheet(
                                 colors = editorFieldColors(),
                                 modifier = Modifier.fillMaxWidth(),
                             )
-                            SegmentedChoice(
+                            SettingsSegmentedBar(
                                 options = listOf(
-                                    CronScheduleDraft.IntervalUnit.MINUTES to tr("Minutes"),
-                                    CronScheduleDraft.IntervalUnit.HOURS to tr("Hours"),
-                                    CronScheduleDraft.IntervalUnit.DAYS to tr("Days"),
+                                    CronScheduleDraft.IntervalUnit.MINUTES,
+                                    CronScheduleDraft.IntervalUnit.HOURS,
+                                    CronScheduleDraft.IntervalUnit.DAYS,
                                 ),
-                                selected = schedule.intervalUnit,
-                                enabled = !saving,
-                                onSelect = { unit -> setSchedule { it.copy(intervalUnit = unit) } },
+                                selectedOption = schedule.intervalUnit,
+                                labelOf = { unit ->
+                                    when (unit) {
+                                        CronScheduleDraft.IntervalUnit.MINUTES -> tr("Minutes")
+                                        CronScheduleDraft.IntervalUnit.HOURS -> tr("Hours")
+                                        CronScheduleDraft.IntervalUnit.DAYS -> tr("Days")
+                                    }
+                                },
+                                onSelect = { unit -> if (!saving) setSchedule { it.copy(intervalUnit = unit) } },
                             )
                         }
                         CronScheduleDraft.Mode.ONCE -> OutlinedTextField(
@@ -1276,9 +1231,8 @@ private fun JobEditorSheet(
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(
                             text = preview,
-                            color = if (schedule.scheduleString == null) ScheduledDestructive else ConduitColors.Scheduled,
-                            fontSize = 13.sp,
-                            lineHeight = 17.sp,
+                            color = if (schedule.scheduleString == null) ConduitColors.Destructive else ConduitColors.Scheduled,
+                            style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.SemiBold,
                         )
                         if (schedule.mode == CronScheduleDraft.Mode.CUSTOM) {
@@ -1286,7 +1240,7 @@ private fun JobEditorSheet(
                         }
                     }
                 }
-                ScheduledSection(tr("Delivery"), ConduitIcons.Paperplane, ConduitColors.Success) {
+                ScheduledSection(tr("Delivery"), Icons.AutoMirrored.Rounded.Send, ConduitColors.Success) {
                     val choices = CronDeliveryTarget.choices(controller.targets, draft.deliver)
                     val current = choices.firstOrNull { it.id == draft.deliver }
                     DeliveryPicker(
@@ -1314,24 +1268,28 @@ private fun JobEditorSheet(
                 )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    TextButton(
+                    ConduitAccentButton(
+                        label = tr("Cancel"),
+                        style = AccentButtonStyle.TONAL,
                         enabled = !saving,
                         onClick = onDismiss,
                         modifier = Modifier.weight(1f),
-                    ) { Text(tr("Cancel"), color = ConduitColors.TextPrimary) }
+                    )
                     if (saving) {
                         Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
                             CircularProgressIndicator(
-                                color = ConduitColors.TextSecondary,
+                                color = ConduitColors.Accent,
                                 strokeWidth = 2.dp,
-                                modifier = Modifier.size(18.dp),
+                                modifier = Modifier.size(20.dp),
                             )
                         }
                     } else {
-                        TextButton(
+                        ConduitAccentButton(
+                            label = if (edited == null) tr("Create") else tr("Save"),
+                            style = AccentButtonStyle.PRIMARY,
                             enabled = canCreate,
                             onClick = {
                                 saving = true
@@ -1350,13 +1308,7 @@ private fun JobEditorSheet(
                                 }
                             },
                             modifier = Modifier.weight(1f),
-                        ) {
-                            Text(
-                                text = if (edited == null) tr("Create") else tr("Save"),
-                                color = if (canCreate) ConduitColors.Accent else ConduitColors.TextSecondary,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                        }
+                        )
                     }
                 }
             }
@@ -1364,47 +1316,6 @@ private fun JobEditorSheet(
     }
 }
 
-/** iOS's segmented `Picker`: the choices in one track, the chosen one raised. */
-@Composable
-private fun <T> SegmentedChoice(
-    options: List<Pair<T, String>>,
-    selected: T,
-    enabled: Boolean,
-    onSelect: (T) -> Unit,
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(9.dp))
-            .background(ConduitColors.overlay(0.07f))
-            .padding(2.dp),
-    ) {
-        options.forEach { (value, label) ->
-            val on = value == selected
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .clip(RoundedCornerShape(7.dp))
-                    .background(if (on) ConduitColors.SurfaceVariant else Color.Transparent)
-                    .clickable(enabled = enabled) { onSelect(value) }
-                    .heightIn(min = 32.dp)
-                    .padding(horizontal = 4.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = tr(label),
-                    color = if (on) ConduitColors.TextPrimary else ConduitColors.TextSecondary,
-                    fontSize = 13.sp,
-                    fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-        }
-    }
-}
-
-/** iOS `CronWeekdayPicker`: seven day toggles, the chosen ones in the accent. */
 @Composable
 private fun WeekdayCircles(days: Set<Int>, enabled: Boolean, onToggle: (Int) -> Unit) {
     Row(
@@ -1418,14 +1329,19 @@ private fun WeekdayCircles(days: Set<Int>, enabled: Boolean, onToggle: (Int) -> 
                     .weight(1f)
                     .height(36.dp)
                     .clip(CircleShape)
-                    .background(if (on) ConduitColors.Accent else ConduitColors.overlay(0.07f))
+                    .background(if (on) ConduitColors.Accent else ConduitColors.CardFill)
+                    .border(
+                        width = 0.5.dp,
+                        color = if (on) ConduitColors.Accent else ConduitColors.CardStroke,
+                        shape = CircleShape,
+                    )
                     .clickable(enabled = enabled) { onToggle(index) },
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
                     text = label.take(1),
-                    color = if (on) ConduitColors.Background else ConduitColors.TextPrimary,
-                    fontSize = 14.sp,
+                    color = if (on) ConduitColors.OnAccent else ConduitColors.TextPrimary,
+                    style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.SemiBold,
                 )
             }
@@ -1433,7 +1349,6 @@ private fun WeekdayCircles(days: Set<Int>, enabled: Boolean, onToggle: (Int) -> 
     }
 }
 
-/** iOS `ConduitMenuPicker`: "Deliver to", the target's name, and a chevron. */
 @Composable
 private fun DeliveryPicker(
     choices: List<CronDeliveryTarget>,
@@ -1451,29 +1366,29 @@ private fun DeliveryPicker(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(shape)
-                .background(ConduitColors.overlay(0.06f))
-                .border(0.5.dp, ConduitColors.overlay(0.08f), shape)
+                .background(ConduitColors.CardFill)
+                .border(0.5.dp, ConduitColors.CardStroke, shape)
                 .clickable(enabled = enabled && choices.isNotEmpty()) { onOpenChange(true) }
                 .padding(horizontal = 12.dp, vertical = 12.dp),
         ) {
-            Text(tr("Deliver to"), color = ConduitColors.TextSecondary, fontSize = 15.sp)
+            Text(tr("Deliver to"), color = ConduitColors.TextSecondary, style = MaterialTheme.typography.bodyMedium)
             Spacer(Modifier.width(12.dp))
             Text(
                 text = CronDeliveryTarget.title(current, selected?.name),
                 color = ConduitColors.TextPrimary,
-                fontSize = 15.sp,
+                style = MaterialTheme.typography.bodyMedium,
                 fontWeight = FontWeight.Medium,
                 textAlign = TextAlign.End,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
-            Spacer(Modifier.width(8.dp))
+            Spacer(Modifier.width(6.dp))
             Icon(
-                ConduitIcons.ChevronDown,
+                imageVector = Icons.Rounded.KeyboardArrowDown,
                 contentDescription = null,
                 tint = ConduitColors.TextSecondary,
-                modifier = Modifier.size(14.dp),
+                modifier = Modifier.size(18.dp),
             )
         }
         DropdownMenu(expanded = open, onDismissRequest = { onOpenChange(false) }) {

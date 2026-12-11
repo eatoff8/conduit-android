@@ -1,9 +1,14 @@
 package app.conduit.android.ui
 
-import app.conduit.android.data.trf
-import app.conduit.android.data.tr
-import app.conduit.android.voice.faceOf
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.text.format.DateFormat
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -24,19 +29,43 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.BrokenImage
-import androidx.compose.material.icons.filled.Description
-import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.automirrored.rounded.CallSplit
+import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.BrokenImage
+import androidx.compose.material.icons.rounded.Build
+import androidx.compose.material.icons.rounded.Code
+import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.FormatQuote
+import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Group
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Hub
+import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.Language
+import androidx.compose.material.icons.rounded.Memory
+import androidx.compose.material.icons.rounded.PhoneAndroid
+import androidx.compose.material.icons.rounded.Psychology
+import androidx.compose.material.icons.rounded.PushPin
+import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.TaskAlt
+import androidx.compose.material.icons.rounded.Terminal
+import androidx.compose.material.icons.rounded.Web
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -48,16 +77,17 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.semantics.Role as SemanticsRole
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -67,27 +97,37 @@ import app.conduit.android.data.AttachmentTypePolicy
 import app.conduit.android.data.ChatDeviceSettings
 import app.conduit.android.data.ChatLongReplies
 import app.conduit.android.data.ChatStepSummary
-import app.conduit.android.proto.ChatMessage
-import app.conduit.android.proto.Cards
-import app.conduit.android.proto.ReplySpeeds
+import app.conduit.android.data.tr
+import app.conduit.android.data.trf
+import app.conduit.android.proto.BotProfile
 import app.conduit.android.proto.CardBoard
+import app.conduit.android.proto.Cards
+import app.conduit.android.proto.ChatMessage
 import app.conduit.android.proto.Role
+import app.conduit.android.proto.ToolStep
 import app.conduit.android.ui.cards.CardBoardView
 import app.conduit.android.ui.cards.LiveUpdatedLine
+import app.conduit.android.ui.theme.ConduitChatCard
 import app.conduit.android.ui.theme.ConduitColors
+import app.conduit.android.ui.theme.ConduitMotion
+import app.conduit.android.ui.theme.ConduitRadius
+import app.conduit.android.ui.theme.rememberReduceMotion
+import app.conduit.android.voice.faceOf
 import coil3.SingletonImageLoader
 import coil3.compose.AsyncImage
 import coil3.compose.AsyncImagePainter
 import coil3.compose.SubcomposeAsyncImage
-import android.text.format.DateFormat
 import java.util.Date
+import java.util.Locale
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlinx.coroutines.delay
 
 /**
- * One transcript row with the iOS action row under it:
- * `ChatView.swift:1754` (user bubble) and `ChatView.swift:3384` (reply).
- * A sent message whose text is a whole-reply envelope shows the compact
- * "Replying to" card instead of the raw `> ` quote
- * (`UserMessageContent`, ChatView.swift:2240).
+ * One transcript row:
+ * gradient user bubble with leading gap & quote card, typography-first assistant column with
+ * breathing [ConduitAgentMark], grouped [ChatStepGroupCard], inline [TapbackPickerStrip],
+ * and footer speed pill + rounded action row.
  */
 @Composable
 fun MessageItem(
@@ -114,14 +154,23 @@ fun MessageItem(
     onOpenPicture: (String) -> Unit = {},
     /** Each live card name's last chat row (iOS `latestLiveRows`), so only the last one draws. */
     liveRows: Map<String, String> = emptyMap(),
-    /** Show reply speed: how fast this reply was written, in tokens per second (iOS `ReplySpeeds`). */
+    /** Show reply speed: how fast this reply was written, in tokens per second. */
     replySpeed: Double? = null,
+    /** Active agent's display name for assistant headers; defaults to [ChatViewModel.AGENT_NAME]. */
+    agentName: String = ChatViewModel.AGENT_NAME,
+    /** Active bot profile when known, used to render its avatar / starter face. */
+    agentBot: BotProfile? = null,
+    /** Active profile key for picture lookup when [agentBot] is not yet loaded. */
+    agentProfileName: String? = null,
+    /** Shared picture cache for rendering the active bot's avatar. */
+    botPictures: BotPictureCache? = null,
     modifier: Modifier = Modifier,
 ) {
     when (message.role) {
         Role.User -> UserBubble(
             message = message,
             canReact = canReact,
+            pinned = pinned,
             onQuote = onQuote,
             onReact = onReact,
             onEditAndResend = onEditAndResend,
@@ -149,31 +198,237 @@ fun MessageItem(
             onOpenPicture = onOpenPicture,
             liveRows = liveRows,
             replySpeed = replySpeed,
+            agentName = agentName,
+            agentBot = agentBot,
+            agentProfileName = agentProfileName,
+            botPictures = botPictures,
             modifier = modifier,
         )
         Role.System -> SystemMessage(message.text, modifier)
-        // A clarify row is drawn by the transcript with its answer actions
-        // (`ClarifyCard`, ChatScreen), not as an ordinary bubble.
         Role.Clarify -> Unit
     }
 }
 
+internal fun resolveMessageAgentName(
+    agentName: String,
+    agentBot: BotProfile? = null,
+    agentProfileName: String? = null,
+): String {
+    val explicit = agentName.trim()
+    if (explicit.isNotEmpty() && !explicit.equals(ChatViewModel.AGENT_NAME, ignoreCase = true)) {
+        return explicit
+    }
+    if (agentBot != null) {
+        return ComposerPlaceholder.agentName(agentProfileName ?: agentBot.name, listOf(agentBot))
+    }
+    return explicit.ifEmpty { ChatViewModel.AGENT_NAME }
+}
+
 /**
- * User bubble, copied from iOS `UserMessageContent` (ChatView.swift:2240):
- * amber gradient, corner 21, a 1 pt white 20% rim and the accent's own glow;
- * a whole-reply envelope heads it with a compact "Replying to" card; the
- * footer is the time, Copy and ⋯ (ChatView.swift:1754-1791).
- *
- * It hugs its words like iOS: the row leaves a 40 pt gap at its leading edge
- * (`UserBubble`'s `Spacer(minLength: 40)`, ChatView.swift:1769) and the
- * bubble takes the width of its content, up to that gap (`HugsIdealWidth`,
- * ChatView.swift:2377). The padding is iOS' own, 17 by 11
- * (ChatView.swift:2314-2315).
+ * `30.dp` assistant avatar with a subtle accent glow ring. While [active] and motion is enabled,
+ * breathes on a `2.2 s` cosine cycle (`scale 1.0 -> 1.06`, pulsing glow halo).
+ */
+@Composable
+internal fun ConduitAgentMark(
+    name: String,
+    modifier: Modifier = Modifier,
+    agentBot: BotProfile? = null,
+    agentProfileName: String? = null,
+    botPictures: BotPictureCache? = null,
+    size: Dp = 30.dp,
+    active: Boolean = false,
+) {
+    val reduceMotion = rememberReduceMotion()
+    var breathPhase by remember { mutableFloatStateOf(0f) }
+
+    LaunchedEffect(active, reduceMotion) {
+        if (!active || reduceMotion) {
+            breathPhase = 0f
+            return@LaunchedEffect
+        }
+        val start = System.nanoTime()
+        while (true) {
+            val elapsedSec = (System.nanoTime() - start) / 1_000_000_000.0
+            breathPhase = ((1.0 - cos(2.0 * PI * (elapsedSec / 2.2))) / 2.0).toFloat()
+            delay(33L)
+        }
+    }
+
+    val scale = if (active && !reduceMotion) 1f + 0.06f * breathPhase else 1f
+    val ringAlpha = if (active) 0.52f else 0.22f
+    val haloAlpha = if (active) 0.16f + 0.24f * breathPhase else 0f
+    val resolvedName = resolveMessageAgentName(name, agentBot, agentProfileName)
+
+    Box(
+        modifier = modifier.size(size + 6.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (haloAlpha > 0f) {
+            Box(
+                modifier = Modifier
+                    .size(size + 6.dp)
+                    .graphicsLayer {
+                        scaleX = scale
+                        scaleY = scale
+                    }
+                    .clip(CircleShape)
+                    .background(ConduitColors.Accent.copy(alpha = haloAlpha)),
+            )
+        }
+        Box(
+            modifier = Modifier
+                .size(size)
+                .graphicsLayer {
+                    scaleX = scale
+                    scaleY = scale
+                }
+                .clip(CircleShape)
+                .border(1.dp, ConduitColors.Accent.copy(alpha = ringAlpha), CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            when {
+                agentBot != null && botPictures != null -> {
+                    BotPictureFace(bot = agentBot, size = size, pictures = botPictures)
+                }
+                agentBot != null -> {
+                    BotFace(bot = agentBot, size = size)
+                }
+                !agentProfileName.isNullOrBlank() && botPictures != null -> {
+                    NamedFace(
+                        name = agentProfileName,
+                        label = resolvedName,
+                        size = size,
+                        pictures = botPictures,
+                    )
+                }
+                else -> {
+                    InitialFace(label = resolvedName, size = size)
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Live turn status row: breathing [ConduitAgentMark],
+ * cross-fading status phrase, and live tabular elapsed timer.
+ */
+@Composable
+internal fun ChatWorkingLine(
+    agentName: String,
+    modifier: Modifier = Modifier,
+    activeToolName: String? = null,
+    hasReasoning: Boolean = false,
+    agentBot: BotProfile? = null,
+    agentProfileName: String? = null,
+    botPictures: BotPictureCache? = null,
+) {
+    val density = LocalDensity.current
+    val reduceMotion = rememberReduceMotion()
+    var elapsedSeconds by remember { mutableLongStateOf(0L) }
+
+    LaunchedEffect(Unit) {
+        val started = System.currentTimeMillis()
+        while (true) {
+            elapsedSeconds = ((System.currentTimeMillis() - started) / 1000L).coerceAtLeast(0L)
+            delay(1_000L)
+        }
+    }
+
+    val phrase = when {
+        !activeToolName.isNullOrBlank() -> trf("Running %s…", prettyToolName(activeToolName))
+        hasReasoning -> tr("Thinking…")
+        else -> tr("Working…")
+    }
+    val elapsedText = formatElapsed(elapsedSeconds)
+    val stackVertically = density.fontScale >= 1.35f
+    val resolvedName = resolveMessageAgentName(agentName, agentBot, agentProfileName)
+
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        ConduitAgentMark(
+            name = resolvedName,
+            agentBot = agentBot,
+            agentProfileName = agentProfileName,
+            botPictures = botPictures,
+            active = true,
+        )
+        if (stackVertically) {
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = resolvedName,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = ConduitColors.TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                AnimatedContent(
+                    targetState = phrase,
+                    transitionSpec = {
+                        fadeIn(ConduitMotion.settleSpec(reduceMotion)) togetherWith
+                            fadeOut(ConduitMotion.settleSpec(reduceMotion))
+                    },
+                    label = "workingPhraseStacked",
+                ) { currentPhrase ->
+                    Text(
+                        text = currentPhrase,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = ConduitColors.Accent,
+                    )
+                }
+                Text(
+                    text = elapsedText,
+                    style = MaterialTheme.typography.labelMedium.tabularNumbers(),
+                    color = ConduitColors.TextSecondary,
+                )
+            }
+        } else {
+            Text(
+                text = resolvedName,
+                style = MaterialTheme.typography.titleSmall,
+                color = ConduitColors.TextPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            AnimatedContent(
+                targetState = phrase,
+                transitionSpec = {
+                    fadeIn(ConduitMotion.settleSpec(reduceMotion)) togetherWith
+                        fadeOut(ConduitMotion.settleSpec(reduceMotion))
+                },
+                modifier = Modifier.weight(1f),
+                label = "workingPhrase",
+            ) { currentPhrase ->
+                Text(
+                    text = currentPhrase,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = ConduitColors.Accent,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Text(
+                text = elapsedText,
+                style = MaterialTheme.typography.labelMedium.tabularNumbers(),
+                color = ConduitColors.TextSecondary,
+            )
+        }
+    }
+}
+
+/**
+ * User bubble content:
+ * leading 44.dp gap, 21.dp gradient bubble with 1.dp white@20% rim, optional steered pill,
+ * quote card, attachments, and footer timestamp + Copy + MoreHoriz.
  */
 @Composable
 private fun UserBubble(
     message: ChatMessage,
     canReact: Boolean,
+    pinned: Boolean,
     onQuote: (String) -> Unit,
     onReact: (String) -> Unit,
     onEditAndResend: (String) -> Unit,
@@ -184,33 +439,37 @@ private fun UserBubble(
     onOpenPicture: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val clipboard = LocalClipboardManager.current
+    val context = LocalContext.current
     val view = LocalView.current
     var menuOpen by remember { mutableStateOf(false) }
     val reply = remember(message.text) { ReplyQuoteEnvelope.parse(message.text) }
     val displayText = reply?.message ?: message.text
-    Column(modifier = modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
+    val bubbleShape = RoundedCornerShape(ConduitRadius.UserBubble)
+    val isSteer = message.displayKind == "steer"
+
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        horizontalAlignment = Alignment.End,
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
         Box {
             Box(
                 modifier = Modifier
-                    // iOS' leading gap: the bubble may take the row's width
-                    // less this 40 pt, and only what its words need of it.
-                    .padding(start = 40.dp, top = 4.dp, bottom = 4.dp)
+                    .padding(start = 44.dp, top = 4.dp, bottom = 4.dp)
                     .shadow(
                         elevation = 10.dp,
-                        shape = RoundedCornerShape(21.dp),
+                        shape = bubbleShape,
                         ambientColor = ConduitColors.Accent.copy(alpha = 0.16f),
-                        spotColor = ConduitColors.Accent.copy(alpha = 0.16f),
+                        spotColor = ConduitColors.Accent.copy(alpha = 0.18f),
                     )
+                    .clip(bubbleShape)
                     .background(
                         Brush.linearGradient(
                             colors = listOf(ConduitColors.UserBubble, ConduitColors.UserBubbleShade),
                         ),
-                        shape = RoundedCornerShape(21.dp),
+                        shape = bubbleShape,
                     )
-                    // The bubble's own hairline rim (iOS
-                    // `UserMessageContent`, ChatView.swift:2324-2326).
-                    .border(1.dp, Color.White.copy(alpha = 0.20f), RoundedCornerShape(21.dp))
+                    .border(1.dp, Color.White.copy(alpha = 0.20f), bubbleShape)
                     .combinedClickable(
                         onClick = {},
                         onLongClick = {
@@ -220,22 +479,39 @@ private fun UserBubble(
                     ),
             ) {
                 Column(
-                    modifier = Modifier
-                        .padding(horizontal = 17.dp, vertical = 11.dp),
+                    modifier = Modifier.padding(horizontal = 17.dp, vertical = 11.dp),
+                    verticalArrangement = Arrangement.spacedBy(9.dp),
                 ) {
+                    if (isSteer) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(Color.White.copy(alpha = 0.18f))
+                                .padding(horizontal = 8.dp, vertical = 2.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.CallSplit,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(12.dp),
+                            )
+                            Text(
+                                text = tr("Steered"),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White,
+                            )
+                        }
+                    }
                     reply?.let {
                         ReplyReferenceQuoteCard(quote = it.quote)
-                        Spacer(Modifier.size(9.dp))
                     }
                     if (displayText.isNotEmpty()) {
                         MarkdownContent(
                             content = displayText,
-                            // Hug the words: a short message keeps its own
-                            // width (iOS `HugsIdealWidth`, ChatView.swift:2377)
-                            // and long text still wraps inside the row's width
-                            // less the 40 pt gap.
                             modifier = Modifier.width(IntrinsicSize.Max),
-                            textColor = Color.White,
+                            textColor = ConduitColors.OnUserBubble,
                             usesAccentSurface = true,
                             readPreview = readPreview,
                             isComplete = isComplete,
@@ -243,7 +519,6 @@ private fun UserBubble(
                             resolvePicture = resolvePicture,
                             onOpenPicture = onOpenPicture,
                         )
-                        if (message.attachments.isNotEmpty()) Spacer(Modifier.size(9.dp))
                     }
                     if (message.attachments.isNotEmpty()) {
                         UserAttachmentPreviews(
@@ -260,7 +535,7 @@ private fun UserBubble(
                 canReact = canReact,
                 selectedEmoji = message.reactions.firstOrNull { it.isFromUser }?.emoji,
                 onDismiss = { menuOpen = false },
-                onCopy = { clipboard.setText(AnnotatedString(displayText)) },
+                onCopy = { copyMessageText(context, displayText) },
                 onQuote = { onQuote(displayText) },
                 onReact = onReact,
             )
@@ -285,17 +560,17 @@ private fun UserBubble(
             canReact = canReact,
             mine = message.reactions.firstOrNull { it.isFromUser }?.emoji,
             onReact = {},
-            onCopy = { clipboard.setText(AnnotatedString(displayText)) },
+            onCopy = { copyMessageText(context, displayText) },
             onQuote = { onQuote(displayText) },
             onEditAndResend = { onEditAndResend(displayText) },
+            pinned = pinned,
         )
     }
 }
 
 /**
- * The compact "Replying to" card at the top of a quoted message
- * (`ReplyReferenceQuoteCard`, ChatQuote.swift:276): a white 3 pt bar, the
- * label and a two-line excerpt, on a white 12% rounded card.
+ * The compact "Replying to" card at the top of a quoted user message:
+ * white 3.dp bar, rounded quote icon, label, and 2-line excerpt on a white@15% rounded card.
  */
 @Composable
 fun ReplyReferenceQuoteCard(quote: String, modifier: Modifier = Modifier) {
@@ -303,23 +578,23 @@ fun ReplyReferenceQuoteCard(quote: String, modifier: Modifier = Modifier) {
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .background(Color.White.copy(alpha = 0.12f), RoundedCornerShape(12.dp))
+            .background(Color.White.copy(alpha = 0.15f), RoundedCornerShape(12.dp))
             .padding(horizontal = 10.dp, vertical = 7.dp),
         verticalAlignment = Alignment.Top,
     ) {
         Box(
             modifier = Modifier
                 .size(width = 3.dp, height = 34.dp)
-                .background(Color.White.copy(alpha = 0.7f), RoundedCornerShape(1.5.dp)),
+                .background(Color.White.copy(alpha = 0.72f), RoundedCornerShape(1.5.dp)),
         )
         Spacer(Modifier.width(8.dp))
         Column(modifier = Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(
-                    MessageActionIcons.Quote,
+                    imageVector = Icons.Rounded.FormatQuote,
                     contentDescription = null,
-                    tint = Color.White.copy(alpha = 0.9f),
-                    modifier = Modifier.size(11.dp),
+                    tint = Color.White.copy(alpha = 0.90f),
+                    modifier = Modifier.size(14.dp),
                 )
                 Spacer(Modifier.width(4.dp))
                 Text(
@@ -331,7 +606,7 @@ fun ReplyReferenceQuoteCard(quote: String, modifier: Modifier = Modifier) {
             }
             Text(
                 text = excerpt,
-                color = Color.White.copy(alpha = 0.82f),
+                color = Color.White.copy(alpha = 0.85f),
                 fontSize = 13.sp,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
@@ -340,7 +615,7 @@ fun ReplyReferenceQuoteCard(quote: String, modifier: Modifier = Modifier) {
     }
 }
 
-/** Assistant text full-width Markdown + collapsed reasoning + tool steps + iOS action row. */
+/** Assistant typography-first full-width column with breathing mark, step group card, and footer. */
 @Composable
 private fun AssistantMessage(
     message: ChatMessage,
@@ -359,14 +634,18 @@ private fun AssistantMessage(
     onOpenPicture: (String) -> Unit,
     liveRows: Map<String, String>,
     replySpeed: Double?,
+    agentName: String,
+    agentBot: BotProfile?,
+    agentProfileName: String?,
+    botPictures: BotPictureCache?,
     modifier: Modifier = Modifier,
 ) {
-    val clipboard = LocalClipboardManager.current
-    val readAloud = (androidx.compose.ui.platform.LocalContext.current.applicationContext as app.conduit.android.ConduitApp).readAloud
+    val context = LocalContext.current
+    val readAloud = (context.applicationContext as app.conduit.android.ConduitApp).readAloud
     val device by ChatDeviceSettings.values.collectAsStateWithLifecycle()
     val view = LocalView.current
     var menuOpen by remember { mutableStateOf(false) }
-    var pickerOpen by remember { mutableStateOf(false) }
+    var pickerOpen by remember(message.id) { mutableStateOf(false) }
     var replyExpanded by remember(message.id) { mutableStateOf(false) }
     val collapses = ChatLongReplies.shouldCollapse(
         message.text,
@@ -379,77 +658,131 @@ private fun AssistantMessage(
         message.text
     }
     val mine = message.reactions.firstOrNull { it.isFromUser }?.emoji
-    // A finished conduit_show draws its board in place of its step
-    // (iOS ChatView.swift:1683-1688); a board that can't be drawn keeps it.
     val parsedTools = remember(message.id, message.tools) {
         message.tools.map { tool -> tool to Cards.boardFor(tool) }
     }
     val boards = parsedTools.mapNotNull { it.second }
     val stepTools = parsedTools.filter { it.second == null }.map { it.first }
-    Column(modifier = modifier.fillMaxWidth().padding(vertical = 0.dp)) {
+    val resolvedName = resolveMessageAgentName(agentName, agentBot, agentProfileName)
+    val isStreaming = !isComplete
+
+    // Group reasoning and tool steps into one collapsible ChatStepGroupCard.
+    val stepItems = remember(message.id, message.reasoning, stepTools, device.stepSummary, isStreaming) {
+        buildList {
+            message.reasoning?.takeIf { it.isNotBlank() }?.let { reasoning ->
+                add(
+                    ChatStepEntry.Reasoning(
+                        label = "${message.id}:thinking",
+                        content = reasoning,
+                        isLive = isStreaming && message.text.isEmpty() && stepTools.none { !it.done },
+                    ),
+                )
+            }
+            if (stepTools.isNotEmpty() && device.stepSummary != ChatStepSummary.Hidden) {
+                stepTools.forEachIndexed { index, tool ->
+                    add(
+                        ChatStepEntry.Tool(
+                            label = "${message.id}:tool:${tool.id ?: "$index:${tool.name}"}",
+                            tool = tool,
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
         Box {
             Column(
-                modifier = Modifier.fillMaxWidth().combinedClickable(
-                    onClick = {},
-                    onLongClick = {
-                        Haptics.longPress(view)
-                        menuOpen = true
-                    },
-                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .combinedClickable(
+                        onClick = {},
+                        onLongClick = {
+                            Haptics.longPress(view)
+                            menuOpen = true
+                        },
+                    ),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                // iOS draw: the agent's 30 pt face, its name, and the time,
-                // caption semibold and caption2 medium in the accent
-                // (ChatView.swift:3017-3022, 3975-3988). A step with no words
-                // of its own draws no agent row at all (iOS keeps such a turn
-                // as its thinking and tool rows, HermesClient.swift:6883-6902).
-                if (message.text.isNotEmpty()) {
-                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 6.dp)) {
-                        Surface(shape = CircleShape, color = ConduitColors.Accent, modifier = Modifier.size(30.dp)) {
-                            Box(contentAlignment = Alignment.Center) {
+                if (isStreaming && message.text.isEmpty()) {
+                    val runningTool = stepTools.lastOrNull { !it.done }
+                    ChatWorkingLine(
+                        agentName = resolvedName,
+                        activeToolName = runningTool?.name,
+                        hasReasoning = !message.reasoning.isNullOrBlank(),
+                        agentBot = agentBot,
+                        agentProfileName = agentProfileName,
+                        botPictures = botPictures,
+                    )
+                } else if (message.text.isNotEmpty()) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        ConduitAgentMark(
+                            name = resolvedName,
+                            agentBot = agentBot,
+                            agentProfileName = agentProfileName,
+                            botPictures = botPictures,
+                            active = isStreaming,
+                        )
+                        Text(
+                            text = resolvedName,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = ConduitColors.TextSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        if (isStreaming) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .background(ConduitColors.Accent.copy(alpha = 0.13f))
+                                    .padding(horizontal = 8.dp, vertical = 2.dp),
+                            ) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(11.dp),
+                                    strokeWidth = 1.6.dp,
+                                    color = ConduitColors.Accent,
+                                )
                                 Text(
-                                    ChatViewModel.AGENT_NAME.take(1),
-                                    color = ConduitColors.Background,
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.SemiBold,
+                                    text = tr("Responding"),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = ConduitColors.Accent,
+                                )
+                            }
+                        } else {
+                            Text(
+                                text = formatMessageTime(message.timestamp),
+                                style = MaterialTheme.typography.labelSmall.tabularNumbers(),
+                                color = ConduitColors.TextTertiary,
+                            )
+                            if (pinned) {
+                                Icon(
+                                    imageVector = Icons.Rounded.PushPin,
+                                    contentDescription = tr("Pinned reply"),
+                                    tint = ConduitColors.Accent,
+                                    modifier = Modifier.size(13.dp),
                                 )
                             }
                         }
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = ChatViewModel.AGENT_NAME,
-                            color = ConduitColors.TextSecondary,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            text = formatMessageTime(message.timestamp),
-                            color = ConduitColors.Accent.copy(alpha = 0.70f),
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Medium,
-                        )
-                        // Show reply speed: "42 tok/s" (iOS ChatView.swift:3447-3456).
-                        if (replySpeed != null) {
-                            Spacer(Modifier.width(6.dp))
-                            Text(
-                                text = ReplySpeeds.label(replySpeed),
-                                color = ConduitColors.TextSecondary,
-                                fontSize = 11.sp,
-                                maxLines = 1,
-                                modifier = Modifier.semantics { contentDescription = ReplySpeeds.spokenLabel(replySpeed) },
-                            )
-                        }
                     }
                 }
-                message.reasoning?.takeIf { it.isNotBlank() }?.let { CollapsibleRow(label = tr("Thinking"), body = it, monospace = false) }
-                if (stepTools.isNotEmpty() && device.stepSummary != ChatStepSummary.Hidden) {
-                    CollapsibleRow(
-                        label = trf("%s steps", stepTools.size),
-                        body = stepTools.joinToString("\n") { it.name },
-                        monospace = true,
-                        initiallyExpanded = device.stepSummary == ChatStepSummary.Detailed,
+
+                if (stepItems.isNotEmpty()) {
+                    ChatStepGroupCard(
+                        steps = stepItems,
+                        initiallyExpandedTools = device.stepSummary == ChatStepSummary.Detailed,
                     )
                 }
+
                 if (message.text.isNotEmpty()) {
                     MarkdownContent(
                         content = shownReply,
@@ -466,9 +799,10 @@ private fun AssistantMessage(
                         }
                     }
                 }
+
                 if (boards.isNotEmpty()) {
                     Column(
-                        modifier = Modifier.fillMaxWidth().padding(top = if (message.text.isNotEmpty()) 10.dp else 0.dp),
+                        modifier = Modifier.fillMaxWidth(),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         boards.forEach { board ->
@@ -492,28 +826,38 @@ private fun AssistantMessage(
                 canReact = canReact,
                 selectedEmoji = mine,
                 onDismiss = { menuOpen = false },
-                onCopy = { clipboard.setText(AnnotatedString(message.text)) },
+                onCopy = { copyMessageText(context, message.text) },
                 onQuote = { onReply(message.text) },
                 onReact = onReact,
             )
         }
+
         if (message.reactions.isNotEmpty()) {
             ReactionChips(
                 reactions = message.reactions,
-                modifier = Modifier.padding(top = 2.dp),
-                onTap = if (canReact) ({ Haptics.tap(view); pickerOpen = true }) else null,
+                onTap = if (canReact) ({ Haptics.tap(view); pickerOpen = !pickerOpen }) else null,
             )
         }
-        // A step with no words offers no reply actions either; iOS draws its
-        // step rows without the reply's action row (ChatView.swift:1649-1675).
-        if (message.text.isNotEmpty()) {
+
+        AnimatedVisibility(visible = pickerOpen && canReact) {
+            TapbackPickerStrip(selected = mine) { emoji ->
+                Haptics.tap(view)
+                pickerOpen = false
+                onReact(emoji)
+            }
+        }
+
+        if (message.text.isNotEmpty() && isComplete) {
             MessageActionsRow(
                 role = Role.Assistant,
                 timestamp = formatMessageTime(message.timestamp),
                 canReact = canReact,
                 mine = mine,
-                onReact = { Haptics.tap(view); pickerOpen = true },
-                onCopy = { clipboard.setText(AnnotatedString(message.text)) },
+                onReact = {
+                    Haptics.tap(view)
+                    pickerOpen = !pickerOpen
+                },
+                onCopy = { copyMessageText(context, message.text) },
                 onQuote = { onReply(message.text) },
                 onBranch = { onBranch(message.id) },
                 onRetry = { onRetry(message.id) },
@@ -522,26 +866,284 @@ private fun AssistantMessage(
                 pinned = pinned,
                 readAloud = readAloud.faceOf(message.id),
                 onReadAloud = {
-                    // Resume a paused reading from its own button (iOS ReadAloudButton).
                     if (readAloud.isPaused && readAloud.isActive(message.id)) readAloud.togglePause()
                     else readAloud.toggle(message.id, message.text)
                 },
+                replySpeed = replySpeed,
+                tapbackOpen = pickerOpen,
             )
         }
-        // The tapback bar for the row's React button and for tapping a chip.
-        DropdownMenu(expanded = pickerOpen, onDismissRequest = { pickerOpen = false }) {
-            TapbackPicker(selected = mine) { emoji ->
-                pickerOpen = false
-                onReact(emoji)
+    }
+}
+
+private sealed interface ChatStepEntry {
+    val label: String
+
+    data class Reasoning(
+        override val label: String,
+        val content: String,
+        val isLive: Boolean,
+    ) : ChatStepEntry
+
+    data class Tool(
+        override val label: String,
+        val tool: ToolStep,
+    ) : ChatStepEntry
+}
+
+/**
+ * Grouped reasoning + tool step card:
+ * `ConduitChatCard(cornerRadius = 22.dp)`, `0.5.dp` dividers inset `51.dp`, `26.dp` tinted
+ * category icon discs, tabular status, and streaming-safe `remember(label, initiallyExpanded)`.
+ */
+@Composable
+private fun ChatStepGroupCard(
+    steps: List<ChatStepEntry>,
+    initiallyExpandedTools: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    if (steps.isEmpty()) return
+    ConduitChatCard(
+        modifier = modifier.fillMaxWidth(),
+        cornerRadius = ConduitRadius.ChatCard,
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            steps.forEachIndexed { idx, step ->
+                if (idx > 0) {
+                    HorizontalDivider(
+                        modifier = Modifier.padding(start = 51.dp),
+                        thickness = 0.5.dp,
+                        color = ConduitColors.Divider,
+                    )
+                }
+                val initiallyExpanded = when (step) {
+                    is ChatStepEntry.Reasoning -> false
+                    is ChatStepEntry.Tool -> initiallyExpandedTools
+                }
+                ChatStepRow(
+                    step = step,
+                    initiallyExpanded = initiallyExpanded,
+                )
             }
         }
     }
 }
 
+@Composable
+private fun ChatStepRow(
+    step: ChatStepEntry,
+    initiallyExpanded: Boolean,
+) {
+    val device by ChatDeviceSettings.values.collectAsStateWithLifecycle()
+    val view = LocalView.current
+    val reduceMotion = rememberReduceMotion()
+    val label = step.label
+    var expanded by remember(label, initiallyExpanded) { mutableStateOf(initiallyExpanded) }
+    val chevronRotation by animateFloatAsState(
+        targetValue = if (expanded) 0f else -90f,
+        animationSpec = ConduitMotion.easeSpec(reduceMotion),
+        label = "stepChevronRotation",
+    )
+
+    val isRunning: Boolean
+    val title: String
+    val subtitle: String?
+    val icon: ImageVector
+    val tint: Color
+    val detailInput: String?
+    val detailOutput: String?
+
+    when (step) {
+        is ChatStepEntry.Reasoning -> {
+            isRunning = step.isLive
+            title = if (step.isLive) tr("Thinking…") else tr("Thought process")
+            subtitle = trf("%s chars", step.content.length)
+            icon = Icons.Rounded.Psychology
+            tint = ConduitColors.Scheduled
+            detailInput = null
+            detailOutput = step.content
+        }
+        is ChatStepEntry.Tool -> {
+            val visual = toolCategoryVisual(step.tool.name)
+            isRunning = !step.tool.done
+            title = prettyToolName(step.tool.name)
+            subtitle = if (isRunning) tr("Running") else tr("Done")
+            icon = visual.first
+            tint = visual.second
+            detailInput = step.tool.input?.takeIf { it.isNotBlank() }
+            detailOutput = step.tool.output?.takeIf { it.isNotBlank() }
+        }
+    }
+
+    val hasDetail = detailInput != null || detailOutput != null
+
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .then(
+                    if (hasDetail) {
+                        Modifier.clickable(role = SemanticsRole.Button) {
+                            Haptics.tap(view)
+                            expanded = !expanded
+                        }
+                    } else {
+                        Modifier
+                    },
+                )
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(11.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(26.dp)
+                    .clip(CircleShape)
+                    .background(tint.copy(alpha = 0.14f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (isRunning) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(14.dp),
+                        strokeWidth = 1.8.dp,
+                        color = tint,
+                    )
+                } else {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = tint,
+                        modifier = Modifier.size(14.dp),
+                    )
+                }
+            }
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodySmall,
+                fontWeight = FontWeight.Medium,
+                color = ConduitColors.TextPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            if (!subtitle.isNullOrBlank()) {
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.labelSmall.tabularNumbers(),
+                    color = if (isRunning) ConduitColors.Accent else ConduitColors.TextTertiary,
+                )
+            }
+            if (hasDetail) {
+                Icon(
+                    imageVector = Icons.Rounded.KeyboardArrowDown,
+                    contentDescription = if (expanded) tr("Collapse") else tr("Expand"),
+                    tint = ConduitColors.TextTertiary,
+                    modifier = Modifier
+                        .size(17.dp)
+                        .rotate(chevronRotation),
+                )
+            }
+        }
+
+        AnimatedVisibility(visible = expanded && hasDetail) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 51.dp, end = 14.dp, bottom = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                detailInput?.let { input ->
+                    Text(
+                        text = input.lineSequence().take(12).joinToString("\n"),
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 12.sp * device.textSize.scale,
+                        lineHeight = 17.sp * device.textSize.scale,
+                        color = ConduitColors.TextSecondary,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(ConduitColors.TextPrimary.copy(alpha = 0.04f))
+                            .padding(8.dp),
+                    )
+                }
+                detailOutput?.let { output ->
+                    SelectionContainer {
+                        val isReasoning = step is ChatStepEntry.Reasoning
+                        Text(
+                            text = output.lineSequence().take(24).joinToString("\n"),
+                            style = MaterialTheme.typography.bodySmall,
+                            fontFamily = if (isReasoning) device.fontStyle.fontFamily() else FontFamily.Monospace,
+                            fontWeight = if (isReasoning) device.fontStyle.bodyFontWeight() else null,
+                            fontSize = (if (isReasoning) 13.sp else 12.sp) * device.textSize.scale,
+                            lineHeight = (if (isReasoning) 18.sp else 17.sp) * device.textSize.scale,
+                            color = ConduitColors.TextSecondary,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun toolCategoryVisual(rawName: String): Pair<ImageVector, Color> {
+    val name = rawName.lowercase(Locale.ROOT)
+    return when {
+        name.contains("terminal") || name.contains("shell") || name.contains("bash") || name.contains("exec") ->
+            Icons.Rounded.Terminal to ConduitColors.Success
+        name.contains("code") || name.contains("python") || name.contains("script") ->
+            Icons.Rounded.Code to ConduitColors.Success
+        name.contains("file") || name.contains("read") || name.contains("write") || name.contains("patch") || name.contains("dir") ->
+            Icons.Rounded.FolderOpen to ConduitColors.Accent
+        name.contains("browser") || name.contains("navigate") ->
+            Icons.Rounded.Web to ConduitColors.Aura
+        name.contains("web") || name.contains("fetch") || name.contains("search") || name.contains("http") ->
+            Icons.Rounded.Language to ConduitColors.Aura
+        name.contains("delegate") || name.contains("agent") || name.contains("team") ->
+            Icons.Rounded.Group to ConduitColors.Accent
+        name.contains("memory") || name.contains("recall") || name.contains("session_search") ->
+            Icons.Rounded.Memory to ConduitColors.Scheduled
+        name.contains("image") || name.contains("vision") || name.contains("photo") ->
+            Icons.Rounded.Image to ConduitColors.Voice
+        name.contains("audio") || name.contains("tts") || name.contains("voice") || name.contains("speech") ->
+            Icons.Rounded.GraphicEq to ConduitColors.Voice
+        name.contains("todo") || name.contains("plan") || name.contains("task") ->
+            Icons.Rounded.TaskAlt to ConduitColors.Accent
+        name.contains("cron") || name.contains("schedule") || name.contains("timer") ->
+            Icons.Rounded.Schedule to ConduitColors.Scheduled
+        name.contains("message") || name.contains("send") || name.contains("notify") ->
+            Icons.AutoMirrored.Rounded.Send to ConduitColors.Accent
+        name.contains("skill") ->
+            Icons.Rounded.AutoAwesome to ConduitColors.Accent
+        name.contains("mcp") || name.contains("connect") ->
+            Icons.Rounded.Hub to ConduitColors.Aura
+        name.contains("phone") || name.contains("call") ->
+            Icons.Rounded.PhoneAndroid to ConduitColors.Accent
+        name.contains("home") || name.contains("ha_") ->
+            Icons.Rounded.Home to ConduitColors.Attention
+        else -> Icons.Rounded.Build to ConduitColors.TextSecondary
+    }
+}
+
+private fun copyMessageText(context: android.content.Context, text: String) {
+    val clipboard = context.getSystemService(ClipboardManager::class.java)
+    clipboard?.setPrimaryClip(ClipData.newPlainText("Message", text))
+}
+
+private fun prettyToolName(raw: String): String = raw
+    .replace('_', ' ')
+    .replace('-', ' ')
+    .trim()
+    .replaceFirstChar { it.uppercase() }
+
+private fun formatElapsed(totalSeconds: Long): String {
+    val m = totalSeconds / 60L
+    val s = totalSeconds % 60L
+    return String.format(Locale.US, "%d:%02d", m, s)
+}
+
 /**
- * One board inside an assistant row (iOS `ChatBoardView`, ChatView.swift:3070-3101):
- * its cards where Hermes could draw them, the plugin's Markdown where it
- * couldn't, and "Updated below" where a later live card replaced this one.
+ * One board inside an assistant row: its cards where Hermes could draw them,
+ * the plugin's Markdown where it couldn't, and "Updated below" where a later live card replaced it.
  */
 @Composable
 private fun AssistantCardBoard(
@@ -591,58 +1193,6 @@ private fun SystemMessage(text: String, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun CollapsibleRow(
-    label: String,
-    body: String,
-    monospace: Boolean,
-    /** Detailed steps open themselves; Summary keeps them folded. */
-    initiallyExpanded: Boolean = false,
-) {
-    val device by ChatDeviceSettings.values.collectAsStateWithLifecycle()
-    var expanded by remember(label, initiallyExpanded) { mutableStateOf(initiallyExpanded) }
-    Column(modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(app.conduit.android.ui.theme.ConduitColors.overlay(0.05f), RoundedCornerShape(22.dp))
-                .border(0.5.dp, app.conduit.android.ui.theme.ConduitColors.overlay(0.07f), RoundedCornerShape(22.dp))
-                .clickable { expanded = !expanded }
-                .padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = tr(label),
-                color = ConduitColors.TextSecondary,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Medium,
-            )
-            Spacer(Modifier.weight(1f))
-            Icon(
-                ConduitIcons.ChevronDown,
-                contentDescription = null,
-                tint = ConduitColors.TextTertiary,
-                modifier = Modifier
-                    .size(11.dp)
-                    .rotate(if (expanded) 180f else 0f),
-            )
-        }
-        AnimatedVisibility(visible = expanded) {
-            Surface(shape = RoundedCornerShape(16.dp), color = ConduitColors.SurfaceVariant, modifier = Modifier.fillMaxWidth().padding(top = 6.dp)) {
-                Text(
-                    text = body.ifEmpty { "…" },
-                    style = MaterialTheme.typography.bodySmall,
-                    fontFamily = if (monospace) FontFamily.Monospace else device.fontStyle.fontFamily(),
-                    fontWeight = if (monospace) null else device.fontStyle.bodyFontWeight(),
-                    fontSize = MaterialTheme.typography.bodySmall.fontSize * device.textSize.scale,
-                    color = ConduitColors.TextSecondary,
-                    modifier = Modifier.padding(12.dp),
-                )
-            }
-        }
-    }
-}
-
-@Composable
 private fun formatMessageTime(timestamp: Double?): String {
     val context = LocalContext.current
     val epochMs = remember(timestamp) {
@@ -651,16 +1201,6 @@ private fun formatMessageTime(timestamp: Double?): String {
     return DateFormat.getTimeFormat(context).format(Date(epochMs))
 }
 
-/**
- * A sent message's pictures and files, under its words and leading-aligned
- * with them (iOS `UserMessageContent`, ChatView.swift:2290-2310; the files
- * follow the pictures, `UserAttachmentPreviews`, ChatView.swift:2337-2376).
- *
- * One picture shows whole: 224 pt wide at its own shape, cropped to fill
- * (`imagePreview`, ChatView.swift:2720-2745). Two or more go as the iOS
- * mosaic of at most four tiles, the fourth saying "+N" past four
- * (`PictureGrid`, PictureGrid.swift:9-116). A tap opens the viewer there.
- */
 @Composable
 private fun UserAttachmentPreviews(
     attachments: List<Attachment>,
@@ -668,8 +1208,6 @@ private fun UserAttachmentPreviews(
     onOpenPicture: (String) -> Unit,
 ) {
     val pictures = attachments.filter { it.kind == AttachmentKind.Image }
-    // iOS stacks the reply's text, its pictures and its files 9 pt apart
-    // (VStack(spacing: 9), ChatView.swift:2296-2310).
     Column(
         horizontalAlignment = Alignment.Start,
         verticalArrangement = Arrangement.spacedBy(9.dp),
@@ -697,7 +1235,6 @@ private fun UserAttachmentPreviews(
     }
 }
 
-/** The mosaic's plans in dp, filled with the pictures it shows. */
 @Composable
 private fun PictureMosaic(
     pictures: List<Attachment>,
@@ -728,13 +1265,6 @@ private fun PictureMosaic(
     }
 }
 
-/**
- * One mosaic tile: the picture cropped to fill it, the tile's own corners
- * inside the mosaic, its hairline rim, and the "+N" veil on the last tile
- * shown (`PictureTileImage` / `PictureGridMoreBadge`, PictureGrid.swift:152-190).
- * A tile still loading, or one that won't, keeps the same square with its
- * spinner or symbol (`PictureTilePlaceholder`).
- */
 @Composable
 private fun PictureTile(
     attachment: Attachment,
@@ -788,15 +1318,8 @@ private fun PictureTile(
     }
 }
 
-/** What a picture's place shows before (or instead of) the picture itself. */
 private enum class PictureState { Loading, Loaded, Unavailable, Attached }
 
-/**
- * A tile's backing while its picture loads or when it won't: the tile filled
- * with the accent's white veil and a spinner or a symbol in it (iOS
- * `PictureTilePlaceholder`, PictureGrid.swift:127-150). A loaded tile draws
- * nothing of its own.
- */
 @Composable
 private fun PictureTilePlaceholder(state: PictureState) {
     if (state == PictureState.Loaded) return
@@ -812,7 +1335,7 @@ private fun PictureTilePlaceholder(state: PictureState) {
             )
         } else {
             Icon(
-                imageVector = if (state == PictureState.Unavailable) Icons.Filled.BrokenImage else Icons.Filled.Image,
+                imageVector = if (state == PictureState.Unavailable) Icons.Rounded.BrokenImage else Icons.Rounded.Image,
                 contentDescription = null,
                 tint = Color.White.copy(alpha = 0.85f),
                 modifier = Modifier.size(20.dp),
@@ -821,13 +1344,6 @@ private fun PictureTilePlaceholder(state: PictureState) {
     }
 }
 
-/**
- * One picture of a message: 224 pt wide at the picture's own shape, cropped
- * to fill, 14 pt corners and a hairline rim over the accent bubble (iOS
- * `imagePreview` / `previewHeight(for:)`, ChatView.swift:2720-2745). While it
- * loads, or when it won't, its place says so (iOS `placeholder` and the
- * unavailable label, ChatView.swift:2570-2600).
- */
 @Composable
 private fun UserPicturePreview(
     attachment: Attachment,
@@ -872,10 +1388,6 @@ private fun UserPicturePreview(
     )
 }
 
-/**
- * The small capsule a picture's place says "Loading image…", "Image
- * unavailable" or "Image attached" in (iOS' label, ChatView.swift:2575-2590).
- */
 @Composable
 private fun PictureChip(state: PictureState) {
     Row(
@@ -892,7 +1404,7 @@ private fun PictureChip(state: PictureState) {
             )
         } else {
             Icon(
-                imageVector = if (state == PictureState.Unavailable) Icons.Filled.BrokenImage else Icons.Filled.Image,
+                imageVector = if (state == PictureState.Unavailable) Icons.Rounded.BrokenImage else Icons.Rounded.Image,
                 contentDescription = null,
                 tint = Color.White.copy(alpha = 0.85f),
                 modifier = Modifier.size(14.dp),
@@ -912,24 +1424,19 @@ private fun PictureChip(state: PictureState) {
     }
 }
 
-/**
- * A file that isn't a picture, under the message's pictures (iOS
- * `UserDocumentAttachmentChip`'s chip, ChatView.swift:2795-2860): its name
- * and type on the accent bubble's white veil.
- */
 @Composable
 private fun UserDocumentPreview(attachment: Attachment) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .background(Color.White.copy(alpha = 0.12f), RoundedCornerShape(12.dp))
+            .background(Color.White.copy(alpha = 0.14f), RoundedCornerShape(12.dp))
             .padding(horizontal = 10.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(
-            Icons.Filled.Description,
+            imageVector = Icons.Rounded.Description,
             contentDescription = null,
-            tint = Color.White.copy(alpha = 0.85f),
+            tint = Color.White.copy(alpha = 0.88f),
             modifier = Modifier.size(16.dp),
         )
         Spacer(Modifier.width(8.dp))
@@ -943,7 +1450,7 @@ private fun UserDocumentPreview(attachment: Attachment) {
             )
             Text(
                 text = AttachmentTypePolicy.detailLabel(attachment),
-                color = Color.White.copy(alpha = 0.75f),
+                color = Color.White.copy(alpha = 0.78f),
                 fontSize = 11.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,

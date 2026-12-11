@@ -1,10 +1,18 @@
 package app.conduit.android.ui
 
+import app.conduit.android.data.PulseQuietReason
+import app.conduit.android.push.ActivePushTransport
+import app.conduit.android.push.E2EStatusSnapshot
+import app.conduit.android.push.NotificationDetail
 import app.conduit.android.push.PairedDevice
+import app.conduit.android.push.PairedGatewayInfo
 import app.conduit.android.push.PairingStatus
 import app.conduit.android.push.ProfilePairing
 import app.conduit.android.push.PushException
 import app.conduit.android.push.PushPairingClient
+import app.conduit.android.push.PushTransportPreference
+import app.conduit.android.push.PushTransportResolver
+import app.conduit.android.push.UnifiedPushDistributor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -17,14 +25,16 @@ import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 
 /**
- * Settings > Notifications, ported from iOS `NotificationsSettingsDetail`
- * (AuxiliaryViews.swift:4436-4980), against a [PushPairingClient].
+ * Settings > Notifications, covering original iOS `NotificationsSettingsDetail`
+ * parity plus multi-transport, UnifiedPush, E2EE rotation, paired
+ * gateway controls, local test notifications, and Pulse quiet-mode banner.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class PairingViewModelTest {
@@ -42,6 +52,22 @@ class PairingViewModelTest {
 
     private fun device(id: String, main: Boolean = false) =
         PairedDevice(installationId = id, name = null, isMain = main, relayRejected = false)
+
+    private fun gateway(
+        id: String,
+        installId: String = "inst-$id",
+        name: String? = "Pixel 9",
+        main: Boolean = false,
+        thisDevice: Boolean = false,
+    ) = PairedGatewayInfo(
+        gatewayId = id,
+        installationId = installId,
+        deviceName = name,
+        isMain = main,
+        isThisDevice = thisDevice,
+    )
+
+    // --- Existing 8 tests (preserved) ---
 
     @Test
     fun `pairing pairs the profile and reads the status again`() = runTest {
@@ -190,41 +216,345 @@ class PairingViewModelTest {
         assertFalse(isValidRelayInput("ftp://push.example.com"))
     }
 
+    // --- Multi-transport, UnifiedPush, E2EE, Gateway, Test & Pulse Quiet tests ---
+
+    @Test
+    fun `switching transport preference updates active transport and clears errors`() = runTest {
+        val fake = FakeClient().apply {
+            firebaseAvailable = true
+            distributorsList = listOf(UnifiedPushDistributor("io.heckel.ntfy", "ntfy"))
+        }
+        val vm = PairingViewModel(fake, profile)
+        advanceUntilIdle()
+
+        assertEquals(PushTransportPreference.AUTO, vm.state.value.transportPreference)
+        assertEquals(ActivePushTransport.DIRECT, vm.state.value.activeTransport)
+
+        vm.setTransportPreference(PushTransportPreference.DIRECT)
+        advanceUntilIdle()
+        assertEquals(PushTransportPreference.DIRECT, vm.state.value.transportPreference)
+        assertEquals(ActivePushTransport.DIRECT, vm.state.value.activeTransport)
+
+        vm.setTransportPreference(PushTransportPreference.UNIFIED_PUSH)
+        advanceUntilIdle()
+        assertEquals(PushTransportPreference.UNIFIED_PUSH, vm.state.value.transportPreference)
+        assertEquals(ActivePushTransport.UNIFIED_PUSH, vm.state.value.activeTransport)
+
+        vm.setTransportPreference(PushTransportPreference.FCM)
+        advanceUntilIdle()
+        assertEquals(PushTransportPreference.FCM, vm.state.value.transportPreference)
+        assertEquals(ActivePushTransport.FCM, vm.state.value.activeTransport)
+        assertEquals(
+            listOf(
+                PushTransportPreference.DIRECT,
+                PushTransportPreference.UNIFIED_PUSH,
+                PushTransportPreference.FCM,
+            ),
+            fake.transportPreferenceCalls,
+        )
+    }
+
+    @Test
+    fun `direct mode enables immediately with empty relay URL`() = runTest {
+        val fake = FakeClient().apply {
+            registered.value = false
+            firebaseAvailable = false
+        }
+        val vm = PairingViewModel(fake, profile)
+        advanceUntilIdle()
+
+        assertEquals("", vm.state.value.relayUrl)
+        assertEquals(ActivePushTransport.DIRECT, vm.state.value.activeTransport)
+        assertFalse(vm.state.value.isRegistered)
+
+        vm.enable()
+        advanceUntilIdle()
+
+        assertEquals(1, fake.enableCalls)
+        assertTrue(vm.state.value.isRegistered)
+        assertNull(vm.state.value.notificationsError)
+        assertEquals(ActivePushTransport.DIRECT, vm.state.value.activeTransport)
+    }
+
+    @Test
+    fun `UnifiedPush distributor selection updates state, handles failure, and supports disconnect`() = runTest {
+        val ntfy = UnifiedPushDistributor("io.heckel.ntfy", "ntfy")
+        val sunup = UnifiedPushDistributor("org.unifiedpush.distributor.sunup", "Sunup")
+        val fake = FakeClient().apply {
+            distributorsList = listOf(ntfy, sunup)
+        }
+        val vm = PairingViewModel(fake, profile)
+        advanceUntilIdle()
+
+        assertEquals(listOf(ntfy, sunup), vm.state.value.distributors)
+
+        vm.selectUnifiedPushDistributor(ntfy.packageName)
+        advanceUntilIdle()
+        assertEquals(ntfy.packageName, vm.state.value.selectedDistributor)
+        assertEquals(ActivePushTransport.UNIFIED_PUSH, vm.state.value.activeTransport)
+        assertNull(vm.state.value.distributorError)
+
+        fake.selectDistributorResult = false
+        vm.selectUnifiedPushDistributor(sunup.packageName)
+        advanceUntilIdle()
+        assertEquals(ntfy.packageName, vm.state.value.selectedDistributor)
+        assertNotNull(vm.state.value.distributorError)
+
+        fake.selectDistributorResult = true
+        vm.selectUnifiedPushDistributor(null)
+        advanceUntilIdle()
+        assertNull(vm.state.value.selectedDistributor)
+        assertEquals(ActivePushTransport.DIRECT, vm.state.value.activeTransport)
+        assertNull(vm.state.value.distributorError)
+    }
+
+    @Test
+    fun `E2E key rotation handles success, unsupported 404 fallback, and errors`() = runTest {
+        val fake = FakeClient().apply {
+            e2e.value = E2EStatusSnapshot(
+                hasKeys = true,
+                activeKeyCount = 1,
+                currentKid = "kid-old-12345678",
+                currentKeyCreatedAtMs = 1_700_000_000_000L,
+            )
+            rotateResult = true
+            rotatedSnapshot = E2EStatusSnapshot(
+                hasKeys = true,
+                activeKeyCount = 1,
+                currentKid = "kid-new-98765432",
+                currentKeyCreatedAtMs = 1_700_000_500_000L,
+                lastRotatedAtMs = 1_700_000_500_000L,
+            )
+        }
+        val vm = PairingViewModel(fake, profile)
+        advanceUntilIdle()
+
+        vm.rotateE2EKeys()
+        advanceUntilIdle()
+        assertEquals(listOf(profile), fake.rotateCalls)
+        assertFalse(vm.state.value.rotatingKeys)
+        assertEquals("kid-new-98765432", vm.state.value.e2eStatus.currentKid)
+        assertTrue(vm.state.value.e2eFeedback?.isPositive == true)
+        assertFalse(vm.state.value.e2eFeedback?.isError == true)
+
+        // Server plugin without /e2e/rotate returns false -> calm informational banner
+        fake.rotateResult = false
+        vm.rotateE2EKeys()
+        advanceUntilIdle()
+        assertFalse(vm.state.value.rotatingKeys)
+        assertFalse(vm.state.value.e2eFeedback?.isPositive == true)
+        assertFalse(vm.state.value.e2eFeedback?.isError == true)
+        assertTrue(vm.state.value.e2eFeedback?.message?.contains("/e2e/rotate") == true)
+
+        // Network/plugin failure throws PushException -> error banner
+        fake.rotateError = PushException("Dashboard offline.")
+        vm.rotateE2EKeys()
+        advanceUntilIdle()
+        assertFalse(vm.state.value.rotatingKeys)
+        assertTrue(vm.state.value.e2eFeedback?.isError == true)
+        assertEquals("Dashboard offline.", vm.state.value.e2eFeedback?.message)
+    }
+
+    @Test
+    fun `paired gateways support Set Main and Remove with optimistic update and graceful fallback`() = runTest {
+        val gw1 = gateway("gw-alpha-111111", installId = "inst-1", name = "Pixel 9", main = true, thisDevice = true)
+        val gw2 = gateway("gw-beta-222222", installId = "inst-2", name = "Pixel Fold", main = false, thisDevice = false)
+        val fake = FakeClient().apply {
+            gateways.value = listOf(gw1, gw2)
+            setMainResult = true
+            removeResult = true
+        }
+        val vm = PairingViewModel(fake, profile)
+        advanceUntilIdle()
+        assertEquals(2, vm.state.value.pairedGateways.size)
+
+        vm.setMainGateway(gw2)
+        advanceUntilIdle()
+        assertEquals(listOf(Triple(profile, gw2.gatewayId, gw2.installationId)), fake.setMainCalls)
+        assertTrue(vm.state.value.pairedGateways.first { it.gatewayId == gw2.gatewayId }.isMain)
+        assertFalse(vm.state.value.pairedGateways.first { it.gatewayId == gw1.gatewayId }.isMain)
+        assertTrue(vm.state.value.gatewayFeedback?.isPositive == true)
+
+        vm.removeGateway(gw1)
+        advanceUntilIdle()
+        assertEquals(listOf(Triple(profile, gw1.gatewayId, gw1.installationId)), fake.removeCalls)
+        assertEquals(listOf(gw2.gatewayId), vm.state.value.pairedGateways.map { it.gatewayId })
+        assertTrue(vm.state.value.gatewayFeedback?.isPositive == true)
+
+        // Unsupported server returns false -> non-error notice, list unchanged
+        fake.removeResult = false
+        vm.removeGateway(gw2)
+        advanceUntilIdle()
+        assertEquals(listOf(gw2.gatewayId), vm.state.value.pairedGateways.map { it.gatewayId })
+        assertFalse(vm.state.value.gatewayFeedback?.isPositive == true)
+        assertFalse(vm.state.value.gatewayFeedback?.isError == true)
+    }
+
+    @Test
+    fun `local test notification reports success and permission failure feedback`() = runTest {
+        val fake = FakeClient().apply { localTestResult = true }
+        val vm = PairingViewModel(fake, profile)
+        advanceUntilIdle()
+
+        vm.sendTestNotification()
+        assertEquals(1, fake.localTestCalls)
+        assertTrue(vm.state.value.testNotificationFeedback?.isPositive == true)
+        assertFalse(vm.state.value.testNotificationFeedback?.isError == true)
+
+        fake.localTestResult = false
+        vm.sendTestNotification()
+        assertEquals(2, fake.localTestCalls)
+        assertFalse(vm.state.value.testNotificationFeedback?.isPositive == true)
+        assertTrue(vm.state.value.testNotificationFeedback?.isError == true)
+    }
+
+    @Test
+    fun `Pulse quiet mode loads banner state, resumes cleanly, and never crashes when unavailable`() = runTest {
+        val fake = FakeClient()
+        var clearCalls = 0
+        val pulseClient = object : PulseQuietClient {
+            override suspend fun loadQuietState(): PulseQuietStatus =
+                PulseQuietStatus(quietNow = PulseQuietReason.UNTIL, quietEndsAt = 1_800_000_000_000L)
+
+            override suspend fun clearQuiet(): PulseQuietStatus {
+                clearCalls += 1
+                return PulseQuietStatus(quietNow = null, quietEndsAt = null)
+            }
+        }
+        val vm = PairingViewModel(fake, profile, pulseClient)
+        advanceUntilIdle()
+
+        assertEquals(PulseQuietReason.UNTIL, vm.state.value.pulseQuietNow)
+        assertEquals(1_800_000_000_000L, vm.state.value.pulseQuietEndsAt)
+
+        vm.resumePulse()
+        advanceUntilIdle()
+        assertEquals(1, clearCalls)
+        assertNull(vm.state.value.pulseQuietNow)
+        assertNull(vm.state.value.pulseQuietEndsAt)
+        assertNull(vm.state.value.pulseError)
+
+        // Unavailable Pulse never crashes init
+        val failingPulse = object : PulseQuietClient {
+            override suspend fun loadQuietState(): PulseQuietStatus = error("404 Pulse not installed")
+            override suspend fun clearQuiet(): PulseQuietStatus = error("404 Pulse not installed")
+        }
+        val vm2 = PairingViewModel(fake, profile, failingPulse)
+        advanceUntilIdle()
+        assertNull(vm2.state.value.pulseQuietNow)
+        assertNull(vm2.state.value.pulseError)
+    }
+
     /** A [PushPairingClient] whose answers the test sets, and which records what it was asked. */
     private class FakeClient(var status: PairingStatus = PairingStatus(ProfilePairing.Unpaired)) : PushPairingClient {
 
         val registered = MutableStateFlow(true)
         private val relay = MutableStateFlow("")
+        val transportPref = MutableStateFlow(PushTransportPreference.AUTO)
+        val activeTransportFlow = MutableStateFlow(ActivePushTransport.DIRECT)
+        val directFlow = MutableStateFlow(false)
+        val upDistributor = MutableStateFlow<String?>(null)
+        val upEndpoint = MutableStateFlow<String?>(null)
+        val e2e = MutableStateFlow(E2EStatusSnapshot())
+        val gateways = MutableStateFlow<List<PairedGatewayInfo>>(emptyList())
+
         override val relayUrl: StateFlow<String> = relay
         override val isRegistered: StateFlow<Boolean> = registered
+        override val detail = MutableStateFlow(NotificationDetail.ChatNames)
+        override val transportPreference: StateFlow<PushTransportPreference> = transportPref
+        override val activeTransportState: StateFlow<ActivePushTransport> = activeTransportFlow
+        override val directEnabled: StateFlow<Boolean> = directFlow
+        override val unifiedPushDistributor: StateFlow<String?> = upDistributor
+        override val unifiedPushEndpoint: StateFlow<String?> = upEndpoint
+        override val e2eStatusState: StateFlow<E2EStatusSnapshot> = e2e
+        override val pairedGateways: StateFlow<List<PairedGatewayInfo>> = gateways
 
+        var firebaseAvailable = false
+        var distributorsList: List<UnifiedPushDistributor> = emptyList()
+        var selectDistributorResult = true
+        var localTestResult = true
+        var rotateResult = false
+        var rotatedSnapshot: E2EStatusSnapshot? = null
+        var rotateError: PushException? = null
+        var setMainResult = false
+        var removeResult = false
         var pairError: PushException? = null
         var enableError: PushException? = null
         var statusError: PushException? = null
+
         var enableCalls = 0
         var disableCalls = 0
+        var localTestCalls = 0
         val pairCalls = mutableListOf<String>()
         val statusCalls = mutableListOf<String>()
         val relaySaves = mutableListOf<String>()
+        val transportPreferenceCalls = mutableListOf<PushTransportPreference>()
+        val rotateCalls = mutableListOf<String>()
+        val setMainCalls = mutableListOf<Triple<String, String, String?>>()
+        val removeCalls = mutableListOf<Triple<String, String, String?>>()
 
-        override val detail = kotlinx.coroutines.flow.MutableStateFlow(app.conduit.android.push.NotificationDetail.ChatNames)
-    override suspend fun setDetail(detail: app.conduit.android.push.NotificationDetail) {
-        this.detail.value = detail
-    }
+        private fun recomputeActive(): ActivePushTransport {
+            val resolved = PushTransportResolver.resolve(
+                preference = transportPref.value,
+                fcmAvailable = firebaseAvailable,
+                hasRelayUrl = relay.value.isNotBlank(),
+                unifiedPushDistributorSelected = !upDistributor.value.isNullOrBlank(),
+            )
+            activeTransportFlow.value = resolved
+            return resolved
+        }
 
-    override fun setRelayUrl(url: String) {
+        override fun activeTransport(): ActivePushTransport = recomputeActive()
+
+        override fun isFirebaseAvailable(): Boolean = firebaseAvailable
+
+        override fun availableUnifiedPushDistributors(): List<UnifiedPushDistributor> = distributorsList
+
+        override fun setTransportPreference(preference: PushTransportPreference) {
+            transportPreferenceCalls += preference
+            transportPref.value = preference
+            recomputeActive()
+        }
+
+        override fun selectUnifiedPushDistributor(packageName: String?): Boolean {
+            if (!selectDistributorResult) return false
+            upDistributor.value = packageName?.trim()?.takeIf { it.isNotEmpty() }
+            if (upDistributor.value == null) upEndpoint.value = null
+            recomputeActive()
+            return true
+        }
+
+        override fun sendLocalTestNotification(): Boolean {
+            localTestCalls += 1
+            return localTestResult
+        }
+
+        override fun e2eStatus(): E2EStatusSnapshot = e2e.value
+
+        override fun pairedGatewaysSnapshot(): List<PairedGatewayInfo> = gateways.value
+
+        override suspend fun setDetail(detail: NotificationDetail) {
+            this.detail.value = detail
+        }
+
+        override fun setRelayUrl(url: String) {
             relaySaves += url
             relay.value = url
+            recomputeActive()
         }
 
         override suspend fun enable() {
             enableCalls += 1
             enableError?.let { throw it }
+            if (recomputeActive() == ActivePushTransport.DIRECT) {
+                directFlow.value = true
+            }
             registered.value = true
         }
 
         override suspend fun disable() {
             disableCalls += 1
+            directFlow.value = false
             registered.value = false
         }
 
@@ -237,6 +567,31 @@ class PairingViewModelTest {
         override suspend fun pair(profile: String) {
             pairCalls += profile
             pairError?.let { throw it }
+        }
+
+        override suspend fun rotateE2EKey(profile: String): Boolean {
+            rotateCalls += profile
+            rotateError?.let { throw it }
+            if (rotateResult) {
+                rotatedSnapshot?.let { e2e.value = it }
+            }
+            return rotateResult
+        }
+
+        override suspend fun setMainGateway(profile: String, gatewayId: String, installationId: String?): Boolean {
+            setMainCalls += Triple(profile, gatewayId, installationId)
+            if (setMainResult) {
+                gateways.value = gateways.value.map { it.copy(isMain = it.gatewayId == gatewayId) }
+            }
+            return setMainResult
+        }
+
+        override suspend fun removePairing(profile: String, gatewayId: String, installationId: String?): Boolean {
+            removeCalls += Triple(profile, gatewayId, installationId)
+            if (removeResult) {
+                gateways.value = gateways.value.filterNot { it.gatewayId == gatewayId }
+            }
+            return removeResult
         }
     }
 }

@@ -179,6 +179,8 @@ class VoiceConversationController(
             afterSpeech()
             return
         }
+        // Flush any deferred speech-recognizer chime-tail mute before TTS/Hermes starts speaking.
+        listener.restoreAudioNow()
         state = VoiceState.Speaking
         speaker.speak(
             text = reply,
@@ -232,6 +234,7 @@ class VoiceConversationController(
 
     override fun release() {
         close()
+        listener.destroy()
         speaker.shutdown()
         scope.cancel()
     }

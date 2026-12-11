@@ -3,6 +3,7 @@ package app.conduit.android.push
 import android.content.Context
 import android.content.SharedPreferences
 import android.util.Log
+import androidx.core.content.edit
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 import app.conduit.android.data.openOrReset
@@ -115,6 +116,33 @@ interface PushStore {
     /** The keyless pairings plaintext may still come from; frozen at the first key. */
     var knownGatewayIds: Set<String>
 
+    /** User-chosen push delivery transport (`auto`, `direct`, `unified_push`, `fcm`). */
+    var transportPreference: PushTransportPreference
+
+    /** Selected UnifiedPush distributor package name (e.g., ntfy, NextPush, Sunup), or null. */
+    var unifiedPushDistributor: String?
+
+    /** Current UnifiedPush push endpoint URL issued by the distributor, or null. */
+    var unifiedPushEndpoint: String?
+
+    /** Connector registration token used to authenticate UnifiedPush distributor broadcasts. */
+    var unifiedPushToken: String?
+
+    /** Whether Direct Connection host polling is enabled. */
+    var directEnabled: Boolean
+
+    /** Epoch millis of the last manual or automatic E2E key rotation, or null if never rotated. */
+    var e2eRotatedAtMs: Long?
+
+    /** Whether this device is currently marked as the main gateway on the paired profile. */
+    var isMainGateway: Boolean
+
+    /** Bounded ordered list of Direct Connection item IDs already notified. */
+    var directPollMemory: List<String>
+
+    /** Lock-screen notification detail preference (persisted even in Direct/UnifiedPush mode). */
+    var notificationDetail: NotificationDetail
+
     fun keyRecords(): List<NotificationE2E.KeyRecord>
 
     fun saveKey(record: NotificationE2E.KeyRecord)
@@ -135,6 +163,15 @@ class InMemoryPushStore : PushStore {
     @Volatile override var registration: RelayRegistration? = null
     @Volatile override var keysProvisioned: Boolean = false
     @Volatile override var knownGatewayIds: Set<String> = emptySet()
+    @Volatile override var transportPreference: PushTransportPreference = PushTransportPreference.AUTO
+    @Volatile override var unifiedPushDistributor: String? = null
+    @Volatile override var unifiedPushEndpoint: String? = null
+    @Volatile override var unifiedPushToken: String? = null
+    @Volatile override var directEnabled: Boolean = false
+    @Volatile override var e2eRotatedAtMs: Long? = null
+    @Volatile override var isMainGateway: Boolean = false
+    @Volatile override var directPollMemory: List<String> = emptyList()
+    @Volatile override var notificationDetail: NotificationDetail = NotificationDetail.ChatNames
 
     private val keys = ConcurrentHashMap<String, NotificationE2E.KeyRecord>()
     private val dashboards = ConcurrentHashMap<String, String>()
@@ -201,7 +238,7 @@ class EncryptedPushStore(context: Context) : PushStore {
     override var relayUrl: String
         get() = prefs.getString(KEY_RELAY_URL, null).orEmpty()
         set(value) {
-            prefs.edit().putString(KEY_RELAY_URL, value).apply()
+            prefs.edit { putString(KEY_RELAY_URL, value) }
         }
 
     @get:Synchronized
@@ -215,22 +252,103 @@ class EncryptedPushStore(context: Context) : PushStore {
             }
         }
         set(value) {
-            val editor = prefs.edit()
-            if (value == null) editor.remove(KEY_REGISTRATION)
-            else editor.putString(KEY_REGISTRATION, registrationToJson(value).toString())
-            editor.apply()
+            prefs.edit {
+                if (value == null) remove(KEY_REGISTRATION)
+                else putString(KEY_REGISTRATION, registrationToJson(value).toString())
+            }
         }
 
     override var keysProvisioned: Boolean
         get() = prefs.getBoolean(KEY_KEYS_PROVISIONED, false)
         set(value) {
-            prefs.edit().putBoolean(KEY_KEYS_PROVISIONED, value).apply()
+            prefs.edit { putBoolean(KEY_KEYS_PROVISIONED, value) }
         }
 
     override var knownGatewayIds: Set<String>
         get() = prefs.getStringSet(KEY_KNOWN_GATEWAYS, null)?.toSet() ?: emptySet()
         set(value) {
-            prefs.edit().putStringSet(KEY_KNOWN_GATEWAYS, value).apply()
+            prefs.edit { putStringSet(KEY_KNOWN_GATEWAYS, value) }
+        }
+
+    override var transportPreference: PushTransportPreference
+        get() = PushTransportPreference.fromKey(prefs.getString(KEY_TRANSPORT_PREFERENCE, null))
+        set(value) {
+            prefs.edit { putString(KEY_TRANSPORT_PREFERENCE, value.key) }
+        }
+
+    override var unifiedPushDistributor: String?
+        get() = prefs.getString(KEY_UP_DISTRIBUTOR, null)?.takeIf { it.isNotBlank() }
+        set(value) {
+            prefs.edit {
+                if (value.isNullOrBlank()) remove(KEY_UP_DISTRIBUTOR) else putString(KEY_UP_DISTRIBUTOR, value.trim())
+            }
+        }
+
+    override var unifiedPushEndpoint: String?
+        get() = prefs.getString(KEY_UP_ENDPOINT, null)?.takeIf { it.isNotBlank() }
+        set(value) {
+            prefs.edit {
+                if (value.isNullOrBlank()) remove(KEY_UP_ENDPOINT) else putString(KEY_UP_ENDPOINT, value.trim())
+            }
+        }
+
+    override var unifiedPushToken: String?
+        get() = prefs.getString(KEY_UP_TOKEN, null)?.takeIf { it.isNotBlank() }
+        set(value) {
+            prefs.edit {
+                if (value.isNullOrBlank()) remove(KEY_UP_TOKEN) else putString(KEY_UP_TOKEN, value.trim())
+            }
+        }
+
+    override var directEnabled: Boolean
+        get() = prefs.getBoolean(KEY_DIRECT_ENABLED, false)
+        set(value) {
+            prefs.edit { putBoolean(KEY_DIRECT_ENABLED, value) }
+        }
+
+    override var e2eRotatedAtMs: Long?
+        get() = if (prefs.contains(KEY_E2E_ROTATED_AT_MS)) prefs.getLong(KEY_E2E_ROTATED_AT_MS, 0L).takeIf { it > 0L } else null
+        set(value) {
+            prefs.edit {
+                if (value == null || value <= 0L) remove(KEY_E2E_ROTATED_AT_MS) else putLong(KEY_E2E_ROTATED_AT_MS, value)
+            }
+        }
+
+    override var isMainGateway: Boolean
+        get() = prefs.getBoolean(KEY_IS_MAIN_GATEWAY, false)
+        set(value) {
+            prefs.edit { putBoolean(KEY_IS_MAIN_GATEWAY, value) }
+        }
+
+    @get:Synchronized
+    @set:Synchronized
+    override var directPollMemory: List<String>
+        get() = prefs.getString(KEY_DIRECT_POLL_MEMORY, null)
+            ?.split('\n')
+            ?.filter { it.isNotEmpty() }
+            ?: emptyList()
+        set(value) {
+            prefs.edit {
+                if (value.isEmpty()) remove(KEY_DIRECT_POLL_MEMORY)
+                else putString(KEY_DIRECT_POLL_MEMORY, value.joinToString("\n"))
+            }
+        }
+
+    override var notificationDetail: NotificationDetail
+        get() {
+            val stored = prefs.getString(KEY_NOTIFICATION_DETAIL, null)
+            if (stored != null) {
+                return NotificationDetail.entries.firstOrNull { it.name == stored } ?: NotificationDetail.ChatNames
+            }
+            val regPrefs = registration?.preferences ?: return NotificationDetail.ChatNames
+            return when {
+                regPrefs.showPreviews -> NotificationDetail.Previews
+                regPrefs.showChatNames -> NotificationDetail.ChatNames
+                else -> NotificationDetail.Generic
+            }
+        }
+        set(value) {
+            prefs.edit { putString(KEY_NOTIFICATION_DETAIL, value.name) }
         }
 
     @Synchronized
@@ -254,9 +372,9 @@ class EncryptedPushStore(context: Context) : PushStore {
         ids[baseUrl]?.let { return it }
         val made = make()
         val updated = LinkedHashMap(ids).apply { put(baseUrl, made) }
-        prefs.edit()
-            .putString(KEY_DASHBOARD_IDS, JsonObject(updated.mapValues { JsonPrimitive(it.value) }).toString())
-            .apply()
+        prefs.edit {
+            putString(KEY_DASHBOARD_IDS, JsonObject(updated.mapValues { JsonPrimitive(it.value) }).toString())
+        }
         return made
     }
 
@@ -270,7 +388,7 @@ class EncryptedPushStore(context: Context) : PushStore {
     }
 
     private fun write(records: List<JsonObject>) {
-        prefs.edit().putString(KEY_KEYS, JsonArray(records).toString()).apply()
+        prefs.edit { putString(KEY_KEYS, JsonArray(records).toString()) }
     }
 
     private fun dashboardIds(): Map<String, String> {
@@ -293,6 +411,15 @@ class EncryptedPushStore(context: Context) : PushStore {
         private const val KEY_KEYS_PROVISIONED = "e2e_keys_provisioned"
         private const val KEY_KNOWN_GATEWAYS = "e2e_known_gateways"
         private const val KEY_DASHBOARD_IDS = "dashboard_ids"
+        private const val KEY_TRANSPORT_PREFERENCE = "transport_preference"
+        private const val KEY_UP_DISTRIBUTOR = "unified_push_distributor"
+        private const val KEY_UP_ENDPOINT = "unified_push_endpoint"
+        private const val KEY_UP_TOKEN = "unified_push_token"
+        private const val KEY_DIRECT_ENABLED = "direct_enabled"
+        private const val KEY_E2E_ROTATED_AT_MS = "e2e_rotated_at_ms"
+        private const val KEY_IS_MAIN_GATEWAY = "is_main_gateway"
+        private const val KEY_DIRECT_POLL_MEMORY = "direct_poll_memory"
+        private const val KEY_NOTIFICATION_DETAIL = "notification_detail"
     }
 }
 

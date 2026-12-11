@@ -13,10 +13,53 @@ class MarkdownSplitterTest {
     }
 
     @Test
+    fun inlineMathParensAndFormula() {
+        val segs = splitMarkdown("Energy is \$E = mc^2\$ and \\(a + b\\).")
+        val math = segs.filterIsInstance<MathSegment>()
+        assertEquals(2, math.size)
+        assertEquals("E = mc^2", math[0].latex)
+        assertEquals(false, math[0].display)
+        assertEquals("a + b", math[1].latex)
+        assertEquals(false, math[1].display)
+    }
+
+    @Test
+    fun currencyDoesNotTriggerMathWebView() {
+        val cases = listOf(
+            "Costs between \$50 and \$100 depending on tier.",
+            "Price range: \$10-\$20 per month.",
+            "Budget is \$5/day or \$150/month.",
+            "Pay \$50.00 today, save \$25.00 tomorrow.",
+            "Use \$HOME and \$PATH in your shell.",
+            "Path is \$HOME/\$USER/bin.",
+            "Escaped \\\$x\\\$ stays literal.",
+            "Inline code `\$x + y\$` stays text.",
+        )
+        for (input in cases) {
+            val segs = splitMarkdown(input)
+            assertTrue(
+                "Currency/prose must not split into MathSegment for: $input -> $segs",
+                segs.none { it is MathSegment },
+            )
+            assertEquals(1, segs.size)
+            assertTrue(segs[0] is TextSegment)
+        }
+    }
+
+    @Test
     fun blockMath() {
         val segs = splitMarkdown("$$\nx^2\n$$")
         assertEquals(1, segs.size)
         assertTrue(segs[0] is MathSegment)
+        assertEquals(true, (segs[0] as MathSegment).display)
+    }
+
+    @Test
+    fun fencedMathBlock() {
+        val segs = splitMarkdown("```math\n\\int_0^1 x^2 dx\n```")
+        assertEquals(1, segs.size)
+        assertTrue(segs[0] is MathSegment)
+        assertEquals("\\int_0^1 x^2 dx", (segs[0] as MathSegment).latex)
         assertEquals(true, (segs[0] as MathSegment).display)
     }
 
@@ -43,6 +86,81 @@ class MarkdownSplitterTest {
     fun previewWithoutAFileStaysText() {
         val segs = splitMarkdown("::preview{}")
         assertTrue(segs.none { it is PreviewSegment })
+    }
+
+    @Test
+    fun inlineProseHtmlTagsNeverBecomeHtmlWebView() {
+        val input = """
+            <u>Underlined heading</u>
+            <p>A paragraph with <b>bold</b>, <i>italic</i>, and <u>underline</u>.</p>
+            <ul><li>item 1</li></ul>
+            <br>
+            - **Bullet** with *italics* and <u>underline</u>
+            - Second bullet costing $50 to $100
+        """.trimIndent()
+        val segs = splitMarkdown(input)
+        assertTrue("Prose HTML must never produce HtmlSegment: $segs", segs.none { it is HtmlSegment })
+        assertTrue("Currency must never produce MathSegment: $segs", segs.none { it is MathSegment })
+        assertEquals(1, segs.size)
+        assertTrue(segs[0] is TextSegment)
+    }
+
+    @Test
+    fun unclosedContainerHtmlDoesNotSwallowFollowingMarkdown() {
+        val input = """
+            <div>Unclosed tag in prose
+            - Bullet 1
+            - **Bullet 2**
+        """.trimIndent()
+        val segs = splitMarkdown(input)
+        assertTrue("Unclosed bare <div> must stay TextSegment: $segs", segs.none { it is HtmlSegment })
+    }
+
+    @Test
+    fun standaloneHtmlPageWithVoidTagsClosesCleanly() {
+        val input = """
+            Intro text
+
+            <!DOCTYPE html>
+            <html>
+            <body>
+            <img src="chart.png">
+            <br>
+            <p>Chart</p>
+            </body>
+            </html>
+
+            - Bullet after HTML page
+        """.trimIndent()
+        val segs = splitMarkdown(input)
+        assertEquals(3, segs.size)
+        assertTrue(segs[0] is TextSegment)
+        assertTrue(segs[1] is HtmlSegment)
+        assertTrue(segs[2] is TextSegment)
+        assertTrue((segs[2] as TextSegment).text.contains("- Bullet after HTML page"))
+    }
+
+    @Test
+    fun mixedRealWorldLlmAnswerSplitsCleanly() {
+        val input = """
+            # Release Summary
+
+            Here are the highlights (budget \$50 to \$100):
+            - **Bold item** with *italic* and <u>underlined</u> text
+                - Nested 4-space bullet with `inline_code`
+            - Formula: ${'$'}x^2 + y^2 = z^2${'$'}
+
+            > Quoted **note** with <u>emphasis</u>
+
+            ```kotlin
+            val price = "${'$'}50 and ${'$'}100"
+            ```
+        """.trimIndent()
+        val segs = splitMarkdown(input)
+        assertTrue(segs.none { it is HtmlSegment })
+        val mathSegs = segs.filterIsInstance<MathSegment>()
+        assertEquals(1, mathSegs.size)
+        assertEquals("x^2 + y^2 = z^2", mathSegs[0].latex)
     }
 
     @Test
