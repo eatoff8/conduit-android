@@ -31,6 +31,7 @@ import app.conduit.android.launch.WidgetLaunchAction
 import app.conduit.android.launch.WidgetLaunchBus
 import app.conduit.android.net.AuthError
 import app.conduit.android.push.ChatReplyHandoff
+import app.conduit.android.push.TapChat
 import app.conduit.android.push.PushTapBus
 import app.conduit.android.push.VisibleChat
 
@@ -79,7 +80,10 @@ fun AppNav(
                 return@LaunchedEffect
             }
         }
-        nav.navigate(ChatStoredRoute.build(tap.sessionId, tap.profile)) { launchSingleTop = true }
+        // A wait named by several ids opens the first one Hermes can resume
+        // (issue #145: a workstream's approval named one it can't).
+        val chat = TapChat.resolve(tap) { connection.resume(it, tap.profile) }
+        nav.navigate(ChatStoredRoute.build(chat, tap.profile)) { launchSingleTop = true }
         PushTapBus.consume()
     }
     val profile = app.credentialStore.load()?.profile

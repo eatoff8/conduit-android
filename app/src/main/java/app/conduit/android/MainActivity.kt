@@ -183,6 +183,8 @@ class MainActivity : FragmentActivity() {
                     durableSessionId = intent.getStringExtra(PushNotifier.EXTRA_DURABLE_SESSION_ID),
                     hasDecision = intent.getBooleanExtra(PushNotifier.EXTRA_HAS_DECISION, false),
                     hasCall = intent.getBooleanExtra(PushNotifier.EXTRA_HAS_CALL, false),
+                    alternateSessionIds = intent.getStringArrayListExtra(PushNotifier.EXTRA_ALTERNATE_SESSION_IDS)
+                        .orEmpty(),
                 ),
             )
         }

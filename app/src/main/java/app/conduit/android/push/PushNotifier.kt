@@ -13,8 +13,10 @@ import androidx.core.app.RemoteInput
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.put
@@ -38,6 +40,8 @@ data class PushTap(
     val hasDecision: Boolean = false,
     /** The push carried a call request. */
     val hasCall: Boolean = false,
+    /** Other ids the same chat goes by, tried in order when [sessionId] can't be resumed (issue #145). */
+    val alternateSessionIds: List<String> = emptyList(),
 ) {
     /**
      * Whether this tap could be a Pulse reply push (iOS `opensPulseScreen`,
@@ -324,6 +328,12 @@ class PushNotifier(
             alert.roomId?.let { put("room", it) }
             alert.decision?.let { put("decision", it) }
             alert.call?.let { put("call", it) }
+            // A wait named by several ids (a workstream's approval, issue #145):
+            // the tap tries the rest when the first can't be resumed.
+            if (alert.sessionIds.size > 1) {
+                put("session_ids", buildJsonArray { alert.sessionIds.forEach { add(JsonPrimitive(it)) } })
+            }
+            alert.workRef?.let { put("work", it) }
         }
         // A Direct call follows the relay path's plan (ring like a call, or the
         // ordinary notification when ringing is off) instead of always posting
@@ -441,6 +451,9 @@ class PushNotifier(
                     durableSessionId = routed.string("stored_session_id") ?: routed.string("session_key"),
                     hasDecision = routed["decision"] is JsonObject,
                     hasCall = routed["call"] is JsonObject,
+                    alternateSessionIds = (routed["session_ids"] as? JsonArray).orEmpty()
+                        .mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
+                        .filter { it.isNotEmpty() && it != chat },
                 )
             }
         }
@@ -651,6 +664,9 @@ class PushNotifier(
         tap.durableSessionId?.let { putExtra(EXTRA_DURABLE_SESSION_ID, it) }
         putExtra(EXTRA_HAS_DECISION, tap.hasDecision)
         putExtra(EXTRA_HAS_CALL, tap.hasCall)
+        if (tap.alternateSessionIds.isNotEmpty()) {
+            putStringArrayListExtra(EXTRA_ALTERNATE_SESSION_IDS, ArrayList(tap.alternateSessionIds))
+        }
     }
 
     companion object {
@@ -658,6 +674,7 @@ class PushNotifier(
         const val EXTRA_PROFILE = "app.conduit.android.push.profile"
         const val EXTRA_TYPE = "app.conduit.android.push.type"
         const val EXTRA_DURABLE_SESSION_ID = "app.conduit.android.push.durable_session_id"
+        const val EXTRA_ALTERNATE_SESSION_IDS = "app.conduit.android.push.alternate_session_ids"
         const val EXTRA_HAS_DECISION = "app.conduit.android.push.has_decision"
         const val EXTRA_HAS_CALL = "app.conduit.android.push.has_call"
 

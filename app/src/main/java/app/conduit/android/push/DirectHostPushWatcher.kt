@@ -45,6 +45,15 @@ data class DirectAlert(
     val sentAtSeconds: Double? = null,
     /** The bot's own name for its profile (the rings feed's `name`); null when the alert carries none. */
     val profileName: String? = null,
+    /**
+     * Every id the host lists for the wait's chat (`/waiting` `session_ids`),
+     * in its order. A workstream's approval names the hook's session key
+     * first, which `session.resume` may not find (issue #145): a tap tries
+     * the others before giving up.
+     */
+    val sessionIds: List<String> = emptyList(),
+    /** The workstream the wait belongs to (`/waiting` `work`), when it is one's. */
+    val workRef: String? = null,
 )
 
 /** One row of the host's rings feed (`GET /calls/rings`): a call the host placed, or one settled since. */
@@ -511,6 +520,8 @@ class DirectHostPushWatcher(
                     collapseId = "direct-wait-$profile-$id",
                     decision = row["decision"] as? JsonObject,
                     call = callObj,
+                    sessionIds = allSessionIds(row),
+                    workRef = row.str("work"),
                 )
             }
 
@@ -598,6 +609,12 @@ class DirectHostPushWatcher(
                 ?.takeIf { it.isNotEmpty() }
             return fromArray ?: row.str("stored_session_id") ?: row.str("session_id")
         }
+
+        /** All of the row's `session_ids` (trimmed, non-empty, de-duplicated), in the host's order. */
+        private fun allSessionIds(row: JsonObject): List<String> =
+            (row["session_ids"] as? JsonArray).orEmpty()
+                .mapNotNull { (it as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { id -> id.isNotEmpty() } }
+                .distinct()
 
         private fun JsonObject.str(key: String): String? =
             (this[key] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
