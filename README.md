@@ -15,7 +15,7 @@ no account, nobody else's servers.
 <p align="center"><em>你的 Hermes，裝進口袋裡。</em></p>
 
 <p align="center">
-  <a href="https://github.com/twbluenaxela/conduit-android/releases/download/v0.1.0/conduit-launch.mp4">
+  <a href="https://github.com/twbluenaxela/conduit-android/releases/download/v0.1.1/conduit-launch.mp4">
     <img src="docs/play/assets/promo-launch.png" alt="Conduit launch film" width="720">
   </a>
 </p>
