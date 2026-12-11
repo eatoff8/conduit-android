@@ -45,6 +45,15 @@ data class DirectAlert(
     val sentAtSeconds: Double? = null,
     /** The bot's own name for its profile (the rings feed's `name`); null when the alert carries none. */
     val profileName: String? = null,
+    /**
+     * Every id the host lists for the wait's chat (`/waiting` `session_ids`),
+     * in its order. A workstream's approval names the hook's session key
+     * first, which `session.resume` may not find (issue #145): a tap tries
+     * the others before giving up.
+     */
+    val sessionIds: List<String> = emptyList(),
+    /** The workstream the wait belongs to (`/waiting` `work`), when it is one's. */
+    val workRef: String? = null,
 )
 
 /** One row of the host's rings feed (`GET /calls/rings`): a call the host placed, or one settled since. */
@@ -469,6 +478,7 @@ class DirectHostPushWatcher(
                 call = call,
                 sentAtSeconds = row.atSeconds,
                 profileName = row.name?.takeIf { it.isNotEmpty() },
+                sessionIds = row.sessionIds,
             )
         }
 
@@ -511,6 +521,8 @@ class DirectHostPushWatcher(
                     collapseId = "direct-wait-$profile-$id",
                     decision = row["decision"] as? JsonObject,
                     call = callObj,
+                    sessionIds = allSessionIds(row),
+                    workRef = row.str("work"),
                 )
             }
 
@@ -532,6 +544,7 @@ class DirectHostPushWatcher(
                     title = chatTitle,
                     body = row.str("text") ?: row.str("summary"),
                     collapseId = "direct-asked-$profile-$id",
+                    sessionIds = allSessionIds(row),
                 )
             }
 
@@ -551,6 +564,7 @@ class DirectHostPushWatcher(
                     title = row.str("headline") ?: row.str("title") ?: chatTitle,
                     body = row.str("body") ?: row.str("summary") ?: row.str("text"),
                     collapseId = "direct-reply-$profile-$id",
+                    sessionIds = allSessionIds(row),
                 )
             }
 
@@ -591,13 +605,17 @@ class DirectHostPushWatcher(
             return alerts
         }
 
-        private fun firstSessionId(row: JsonObject): String? {
-            val fromArray = (row["session_ids"] as? JsonArray)
-                ?.firstOrNull()
-                ?.let { (it as? JsonPrimitive)?.contentOrNull?.trim() }
-                ?.takeIf { it.isNotEmpty() }
-            return fromArray ?: row.str("stored_session_id") ?: row.str("session_id")
-        }
+        private fun firstSessionId(row: JsonObject): String? =
+            allSessionIds(row).firstOrNull() ?: row.str("stored_session_id") ?: row.str("session_id")
+
+        /** All of the row's `session_ids` (trimmed, non-empty, de-duplicated, capped), in the host's order. */
+        private fun allSessionIds(row: JsonObject): List<String> =
+            (row["session_ids"] as? JsonArray).orEmpty()
+                .mapNotNull {
+                    (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.contentOrNull?.trim()?.takeIf { id -> id.isNotEmpty() }
+                }
+                .distinct()
+                .take(TapChat.MAX_CANDIDATES)
 
         private fun JsonObject.str(key: String): String? =
             (this[key] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }

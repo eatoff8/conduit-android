@@ -18,6 +18,7 @@ import app.conduit.android.launch.WidgetLaunchLink
 import app.conduit.android.push.PushNotifier
 import app.conduit.android.push.PushTap
 import app.conduit.android.push.PushTapBus
+import app.conduit.android.push.TapChat
 import app.conduit.android.data.tr
 import app.conduit.android.ui.AppLanguageController
 import app.conduit.android.ui.AppNav
@@ -168,8 +169,8 @@ class MainActivity : FragmentActivity() {
         // A notification's tap names the chat it opens (iOS routes it to the
         // same conversation); AppNav opens it once signed in. An answered call
         // opens its chat's voice too, and hangs the call up when that closes.
-        val session = intent.getStringExtra(PushNotifier.EXTRA_SESSION_ID)
-        if (!session.isNullOrBlank()) {
+        val session = intent.getStringExtra(PushNotifier.EXTRA_SESSION_ID)?.trim()
+        if (!session.isNullOrEmpty()) {
             // Only an answered call (not a missed one, whose tap also names the
             // notification to take down) carries the connection to end.
             val startVoice = intent.getBooleanExtra(app.conduit.android.calls.IncomingCalls.EXTRA_START_VOICE, false)
@@ -183,6 +184,12 @@ class MainActivity : FragmentActivity() {
                     durableSessionId = intent.getStringExtra(PushNotifier.EXTRA_DURABLE_SESSION_ID),
                     hasDecision = intent.getBooleanExtra(PushNotifier.EXTRA_HAS_DECISION, false),
                     hasCall = intent.getBooleanExtra(PushNotifier.EXTRA_HAS_CALL, false),
+                    alternateSessionIds = TapChat.sanitizeAlternates(
+                        session,
+                        intent.getStringArrayListExtra(PushNotifier.EXTRA_ALTERNATE_SESSION_IDS)
+                            .orEmpty()
+                            .filterNotNull(),
+                    ),
                 ),
             )
         }

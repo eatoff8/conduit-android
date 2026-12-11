@@ -83,6 +83,7 @@ class FakeConnection(val signInError: Throwable? = null) : ConduitConnection {
     var resumeMessages: List<ChatMessage> = emptyList()
     var resumeRunning: Boolean = false
     var resumeError: Throwable? = null
+    var resumeHandler: ((String, String?) -> Resumed)? = null
     /** Events the gateway sends while the resume answer is on its way. */
     var resumeEmits: List<StreamEvent> = emptyList()
 
@@ -178,6 +179,7 @@ class FakeConnection(val signInError: Throwable? = null) : ConduitConnection {
             resumeEmits.forEach { events.tryEmit(it) }
             kotlinx.coroutines.yield()
         }
+        resumeHandler?.let { return it(stored, profile) }
         resumeError?.let { throw it }
         resumeResult?.let { return it }
         return Resumed(ChatIds(live = "live-$stored", stored = stored), resumeMessages, resumeRunning)

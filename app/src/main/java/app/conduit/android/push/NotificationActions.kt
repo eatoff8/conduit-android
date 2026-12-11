@@ -1,6 +1,7 @@
 package app.conduit.android.push
 
 import app.conduit.android.data.tr
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
@@ -144,7 +145,14 @@ object NotificationActions {
         } catch (t: Throwable) {
             return null
         }
-        val chat = routing.text("stored_session_id") ?: routing.text("session_id") ?: return null
+        val routingSessionIds = (routing["session_ids"] as? JsonArray).orEmpty()
+            .mapNotNull {
+                (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.contentOrNull?.trim()?.takeIf { id -> id.isNotEmpty() }
+            }
+        val chat = routing.text("stored_session_id")
+            ?: routing.text("session_id")
+            ?: routingSessionIds.firstOrNull()
+            ?: return null
         return PushTap(
             sessionId = chat,
             profile = routing.text("profile"),
@@ -152,6 +160,7 @@ object NotificationActions {
             durableSessionId = routing.text("stored_session_id") ?: routing.text("session_key"),
             hasDecision = routing["decision"] is JsonObject,
             hasCall = routing["call"] is JsonObject,
+            alternateSessionIds = TapChat.sanitizeAlternates(chat, routingSessionIds),
         )
     }
 
