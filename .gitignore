@@ -17,3 +17,7 @@ keystore.properties
 *.jks
 *.keystore
 *.aab
+
+# Python tooling bytecode
+__pycache__/
+*.py[cod]
