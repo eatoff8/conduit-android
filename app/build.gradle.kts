@@ -33,6 +33,15 @@ android {
         val f = rootProject.file("keystore.properties")
         if (f.exists()) f.inputStream().use { load(it) }
     }
+    // Fork-local: a stable personal signing key for debug builds (PKCS12,
+    // generated once with openssl). The debug-build workflow writes
+    // keystore-personal.properties + conduit-personal.p12 from repo secrets and
+    // fails when they are missing — without a stable key every rebuild signs
+    // with a fresh per-runner debug keystore and forces an uninstall on update.
+    val personalProps = Properties().apply {
+        val f = rootProject.file("keystore-personal.properties")
+        if (f.exists()) f.inputStream().use { load(it) }
+    }
     signingConfigs {
         if (keystoreProps.getProperty("storeFile") != null) {
             create("release") {
@@ -42,9 +51,24 @@ android {
                 keyPassword = keystoreProps.getProperty("keyPassword")
             }
         }
+        if (personalProps.getProperty("storeFile") != null) {
+            create("personal") {
+                storeFile = rootProject.file(personalProps.getProperty("storeFile"))
+                storeType = "PKCS12"
+                storePassword = personalProps.getProperty("storePassword")
+                keyAlias = personalProps.getProperty("keyAlias")
+                keyPassword = personalProps.getProperty("keyPassword")
+            }
+        }
     }
 
     buildTypes {
+        debug {
+            // Stable personal key when provided: rebuilds from this fork then
+            // update-install over each other and app data (sign-in, push
+            // pairing) survives; falls back to the runner debug key otherwise.
+            signingConfigs.findByName("personal")?.let { signingConfig = it }
+        }
         release {
             // Shrinking is left OFF on purpose for the first release: nothing
             // has been tested with R8 (kotlinx.serialization, Tink and Firebase

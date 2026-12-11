@@ -45,6 +45,27 @@ jobs:
             echo "$GOOGLE_SERVICES_JSON_B64" | base64 -d > app/google-services.json
           fi
 
+      - name: Personal signing key (stable key = rebuilds update-install cleanly)
+        env:
+          PERSONAL_KEYSTORE_B64: ${{ secrets.PERSONAL_KEYSTORE_B64 }}
+          PERSONAL_KEYSTORE_PASSWORD: ${{ secrets.PERSONAL_KEYSTORE_PASSWORD }}
+          PERSONAL_KEY_ALIAS: ${{ secrets.PERSONAL_KEY_ALIAS }}
+          PERSONAL_KEY_PASSWORD: ${{ secrets.PERSONAL_KEY_PASSWORD }}
+        run: |
+          if [ -z "$PERSONAL_KEYSTORE_B64" ]; then
+            echo "::error::PERSONAL_KEYSTORE_B64 is not set. Refusing to fall back to the ephemeral per-runner debug key — every future rebuild would force an uninstall. Set the secret (see ~/Docker/conduit-relay/signing on the Studio)."
+            exit 1
+          fi
+          echo "$PERSONAL_KEYSTORE_B64" | base64 -d > conduit-personal.p12
+          cat > keystore-personal.properties <<EOF
+          storeFile=conduit-personal.p12
+          storePassword=$PERSONAL_KEYSTORE_PASSWORD
+          keyAlias=$PERSONAL_KEY_ALIAS
+          keyPassword=$PERSONAL_KEY_PASSWORD
+          EOF
+          # Record the signing identity in the build log.
+          keytool -list -v -keystore conduit-personal.p12 -storetype PKCS12 -storepass "$PERSONAL_KEYSTORE_PASSWORD" 2>/dev/null | grep -iE "Alias name|SHA256:" | head -4
+
       - name: Build debug APK
         env:
           # The repo's gradle.properties heap is tuned for a small local PC;
