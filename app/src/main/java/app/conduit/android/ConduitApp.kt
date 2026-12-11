@@ -202,8 +202,13 @@ class ConduitApp : Application() {
             listener,
         )
 
-    /** App self-updater watching GitHub Releases (Settings > App > Updates). */
-    lateinit var appUpdater: app.conduit.android.update.AppUpdateController
+    /**
+     * App self-updater watching GitHub Releases (Settings > App > Updates).
+     * Null in debuggable builds: the release updater would offer the upstream
+     * repo's signed releases, which cannot install over a differently signed
+     * local build.
+     */
+    var appUpdater: app.conduit.android.update.AppUpdateController? = null
         private set
 
     /** The wake phrase listener (Settings > Voice > Wake phrase). */
@@ -271,11 +276,18 @@ class ConduitApp : Application() {
         voicePrefs = app.conduit.android.voice.VoicePrefs(this)
         readAloud = app.conduit.android.voice.ReadAloudController(this, voicePrefs) { voiceBackend }
         wake = app.conduit.android.voice.WakeController(this, voicePrefs) { connection.savedCredentials()?.profile ?: "default" }
-        appUpdater = app.conduit.android.update.AppUpdateController(
-            context = this,
-            scope = appScope,
-            currentVersionName = appVersionName(),
-        )
+        // Fork build note: debuggable builds skip the release updater — it
+        // would offer the upstream repo's releases, which cannot install over
+        // a differently signed local build. Release builds keep it.
+        val isDebuggable =
+            (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
+        if (!isDebuggable) {
+            appUpdater = app.conduit.android.update.AppUpdateController(
+                context = this,
+                scope = appScope,
+                currentVersionName = appVersionName(),
+            )
+        }
 
         connection = Connection(
             store = credentialStore,
@@ -362,7 +374,7 @@ class ConduitApp : Application() {
         val callback = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
                 connection.networkChanged(available = true)
-                appUpdater.refreshNetworkState()
+                appUpdater?.refreshNetworkState()
                 if (pushService.shouldRunDirectWatcher()) {
                     directPushWatcher.checkNow(appScope)
                 }
@@ -372,12 +384,12 @@ class ConduitApp : Application() {
                 network: Network,
                 networkCapabilities: android.net.NetworkCapabilities,
             ) {
-                appUpdater.refreshNetworkState()
+                appUpdater?.refreshNetworkState()
             }
 
             override fun onLost(network: Network) {
                 connection.networkChanged(available = false)
-                appUpdater.refreshNetworkState()
+                appUpdater?.refreshNetworkState()
             }
         }
         cm.registerDefaultNetworkCallback(callback)
@@ -393,7 +405,7 @@ class ConduitApp : Application() {
             override fun onActivityStarted(activity: android.app.Activity) {
                 startedActivities += 1
                 if (startedActivities == 1) {
-                    appUpdater.onAppOpened()
+                    appUpdater?.onAppOpened()
                 }
                 if (credentialStore.load() == null) return
                 locationController.onAppOpened()

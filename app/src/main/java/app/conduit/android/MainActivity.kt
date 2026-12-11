@@ -61,7 +61,7 @@ class MainActivity : FragmentActivity() {
                     // Read when the app opens, after any unlock: a sign-in that
                     // was cleared at the lock screen starts at Sign in.
                     AppNav(app = app, startSignedIn = app.conduitConnection.savedCredentials() != null)
-                    UpdateInstallPermissionDialog(controller = app.appUpdater)
+                    app.appUpdater?.let { UpdateInstallPermissionDialog(controller = it) }
                 }
             }
         }
@@ -119,7 +119,7 @@ class MainActivity : FragmentActivity() {
             connection.returnedFromBackground()
         }
         connection.foregrounded()
-        app.appUpdater.onAppResumed()
+        app.appUpdater?.onAppResumed()
         // A cold launch asks at once; later returns keep the unlock (iOS holds it while running).
         if (app.appLock.locked.value) promptUnlock()
     }
