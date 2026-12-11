@@ -59,6 +59,10 @@ fun WebRender(
                     ViewGroup.LayoutParams.WRAP_CONTENT,
                 )
                 settings.javaScriptEnabled = javascript
+                // #103: agent/chat HTML must never fetch remote subresources
+                // (images/scripts/fonts); bundled assets load via the asset
+                // loader below, not the network, so they are unaffected.
+                settings.blockNetworkLoads = true
                 settings.allowFileAccess = false
                 settings.allowContentAccess = false
                 settings.domStorageEnabled = false
