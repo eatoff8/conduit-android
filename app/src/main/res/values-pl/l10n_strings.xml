@@ -97,6 +97,7 @@
     <string name="l_0c2b8a08d205" formatted="false">"Dodaj klucz API Gemini na swoim serwerze Hermes."</string>
     <string name="l_0cb9572fce90" formatted="false">"Oddaj w jej imieniu"</string>
     <string name="l_0d14bd071603" formatted="false">"Odczyty w ciągu ostatnich 24 godzin: %s"</string>
+    <string name="l_0d18b4610c43" formatted="false">"Wycisz"</string>
     <string name="l_0d54b8391cd9" formatted="false">"Limit czasu kompresji"</string>
     <string name="l_0d5970601d13" formatted="false">"Zainstaluj %s"</string>
     <string name="l_0dd1383a0b6d" formatted="false">"Spowoduje to usunięcie projektu „%s” z Hermesa. Jego foldery, pliki i rozmowy zostaną zachowane."</string>
@@ -710,6 +711,7 @@
     <string name="l_5b9999758913" formatted="false">"Przejmij"</string>
     <string name="l_5bb7829901d4" formatted="false">"Moje boty"</string>
     <string name="l_5bbd3488aab7" formatted="false">"Wznów czytanie odpowiedzi"</string>
+    <string name="l_5bcd602254f3" formatted="false">"Transkrypcja"</string>
     <string name="l_5be826730984" formatted="false">"Podczas połączenia Live powiedz „zadzwoń, jak skończysz” albo poproś Hermesa na czacie, żeby do Ciebie zadzwonił. Hermes zadzwoni w sprawie tego zlecenia po zakończeniu połączenia; jeśli skończy się, gdy jeszcze rozmawiacie, usłyszysz o tym w trakcie połączenia."</string>
     <string name="l_5c0ca97a7250" formatted="false">"Tokeny, przy których agent delegowany kompresuje kontekst, co najmniej 16000. 0 oznacza ustawienie główne."</string>
     <string name="l_5c206708ab59" formatted="false">"Tytuły czatów"</string>
@@ -1212,6 +1214,7 @@
     <string name="l_a23a66018240" formatted="false">"%1$s jest już folderem projektu %2$s."</string>
     <string name="l_a2615ee91240" formatted="false">"Host Hermes nie przesłał klucza."</string>
     <string name="l_a268037ad24b" formatted="false">"W Pulse, bez powiadomienia"</string>
+    <string name="l_a2bb9d34b8a1" formatted="false">"Zakończ"</string>
     <string name="l_a2beb53096da" formatted="false">"Brak połączenia z Hermesem."</string>
     <string name="l_a2bf9b614b31" formatted="false">"Utworzono %s, pełną kopię %s, ale jego obraz nie został skopiowany."</string>
     <string name="l_a36ef8aba229" formatted="false">"Jasny"</string>
@@ -1247,6 +1250,7 @@
     <string name="l_a733b809d2f1" formatted="false">"Aktywne"</string>
     <string name="l_a736f3f331cd" formatted="false">"Ostatnia synchronizacja: %s"</string>
     <string name="l_a752a7dc056f" formatted="false">"Nie udało się odczytać Pulse"</string>
+    <string name="l_a771fe660534" formatted="false">"Mówi"</string>
     <string name="l_a797e30923ac" formatted="false">"Motyw"</string>
     <string name="l_a798882f1c31" formatted="false">"Zablokowany"</string>
     <string name="l_a79d5c6b190f" formatted="false">"%s mówi, że to przeniesiono"</string>
@@ -1395,6 +1399,7 @@
     <string name="l_b7ba994b98a0" formatted="false">"Odrzuć"</string>
     <string name="l_b7caebb3a0d2" formatted="false">"Brak zdjęcia"</string>
     <string name="l_b83031b76e0a" formatted="false">"· spasował"</string>
+    <string name="l_b8499d467d11" formatted="false">"Połączenie głosowe"</string>
     <string name="l_b871b58dad5e" formatted="false">"Streszcza długi czat, żeby nadal mieścił się w kontekście modelu."</string>
     <string name="l_b87a1929f78b" formatted="false">"Przypomnienie"</string>
     <string name="l_b885f32fa728" formatted="false">"Hermes nie odpowiedział. Przeciągnij w dół lub spróbuj ponownie."</string>

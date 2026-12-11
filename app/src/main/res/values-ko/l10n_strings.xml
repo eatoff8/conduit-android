@@ -97,6 +97,7 @@
     <string name="l_0c2b8a08d205" formatted="false">"Hermes 서버에 Gemini API 키를 추가하세요."</string>
     <string name="l_0cb9572fce90" formatted="false">"대신 돌려주기"</string>
     <string name="l_0d14bd071603" formatted="false">"지난 24시간 동안의 읽기: %s"</string>
+    <string name="l_0d18b4610c43" formatted="false">"무음"</string>
     <string name="l_0d54b8391cd9" formatted="false">"압축 시간 제한"</string>
     <string name="l_0d5970601d13" formatted="false">"%s 설치"</string>
     <string name="l_0dd1383a0b6d" formatted="false">"Hermes에서 %s 프로젝트를 제거해요. 폴더, 파일, 대화는 그대로 유지돼요."</string>
@@ -677,6 +678,7 @@
     <string name="l_5b9999758913" formatted="false">"제어 가져오기"</string>
     <string name="l_5bb7829901d4" formatted="false">"내 봇"</string>
     <string name="l_5bbd3488aab7" formatted="false">"응답 읽기 재개"</string>
+    <string name="l_5bcd602254f3" formatted="false">"대화 내용"</string>
     <string name="l_5be826730984" formatted="false">"라이브 통화 중에 “끝나면 전화해 줘”라고 말하거나, 채팅에서 Hermes에게 전화해 달라고 부탁하세요. 통화가 끝난 뒤 Hermes가 그 작업에 대해 전화해요. 아직 이야기하는 중에 끝나면 대신 통화에서 알려 드려요."</string>
     <string name="l_5c0ca97a7250" formatted="false">"위임 에이전트가 컨텍스트를 압축하는 토큰 수(16000 이상)입니다. 0이면 기본 설정을 따릅니다."</string>
     <string name="l_5c206708ab59" formatted="false">"채팅 제목"</string>
@@ -1164,6 +1166,7 @@
     <string name="l_a23a66018240" formatted="false">"%1$s은(는) 이미 %2$s의 폴더예요."</string>
     <string name="l_a2615ee91240" formatted="false">"Hermes 호스트가 키를 보내지 않았습니다."</string>
     <string name="l_a268037ad24b" formatted="false">"Pulse에만, 알림 없음"</string>
+    <string name="l_a2bb9d34b8a1" formatted="false">"종료"</string>
     <string name="l_a2beb53096da" formatted="false">"Hermes에 연결되어 있지 않습니다."</string>
     <string name="l_a2bf9b614b31" formatted="false">"%s 생성됨: %s의 전체 사본이지만 사진은 복사되지 않았습니다."</string>
     <string name="l_a36ef8aba229" formatted="false">"라이트"</string>
@@ -1199,6 +1202,7 @@
     <string name="l_a733b809d2f1" formatted="false">"활성"</string>
     <string name="l_a736f3f331cd" formatted="false">"마지막 동기화: %s"</string>
     <string name="l_a752a7dc056f" formatted="false">"Pulse를 읽을 수 없습니다"</string>
+    <string name="l_a771fe660534" formatted="false">"말하는 중"</string>
     <string name="l_a797e30923ac" formatted="false">"테마"</string>
     <string name="l_a798882f1c31" formatted="false">"잠김"</string>
     <string name="l_a79d5c6b190f" formatted="false">"%s: 옮겨졌다고 함"</string>
@@ -1338,6 +1342,7 @@
     <string name="l_b7ba994b98a0" formatted="false">"버리기"</string>
     <string name="l_b7caebb3a0d2" formatted="false">"사진 없음"</string>
     <string name="l_b83031b76e0a" formatted="false">"· 넘김"</string>
+    <string name="l_b8499d467d11" formatted="false">"음성 통화"</string>
     <string name="l_b871b58dad5e" formatted="false">"긴 채팅을 요약해 모델의 컨텍스트에 계속 들어가게 합니다."</string>
     <string name="l_b87a1929f78b" formatted="false">"미리 알림"</string>
     <string name="l_b885f32fa728" formatted="false">"Hermes가 응답하지 않았습니다. 아래로 당기거나 다시 시도하세요."</string>

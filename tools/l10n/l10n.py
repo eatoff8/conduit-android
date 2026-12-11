@@ -438,6 +438,8 @@ OVERRIDES = {
     "A quick tunnel's address changes when it restarts, and anyone who finds it can try to sign in — keep your dashboard password strong. A named tunnel on your own domain (optionally behind Cloudflare Access) is steadier. Conduit itself never exposes your machine; the tunnel runs on the Hermes machine.": {"zh-Hant": "快速通道的位址在重啟後會改變，而且任何人找到它都能試著登入，請保持主控台密碼夠強。自有網域的命名通道（可再加上 Cloudflare Access）更穩定。Conduit 本身不會對外公開你的電腦；通道是在 Hermes 電腦上運行的。", "zh-Hans": "快速隧道的地址在重启后会改变，而且任何人找到它都能尝试登录，请保持控制台密码足够强。自有域名的命名隧道（可再加上 Cloudflare Access）更稳定。Conduit 本身不会对外公开你的电脑；隧道是在 Hermes 电脑上运行的。"},
     "Ask Hermes to set up a Cloudflare Tunnel": {"zh-Hant": "請 Hermes 設定 Cloudflare Tunnel", "zh-Hans": "请 Hermes 设置 Cloudflare Tunnel"},
     "Please put my Hermes dashboard behind a free Cloudflare Tunnel so I can reach Conduit from anywhere without Tailscale: a quick tunnel is fine to start (cloudflared tunnel --url http://localhost:<dashboard port>), or a named tunnel on a domain I own if I have one. Keep dashboard authentication enabled, and tell me the exact HTTPS address to enter in Conduit.": {"zh-Hant": "請幫我的 Hermes 主控台建立免費的 Cloudflare Tunnel，讓我不用 Tailscale 也能隨處使用 Conduit：先用快速通道即可（cloudflared tunnel --url http://localhost:<主控台連接埠>），若我有自有網域則用命名通道。請保持主控台驗證開啟，並告訴我要在 Conduit 輸入的確切 HTTPS 位址。", "zh-Hans": "请帮我的 Hermes 控制台建立免费的 Cloudflare Tunnel，让我不用 Tailscale 也能随处使用 Conduit：先用快速隧道即可（cloudflared tunnel --url http://localhost:<控制台端口>），若我有自有域名则用命名隧道。请保持控制台验证开启，并告诉我要输入的确切 HTTPS 地址。"},
+    "Hermes · %s": {"zh-Hant": "Hermes · %s", "zh-Hans": "Hermes · %s"},
+    "On your screen": {"zh-Hant": "在你的螢幕上", "zh-Hans": "在你的屏幕上"},
 }
 
 def cmd_gen(cat):
