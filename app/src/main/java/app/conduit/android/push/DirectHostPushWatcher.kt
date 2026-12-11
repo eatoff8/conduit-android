@@ -478,6 +478,7 @@ class DirectHostPushWatcher(
                 call = call,
                 sentAtSeconds = row.atSeconds,
                 profileName = row.name?.takeIf { it.isNotEmpty() },
+                sessionIds = row.sessionIds,
             )
         }
 
@@ -543,6 +544,7 @@ class DirectHostPushWatcher(
                     title = chatTitle,
                     body = row.str("text") ?: row.str("summary"),
                     collapseId = "direct-asked-$profile-$id",
+                    sessionIds = allSessionIds(row),
                 )
             }
 
@@ -562,6 +564,7 @@ class DirectHostPushWatcher(
                     title = row.str("headline") ?: row.str("title") ?: chatTitle,
                     body = row.str("body") ?: row.str("summary") ?: row.str("text"),
                     collapseId = "direct-reply-$profile-$id",
+                    sessionIds = allSessionIds(row),
                 )
             }
 
@@ -602,19 +605,17 @@ class DirectHostPushWatcher(
             return alerts
         }
 
-        private fun firstSessionId(row: JsonObject): String? {
-            val fromArray = (row["session_ids"] as? JsonArray)
-                ?.firstOrNull()
-                ?.let { (it as? JsonPrimitive)?.contentOrNull?.trim() }
-                ?.takeIf { it.isNotEmpty() }
-            return fromArray ?: row.str("stored_session_id") ?: row.str("session_id")
-        }
+        private fun firstSessionId(row: JsonObject): String? =
+            allSessionIds(row).firstOrNull() ?: row.str("stored_session_id") ?: row.str("session_id")
 
-        /** All of the row's `session_ids` (trimmed, non-empty, de-duplicated), in the host's order. */
+        /** All of the row's `session_ids` (trimmed, non-empty, de-duplicated, capped), in the host's order. */
         private fun allSessionIds(row: JsonObject): List<String> =
             (row["session_ids"] as? JsonArray).orEmpty()
-                .mapNotNull { (it as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { id -> id.isNotEmpty() } }
+                .mapNotNull {
+                    (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.contentOrNull?.trim()?.takeIf { id -> id.isNotEmpty() }
+                }
                 .distinct()
+                .take(TapChat.MAX_CANDIDATES)
 
         private fun JsonObject.str(key: String): String? =
             (this[key] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }

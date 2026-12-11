@@ -122,11 +122,17 @@ object VisibleChat {
     }
 
     /** Whether a push that names this chat and profile is about the one on screen. */
-    fun matches(sessionId: String?, storedSessionId: String?, profile: String?): Boolean {
+    fun matches(
+        sessionId: String?,
+        storedSessionId: String?,
+        profile: String?,
+        alternateSessionIds: List<String> = emptyList(),
+    ): Boolean {
         val onScreen = shown ?: return false
         if (profile != null && onScreen.profile != null && profile != onScreen.profile) return false
-        return listOfNotNull(sessionId, storedSessionId)
-            .filter { it.isNotBlank() }
+        return (listOfNotNull(sessionId, storedSessionId) + alternateSessionIds)
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
             .any { it == onScreen.live || it == onScreen.stored }
     }
 }
@@ -329,8 +335,8 @@ class PushNotifier(
             alert.decision?.let { put("decision", it) }
             alert.call?.let { put("call", it) }
             // A wait named by several ids (a workstream's approval, issue #145):
-            // the tap tries the rest when the first can't be resumed.
-            if (alert.sessionIds.size > 1) {
+            // carried so VisibleChat suppression and tap fallback see every id.
+            if (alert.sessionIds.isNotEmpty()) {
                 put("session_ids", buildJsonArray { alert.sessionIds.forEach { add(JsonPrimitive(it)) } })
             }
             alert.workRef?.let { put("work", it) }
@@ -433,17 +439,25 @@ class PushNotifier(
         category: String? = null,
         payload: JsonObject? = null,
     ) {
+        val routingSessionIds = (routing?.get("session_ids") as? JsonArray).orEmpty()
+            .mapNotNull {
+                (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.contentOrNull?.trim()?.takeIf { id -> id.isNotEmpty() }
+            }
         // The chat's own push never interrupts the chat already on screen.
         if (routing != null && VisibleChat.matches(
                 sessionId = routing.string("session_id"),
                 storedSessionId = routing.string("stored_session_id"),
                 profile = routing.string("profile"),
+                alternateSessionIds = routingSessionIds,
             )
         ) {
             return
         }
         val tap = routing?.let { routed ->
-            (routed.string("stored_session_id") ?: routed.string("session_id"))?.let { chat ->
+            val primary = routed.string("stored_session_id")
+                ?: routed.string("session_id")
+                ?: routingSessionIds.firstOrNull()
+            primary?.let { chat ->
                 PushTap(
                     sessionId = chat,
                     profile = routed.string("profile"),
@@ -451,9 +465,10 @@ class PushNotifier(
                     durableSessionId = routed.string("stored_session_id") ?: routed.string("session_key"),
                     hasDecision = routed["decision"] is JsonObject,
                     hasCall = routed["call"] is JsonObject,
-                    alternateSessionIds = (routed["session_ids"] as? JsonArray).orEmpty()
-                        .mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
-                        .filter { it.isNotEmpty() && it != chat },
+                    alternateSessionIds = TapChat.sanitizeAlternates(
+                        chat,
+                        listOfNotNull(routed.string("session_id")) + routingSessionIds,
+                    ),
                 )
             }
         }

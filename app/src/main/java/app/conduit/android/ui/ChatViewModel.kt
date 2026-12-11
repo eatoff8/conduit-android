@@ -51,6 +51,7 @@ import app.conduit.android.proto.Role
 import app.conduit.android.proto.SessionUsageReadout
 import app.conduit.android.proto.SlashCommand
 import app.conduit.android.proto.StreamEvent
+import app.conduit.android.push.TapChat
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
@@ -164,9 +165,20 @@ class ChatViewModel(
     private val cacheProfile: String? = null,
 ) : ViewModel() {
 
+    private val _resolvedIds = MutableStateFlow(ids)
+
+    /** Live + stored ids for this chat, updated as load/reconnect resolves them. */
+    val resolvedIds: StateFlow<ChatIds> = _resolvedIds.asStateFlow()
+
     /** Live + stored ids for this chat. `send`/`interrupt` use `live ?: stored`. */
     var ids: ChatIds = ids
-        private set
+        private set(value) {
+            field = value
+            _resolvedIds.value = value
+        }
+
+    /** Whether a stored/new chat has completed its initial resume/create. */
+    private var hasResumed = source == null
 
     // source of truth
     private val _source = MutableStateFlow(
@@ -475,8 +487,9 @@ class ChatViewModel(
             withResumeGap {
                 when (src) {
                     is ChatSource.Stored -> {
-                        val resumed = connection.resume(src.stored, src.profile)   // session.resume
-                        ids = resumed.ids
+                        val resumed = resumeStored(src.stored, src.profile)   // session.resume
+                        applyResolvedIds(resumed.ids)
+                        hasResumed = true
                         _folder.value = resumed.cwd
                         seedContext(resumed)
                         applyImmediate {
@@ -501,6 +514,7 @@ class ChatViewModel(
                             connection.createSessionIn(src.cwd, src.profile)
                         }
                         ids = newIds
+                        hasResumed = true
                         _folder.value = src.cwd?.trim()?.takeIf { it.isNotEmpty() }
                         _contextMeter.value = ContextMeter()
                         applyImmediate { it.copy(messages = emptyList(), busy = false, streaming = false, error = null) }
@@ -525,14 +539,16 @@ class ChatViewModel(
                 deliverHeld(typed, ids.live ?: ids.stored)
             }
         }
-        if (source is ChatSource.Stored) {
+        if (opened && source is ChatSource.Stored) {
             // Opening the chat reads it: Hermes' shared watermark is cleared
             // so Desktop and other phones see it read (docs/protocol/plan2.md
             // §12). A host without the write just answers an error here.
             markOpenedRead()
         }
-        cacheTranscript()
-        loadSessionRow()
+        if (opened) {
+            cacheTranscript()
+            loadSessionRow()
+        }
     }
 
     /** `PATCH /api/sessions/{id} {unread:false}`, ignored when the host refuses it. */
@@ -2024,14 +2040,45 @@ class ChatViewModel(
         }
     }
 
+    /**
+     * Resumes a stored chat, trying alternate ids from its notification tap on
+     * `not_found` until it has resumed once (issue #145). Once resumed, later
+     * reconnects and refreshes resume the resolved id directly.
+     */
+    private suspend fun resumeStored(stored: String, profile: String?): Resumed {
+        val alternates = if (!hasResumed) {
+            (source as? ChatSource.Stored)?.alternateSessionIds.orEmpty()
+        } else {
+            emptyList()
+        }
+        return TapChat.resumeWithFallback(stored, alternates) { candidate ->
+            connection.resume(candidate, profile)
+        }
+    }
+
+    private fun applyResolvedIds(newIds: ChatIds) {
+        val previousKey = heldKey
+        ids = newIds
+        val nextKey = heldKey
+        if (previousKey.isNotBlank() && nextKey.isNotBlank() && previousKey != nextKey) {
+            HeldSends.rekey(previousKey, nextKey)
+        }
+    }
+
     /** Refresh conversation (iOS): resume again and replace the transcript. */
     fun refresh() {
         if (connection.state.value != SocketState.Open) return
         viewModelScope.launch {
             try {
+                val wasUnopened = !hasResumed
                 withResumeGap {
-                    val resumed = connection.resume(ids.stored, activeProfile)
-                    ids = resumed.ids
+                    val resumeStoredId = ids.stored.takeIf { it.isNotBlank() }
+                        ?: (source as? ChatSource.Stored)?.stored.orEmpty()
+                    val resumed = resumeStored(resumeStoredId, activeProfile)
+                    applyResolvedIds(resumed.ids)
+                    hasResumed = true
+                    _folder.value = resumed.cwd
+                    seedContext(resumed)
                     applyImmediate {
                         val seeded = it.copy(
                             messages = resumed.messages,
@@ -2046,6 +2093,11 @@ class ChatViewModel(
                     }
                 }
                 restoreHeldRows()
+                if (wasUnopened && source is ChatSource.Stored) {
+                    markOpenedRead()
+                    cacheTranscript()
+                    if (_title.value == null) loadSessionRow()
+                }
             } catch (t: Throwable) {
                 if (!isSocketDown(t)) {
                     applyImmediate { it.copy(error = dashboardErrorMessage(t)) }
@@ -2118,13 +2170,17 @@ class ChatViewModel(
         viewModelScope.launch {
             try {
                 var stillHeld: List<HeldSends.Held> = emptyList()
+                val wasUnopened = !hasResumed
                 withResumeGap {
                     // A chat whose open failed while the socket was down may
-                    // never have taken its ids: resume its Stored source then.
-                    val resumeStored = ids.stored.takeIf { it.isNotBlank() }
+                    // never have taken its ids: resume its Stored source then,
+                    // trying any alternate ids from its notification tap.
+                    val resumeStoredId = ids.stored.takeIf { it.isNotBlank() }
                         ?: (source as? ChatSource.Stored)?.stored.orEmpty()
-                    val resumed = connection.resume(resumeStored, activeProfile)   // resume again for its session
-                    ids = resumed.ids
+                    val resumed = resumeStored(resumeStoredId, activeProfile)   // resume again for its session
+                    applyResolvedIds(resumed.ids)
+                    hasResumed = true
+                    _folder.value = resumed.cwd
                     seedContext(resumed)
                     val key = heldKey
                     val held = HeldSends.all(key)
@@ -2177,6 +2233,11 @@ class ChatViewModel(
                     }
                 }
                 deliverHeld(stillHeld, ids.live ?: ids.stored)
+                if (wasUnopened && source is ChatSource.Stored) {
+                    markOpenedRead()
+                    cacheTranscript()
+                    if (_title.value == null) loadSessionRow()
+                }
                 loadBusyInputMode()
                 if (_botRoster.value.isEmpty()) loadMentionRoster()
                 if (_modelState.value.providers.isEmpty()) loadModelCatalog(force = false)
@@ -2346,6 +2407,7 @@ class ChatViewModel(
             cache: ChatCache? = null,
             ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
             profile: String? = null,
+            alternateSessionIds: List<String> = emptyList(),
         ): ChatViewModel {
             val credentials = connection.savedCredentials()
             val dashboard = credentials?.baseUrl
@@ -2360,7 +2422,11 @@ class ChatViewModel(
                 ids = ChatIds(live = null, stored = stored),
                 initialMessages = cached?.messages.orEmpty(),
                 initialBusy = false,
-                source = ChatSource.Stored(stored, profile),
+                source = ChatSource.Stored(
+                    stored = stored,
+                    profile = profile,
+                    alternateSessionIds = TapChat.sanitizeAlternates(stored, alternateSessionIds),
+                ),
                 ioDispatcher = ioDispatcher,
                 cache = cache,
                 cacheDashboard = dashboard,
@@ -2427,6 +2493,15 @@ object HeldSends {
         if (index >= 0) list[index] = list[index].copy(possiblySent = true)
     }
 
+    /** Moves held sends from [from] to [to] when fallback resolution discovers the real stored id. */
+    @Synchronized
+    fun rekey(from: String, to: String) {
+        if (from.isBlank() || to.isBlank() || from == to) return
+        val moved = bySession.remove(from) ?: return
+        val dest = bySession.getOrPut(to) { mutableListOf() }
+        moved.forEach { held -> if (dest.none { it.id == held.id }) dest += held }
+    }
+
     /** Wildcard for tests (sign-out wipes them as iOS does on an account change). */
     @Synchronized
     fun clear() = bySession.clear()
@@ -2465,7 +2540,12 @@ sealed interface ChatSource {
      * own profile when it isn't the dashboard's (a bot's chat lives in the
      * bot profile's state.db); null resumes on the dashboard's, as before.
      */
-    data class Stored(val stored: String, val profile: String? = null) : ChatSource
+    data class Stored(
+        val stored: String,
+        val profile: String? = null,
+        /** Alternate ids for the same chat, tried on `not_found` until initial resume succeeds (issue #145). */
+        val alternateSessionIds: List<String> = emptyList(),
+    ) : ChatSource
 
     /** New chat; `session.create`, in [cwd] (a project's folder) and [profile] when given. */
     data class New(val cwd: String? = null, val profile: String? = null) : ChatSource

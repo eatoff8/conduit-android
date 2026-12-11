@@ -30,8 +30,8 @@ import app.conduit.android.launch.ShareDraftBus
 import app.conduit.android.launch.WidgetLaunchAction
 import app.conduit.android.launch.WidgetLaunchBus
 import app.conduit.android.net.AuthError
+import app.conduit.android.push.ChatAlternateIds
 import app.conduit.android.push.ChatReplyHandoff
-import app.conduit.android.push.TapChat
 import app.conduit.android.push.PushTapBus
 import app.conduit.android.push.VisibleChat
 
@@ -80,10 +80,12 @@ fun AppNav(
                 return@LaunchedEffect
             }
         }
-        // A wait named by several ids opens the first one Hermes can resume
-        // (issue #145: a workstream's approval named one it can't).
-        val chat = TapChat.resolve(tap) { connection.resume(it, tap.profile) }
-        nav.navigate(ChatStoredRoute.build(chat, tap.profile)) { launchSingleTop = true }
+        // A wait named by several ids hands its alternates to ChatViewModel so
+        // fallback runs once on resume (and across a cold-launch reconnect, issue #145).
+        if (tap.alternateSessionIds.isNotEmpty()) {
+            ChatAlternateIds.put(tap.sessionId, tap.alternateSessionIds)
+        }
+        nav.navigate(ChatStoredRoute.build(tap.sessionId, tap.profile)) { launchSingleTop = true }
         PushTapBus.consume()
     }
     val profile = app.credentialStore.load()?.profile
@@ -296,7 +298,15 @@ fun AppNav(
             val vm: ChatViewModel = viewModel(
                 key = "chat-$stored",
                 factory = viewModelFactory {
-                    initializer { ChatViewModel.forStored(connection, stored, app.chatCache, profile = chatProfile) }
+                    initializer {
+                        ChatViewModel.forStored(
+                            connection,
+                            stored,
+                            app.chatCache,
+                            profile = chatProfile,
+                            alternateSessionIds = ChatAlternateIds.take(stored),
+                        )
+                    }
                 },
             )
             ChatRoute(viewModel = vm, connection = connection, nav = nav, profile = profile, stored = stored)
@@ -362,11 +372,12 @@ private fun ChatRoute(
     // The chat on screen, so a push about it never interrupts it (iOS keeps
     // every remote push quiet while the app is in front).
     val loading by viewModel.loading.collectAsStateWithLifecycle()
-    LifecycleStartEffect(viewModel, loading) {
+    val resolvedIds by viewModel.resolvedIds.collectAsStateWithLifecycle()
+    LifecycleStartEffect(viewModel, loading, resolvedIds) {
         VisibleChat.show(
-            live = viewModel.ids.live,
-            stored = viewModel.ids.stored,
-            profile = profile,
+            live = resolvedIds.live,
+            stored = resolvedIds.stored,
+            profile = viewModel.activeProfile,
         )
         onStopOrDispose { VisibleChat.clear() }
     }
