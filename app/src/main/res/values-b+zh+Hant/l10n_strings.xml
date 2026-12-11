@@ -477,6 +477,7 @@
     <string name="l_38cbef4f71fa" formatted="false">"通知會顯示來自哪個聊天、專案、排程工作或工作流程，以及機器人，但不顯示 Hermes 說了什麼。"</string>
     <string name="l_38ff9cf646f7" formatted="false">"無法使用資料夾"</string>
     <string name="l_390e9fd2d469" formatted="false">"這個主控台在此裝置上保存的登入資訊與 cookie 將被刪除。"</string>
+    <string name="l_3921e36eff69" formatted="false">"此儀表板已儲存，但尚未設定螢幕鎖定來保護它。"</string>
     <string name="l_393c1060d556" formatted="false">"新增類別…"</string>
     <string name="l_39e96cda5985" formatted="false">"無法刪除此對話：%s"</string>
     <string name="l_39f5a26d92a1" formatted="false">"起始於"</string>
@@ -741,6 +742,7 @@
     <string name="l_5a7834eab78f" formatted="false">"移除 %s"</string>
     <string name="l_5aba73ef0c37" formatted="false">"Conduit 會在此裝置上儲存你的聊天列表、最近的對話以及每個畫面上次顯示的內容，連線時即可直接開啟。每個儀表板各自儲存，直到你登出或移除該儀表板。"</string>
     <string name="l_5aff0e6b6979" formatted="false">"已從你的提醒事項中移除"</string>
+    <string name="l_5b05058b4dd4" formatted="false">"使用生物辨識解鎖已儲存的登入"</string>
     <string name="l_5b0821a484df" formatted="false">"瀏覽技能中心"</string>
     <string name="l_5b524389015a" formatted="false">"已呼叫 %s。此設定檔的來電會打到那台裝置。"</string>
     <string name="l_5b62edf1073d" formatted="false">"你在編輯器中寫字時鍵盤的行為。"</string>
