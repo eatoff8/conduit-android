@@ -169,6 +169,54 @@ class ChatCacheTest {
 
         assertEquals(Role.System, loaded.messages[0].role)
         assertEquals(jobPrompt, loaded.messages[0].text)
+        // The healed row is stamped as a scheduled-job report, so the
+        // "Show scheduled-job reports" setting governs it like a live one.
+        assertEquals("cron_job", loaded.messages[0].displayKind)
+        assertEquals(
+            listOf("Report posted."),
+            ChatCronReports.visibleMessages(loaded.messages, showCronReports = false).map { it.text },
+        )
+        assertEquals(
+            loaded.messages,
+            ChatCronReports.visibleMessages(loaded.messages, showCronReports = true),
+        )
         assertEquals("Report posted.", loaded.messages[1].text)
+    }
+
+    @Test
+    fun `a saved cron report keeps its kind through the cache`() {
+        val cache = cache()
+        val cron = ChatMessage(
+            id = "cron1",
+            role = Role.System,
+            text = "Post the morning report.",
+            timestamp = 1.0,
+            displayKind = "cron_job",
+        )
+        val notice = ChatMessage(
+            id = "sys1",
+            role = Role.System,
+            text = "Cron job finished.",
+            timestamp = 2.0,
+            displayKind = "internal_notification",
+        )
+        val reply = message("a1", "Report posted.", timestamp = 3.0)
+
+        assertTrue(cache.saveTranscript(
+            "https://one.example", "default", "s1",
+            listOf(cron, notice, reply),
+        ))
+        val loaded = cache.loadTranscript("https://one.example", "default", "s1")!!
+
+        assertEquals(listOf(cron, notice, reply), loaded.messages)
+        // Off hides only the cron report; on shows the copy as saved.
+        assertEquals(
+            listOf(notice, reply),
+            ChatCronReports.visibleMessages(loaded.messages, showCronReports = false),
+        )
+        assertEquals(
+            loaded.messages,
+            ChatCronReports.visibleMessages(loaded.messages, showCronReports = true),
+        )
     }
 }

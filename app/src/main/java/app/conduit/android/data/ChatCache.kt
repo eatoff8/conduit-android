@@ -260,6 +260,10 @@ class ChatCache(
             Role.Clarify -> "clarify"
         })
         put("text", m.text)
+        // Kept so a saved row reads back as what it was: without this a
+        // scheduled-job report (or a steer) loses its kind in the copy and
+        // the transcript can no longer tell it from an ordinary row.
+        m.displayKind?.let { put("display_kind", it) }
         m.reasoning?.let { put("reasoning", it) }
         m.timestamp?.let { put("timestamp", it) }
         m.rowId?.let { put("row_id", it) }
@@ -340,6 +344,7 @@ class ChatCache(
         val storedText = obj.string("text") ?: ""
         var decodedRole = role
         var decodedText = storedText
+        var decodedKind = obj.string("display_kind")?.takeIf { it.isNotBlank() }
         if (role == Role.User) {
             val stripped = Parse.stripCronJobPreamble(storedText)
             if (stripped != null) {
@@ -349,6 +354,9 @@ class ChatCache(
                 if (stripped.isBlank()) return null
                 decodedRole = Role.System
                 decodedText = stripped
+                // The healed row is a scheduled-job report, as `Parse`
+                // stamps a live one, so the display setting governs it too.
+                decodedKind = ChatCronReports.DISPLAY_KIND
             }
         }
         return ChatMessage(
@@ -361,6 +369,7 @@ class ChatCache(
             rowId = obj.long("row_id"),
             reactions = reactions,
             attachments = attachments,
+            displayKind = decodedKind,
         )
     }
 
