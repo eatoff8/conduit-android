@@ -27,6 +27,7 @@ or crash-reporting service.
 
 - **Location (only if you turn it on in Settings > Location).** While you talk to Hermes, or when you open the app, Conduit can send your phone's position, at the detail you choose (saved places only, your area, or precise), to the Hermes profile you picked. It is encrypted on your phone before it is sent and goes only to your Hermes server (never to the developer or the notification relay). If you also turn on background sharing at Precise, or Walking past in Pulse, the app asks Android for background location so it can notice when you walk past a kind of shop Pulse asked it to watch while the app is closed; those entries are reported to your Hermes server the same way. You can pause it, choose how long the server keeps it, and delete it from the server in the same screen. Saved places' coordinates stay on your phone.
 - **Health data (only if you turn it on in Settings > Health).** Conduit reads the groups you choose (such as steps, heart rate, sleep, workouts, weight — including older history when you choose a history window in that screen) from Health Connect, with your permission in Health Connect, and sends them, encrypted on your phone, to your Hermes server only. It is never sent to the developer, never used for advertising and never sold. Turn it off in the same screen, optionally deleting what the server holds.
+- **App updates (GitHub Releases).** To check for newer Android releases, Conduit sends HTTPS requests to GitHub (`api.github.com` and `github.com` for `twbluenaxela/conduit-android`). No personal account or conversation data is sent — only standard HTTP request metadata (such as your IP address and app version). You can configure auto-updates, Wi-Fi-only downloads, and the Stable / Pre-release channel in **Settings > Updates**.
 
 ## Stored on your device
 
@@ -49,6 +50,7 @@ If you turn on notifications, the app registers an anonymous Firebase Cloud Mess
 - **Location (approximate and precise):** only after you turn on Settings > Location. The background-location permission is asked for only when background sharing at Precise (or Pulse Walking past) is on, so geofences can report shops you walk past; nothing is tracked while those are off.
 - **Health Connect (read only, per group):** only after you turn on Settings > Health and allow each in Health Connect.
 - **Camera:** the app opens your phone's camera app to take a picture; it does not access the camera itself. The sign-in screen's QR scanner uses the camera on-device to read a pairing code you point it at; images never leave the phone.
+- **Install unknown apps (`REQUEST_INSTALL_PACKAGES`):** used only when you install a verified GitHub Release update downloaded by Conduit (Settings > Updates).
 
 ## Children
 

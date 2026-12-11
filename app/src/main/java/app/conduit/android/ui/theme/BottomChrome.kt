@@ -230,6 +230,7 @@ fun V2CapsuleTabBar(
     onAction: () -> Unit,
     modifier: Modifier = Modifier,
     pulseHasUnseen: Boolean = false,
+    settingsHasUpdate: Boolean = false,
     showActionButton: Boolean = true,
     actionAvailable: Boolean = true,
 ) {
@@ -318,6 +319,16 @@ fun V2CapsuleTabBar(
                                                 .size(7.dp)
                                                 .clip(CircleShape)
                                                 .background(ConduitColors.Accent),
+                                        )
+                                    }
+                                    if (tab == V2Tab.SETTINGS && settingsHasUpdate) {
+                                        Box(
+                                            modifier = Modifier
+                                                .align(Alignment.TopEnd)
+                                                .offset(x = 5.dp, y = (-3).dp)
+                                                .size(7.dp)
+                                                .clip(CircleShape)
+                                                .background(ConduitColors.AuraText),
                                         )
                                     }
                                 }
