@@ -147,6 +147,8 @@ remaining work is mostly on-device verification and a tail of features
 
 ## Credits & license
 
+Conduit for Android is licensed under the [MIT License](LICENSE).
+
 Based on **Hermes Conduit for iOS** by
 [kaishi00](https://github.com/kaishi00/hermes-conduit) (MIT — see
 [NOTICE.md](NOTICE.md)). Android port by twbluenaxela. Icons: Lucide (ISC).
