@@ -2,6 +2,7 @@ package app.conduit.android.push
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -26,7 +27,11 @@ import java.util.concurrent.TimeUnit
  * refuses to hand that credential to a transport it could be read on (iOS
  * `RelayTransportPolicy`).
  */
-class RelayClient(sharedClient: OkHttpClient) {
+class RelayClient(
+    sharedClient: OkHttpClient,
+    private val tokenChallenges: TokenProofChallenges = TokenProofChallenges(),
+    private val tokenProofTimeoutMs: Long = TOKEN_PROOF_TIMEOUT_MS,
+) {
 
     /**
      * The app's shared client has no read timeout (it serves the websocket), so
@@ -49,30 +54,43 @@ class RelayClient(sharedClient: OkHttpClient) {
 
     /**
      * Registers this phone at [relayUrl] and takes the credential the relay
-     * issues. A relay refuses to run without TLS, and this refuses to register
+     * issues. A relay that requires token proof (the default) first refuses
+     * with `token_proof_required`; that is answered by fetching a challenge
+     * nonce pushed to this phone ([awaitTokenProof]) and registering again
+     * with it as `token_proof`. A relay in `optional` mode simply accepts the
+     * first attempt, as before proof existed.
+     *
+     * A relay refuses to run without TLS, and this refuses to register
      * anywhere a credential couldn't be used.
      *
-     * @throws PushException when the relay refuses or can't be reached.
+     * @throws PushException when the relay refuses, the proof push never
+     *   arrives, or the relay can't be reached.
      */
     suspend fun register(
         relayUrl: String,
         deviceToken: String,
         preferences: NotificationPreferences,
     ): Registration {
-        val body = buildJsonObject {
+        fun body(proof: String?) = buildJsonObject {
             put("bundle_id", BUNDLE_ID)
             put("device_token", deviceToken)
             put("environment", "production")
             put("preferences", preferences.toJson())
+            proof?.let { put("token_proof", it) }
         }
-        val answer = requireSuccess(request("POST", relayUrl, "/v1/installations", bearer = null, body = body))
-        val installation = answer["installation"] as? JsonObject ?: throw malformedAnswer()
+        var answer = request("POST", relayUrl, "/v1/installations", bearer = null, body = body(null))
+        if (isTokenProofRequired(answer)) {
+            val proof = awaitTokenProof(relayUrl, deviceToken)
+            answer = request("POST", relayUrl, "/v1/installations", bearer = null, body = body(proof))
+        }
+        val accepted = requireSuccess(answer)
+        val installation = accepted["installation"] as? JsonObject ?: throw malformedAnswer()
         val installationId = installation.string("id") ?: throw malformedAnswer()
-        val credential = answer.string("credential") ?: throw malformedAnswer()
+        val credential = accepted.string("credential") ?: throw malformedAnswer()
         return Registration(
             installationId = installationId,
             credential = credential,
-            relayUrl = answer.string("relay_url"),
+            relayUrl = accepted.string("relay_url"),
         )
     }
 
@@ -91,14 +109,68 @@ class RelayClient(sharedClient: OkHttpClient) {
         deviceToken: String,
         preferences: NotificationPreferences,
     ): Boolean {
-        val body = buildJsonObject {
+        fun body(proof: String?) = buildJsonObject {
             put("device_token", deviceToken)
             put("preferences", preferences.toJson())
+            proof?.let { put("token_proof", it) }
         }
-        val answer = request("PUT", relayUrl, "/v1/installations/$installationId", bearer = credential, body = body)
+        var answer = request("PUT", relayUrl, "/v1/installations/$installationId", bearer = credential, body = body(null))
         if (answer.status == 401) return false
+        // Moving to a new device token takes the same proof as registering it
+        // (server `proveDeviceToken`); keeping the token needs none, and the
+        // relay only asks when the token actually changed.
+        if (isTokenProofRequired(answer)) {
+            val proof = awaitTokenProof(relayUrl, deviceToken)
+            answer = request("PUT", relayUrl, "/v1/installations/$installationId", bearer = credential, body = body(proof))
+            if (answer.status == 401) return false
+        }
         requireSuccess(answer)
         return true
+    }
+
+    /**
+     * A nonce the relay pushed to this phone for a registration waiting on it
+     * ([ConduitMessagingService] routes challenge pushes here, via
+     * [PushService.onTokenChallenge]).
+     *
+     * @return true when a registration was waiting and took the nonce.
+     */
+    fun onTokenChallenge(nonce: String): Boolean = tokenChallenges.deliver(nonce)
+
+    /** Whether [answer] is the relay asking this phone to prove it holds its token. */
+    private fun isTokenProofRequired(answer: Answer): Boolean =
+        answer.status == 403 && answer.body?.string("error") == "token_proof_required"
+
+    /**
+     * Asks the relay for a challenge for [deviceToken] (`POST
+     * /v1/token-challenges`, answered 202 once the nonce is pushed) and waits
+     * for the nonce to arrive by FCM. The proof sent back is the nonce itself.
+     *
+     * @throws PushException when the relay refuses the challenge, or the
+     *   pushed nonce doesn't arrive within [tokenProofTimeoutMs].
+     */
+    private suspend fun awaitTokenProof(relayUrl: String, deviceToken: String): String {
+        // Begin waiting before asking, so a nonce pushed ahead of the 202
+        // answer still lands in the slot.
+        val waiting = tokenChallenges.begin()
+        try {
+            val asked = request(
+                "POST",
+                relayUrl,
+                "/v1/token-challenges",
+                bearer = null,
+                body = buildJsonObject {
+                    put("bundle_id", BUNDLE_ID)
+                    put("environment", "production")
+                    put("device_token", deviceToken)
+                },
+            )
+            requireSuccess(asked)
+            return withTimeoutOrNull(tokenProofTimeoutMs) { waiting.await() }
+                ?: throw PushException(TOKEN_PROOF_TIMEOUT_MESSAGE)
+        } finally {
+            tokenChallenges.clear(waiting)
+        }
     }
 
     /** Removes this phone's registration (`DELETE /v1/installations/{id}`). */
@@ -192,7 +264,9 @@ class RelayClient(sharedClient: OkHttpClient) {
             code == "invalid_topic" -> "This relay sends to another app, not Conduit. Check the relay's app id."
             code == "invalid_device_token" -> "The push relay refused this phone's notification token. Turn notifications off and on again."
             code == "token_proof_required" ->
-                "This relay wants registration proof this version doesn't send yet. Set RELAY_TOKEN_PROOF=optional on the relay, then try again."
+                "The push relay wants registration proof Conduit couldn't complete. Turn notifications off and on again, then try again."
+            code == "token_proof_invalid" ->
+                "The push relay refused this phone's registration proof. Turn notifications off and on again, then try again."
             code == "installation_limit_reached" -> "The push relay is full. Try again later, or raise the relay's limit."
             status == 429 -> "The push relay is busy right now. Wait a moment, then try again."
             status == 400 -> if (code.isNotBlank()) "The push relay refused this request ($code)." else "The push relay refused this request."
@@ -211,6 +285,9 @@ class RelayClient(sharedClient: OkHttpClient) {
         /** How long one relay call may take before it fails. */
         const val CALL_TIMEOUT_SECONDS = 30L
 
+        /** How long a registration waits for its proof nonce to arrive by push. */
+        const val TOKEN_PROOF_TIMEOUT_MS = 30_000L
+
         /** The Android app id the relay registers as its topic (`APNS_TOPIC` on this fork). */
         const val BUNDLE_ID = "app.conduit.android"
 
@@ -224,6 +301,9 @@ class RelayClient(sharedClient: OkHttpClient) {
             if (url.scheme != "http") return false
             return url.host.lowercase() in setOf("localhost", "127.0.0.1", "::1")
         }
+
+        private const val TOKEN_PROOF_TIMEOUT_MESSAGE =
+            "The push relay sent a registration proof to this phone, but it didn't arrive. Check this device's network connection, then try again."
 
         private const val UNREACHABLE_MESSAGE =
             "Conduit couldn't reach the push relay. Check this device's network connection, then try again."

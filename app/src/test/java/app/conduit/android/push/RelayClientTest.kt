@@ -1,5 +1,7 @@
 package app.conduit.android.push
 
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
@@ -147,15 +149,99 @@ class RelayClientTest {
         assertTrue(RelayClient.allowsCredentialTransport("https://relay.test".toHttpUrl()))
     }
 
+    // 43 base64url chars, the relay's nonce shape (see TokenProofTest).
+    private val proofNonce = "AbC123_-".repeat(5) + "AbC"
+
+    private fun bodyOf(recorded: okhttp3.RecordedRequest) =
+        Json.parseToJsonElement(recorded.body.readUtf8()).jsonObject
+
     @Test
-    fun `a refusal a person can act on keeps its words`() = runBlocking {
+    fun `registration answers token_proof_required with a pushed challenge`() = runBlocking {
         server.enqueue(MockResponse().setResponseCode(403).setBody("""{"error":"token_proof_required"}"""))
+        server.enqueue(MockResponse().setResponseCode(202).setBody("""{"challenge_sent":true,"expires_in":600}"""))
+        server.enqueue(
+            MockResponse().setResponseCode(201).setBody(
+                """{"installation":{"id":"inst-1"},"credential":"inst-1.secret","relay_url":"https://relay.test"}""",
+            ),
+        )
+
+        val registering = async(Dispatchers.IO) {
+            client.register(relayUrl(), "abc123:APA91bTOKEN", NotificationPreferences())
+        }
+        server.takeRequest()
+        val challenge = server.takeRequest()
+        assertEquals("POST", challenge.method)
+        assertEquals("/v1/token-challenges", challenge.path)
+        val asked = bodyOf(challenge)
+        assertEquals(RelayClient.BUNDLE_ID, asked["bundle_id"]!!.jsonPrimitive.content)
+        assertEquals("production", asked["environment"]!!.jsonPrimitive.content)
+        assertEquals("abc123:APA91bTOKEN", asked["device_token"]!!.jsonPrimitive.content)
+        assertFalse(asked.containsKey("token_proof"))
+
+        // The nonce FCM pushes to this phone, as ConduitMessagingService routes it.
+        assertTrue(client.onTokenChallenge(proofNonce))
+        val registration = registering.await()
+        assertEquals("inst-1", registration.installationId)
+
+        val proved = server.takeRequest()
+        assertEquals("/v1/installations", proved.path)
+        assertEquals(proofNonce, bodyOf(proved)["token_proof"]!!.jsonPrimitive.content)
+    }
+
+    @Test
+    fun `a token change answers token_proof_required the same way`() = runBlocking {
+        server.enqueue(MockResponse().setResponseCode(403).setBody("""{"error":"token_proof_required"}"""))
+        server.enqueue(MockResponse().setResponseCode(202).setBody("""{"challenge_sent":true,"expires_in":600}"""))
+        server.enqueue(MockResponse().setResponseCode(200).setBody("""{"installation":{"voip":false}}"""))
+
+        val updating = async(Dispatchers.IO) {
+            client.update(relayUrl(), "inst-1", "inst-1.secret", "new-token", NotificationPreferences())
+        }
+        server.takeRequest()
+        assertEquals("/v1/token-challenges", server.takeRequest().path)
+        assertTrue(client.onTokenChallenge(proofNonce))
+        assertTrue(updating.await())
+
+        val proved = server.takeRequest()
+        assertEquals("PUT", proved.method)
+        assertEquals(proofNonce, bodyOf(proved)["token_proof"]!!.jsonPrimitive.content)
+    }
+
+    @Test
+    fun `a proof that never arrives fails kindly instead of waiting forever`() = runBlocking {
+        val impatient = RelayClient(OkHttpClient(), tokenProofTimeoutMs = 200)
+        server.enqueue(MockResponse().setResponseCode(403).setBody("""{"error":"token_proof_required"}"""))
+        server.enqueue(MockResponse().setResponseCode(202).setBody("""{"challenge_sent":true,"expires_in":600}"""))
 
         try {
-            client.register(relayUrl(), "token", NotificationPreferences())
+            impatient.register(relayUrl(), "token", NotificationPreferences())
             fail("registration should have been refused")
         } catch (e: PushException) {
-            assertTrue(e.message!!.contains("RELAY_TOKEN_PROOF=optional"))
+            assertTrue(e.message!!.contains("proof"))
+            assertFalse(e.message!!.contains("RELAY_TOKEN_PROOF"))
+        }
+        assertEquals(2, server.requestCount)
+    }
+
+    @Test
+    fun `a refused proof keeps words a person can act on`() = runBlocking {
+        server.enqueue(MockResponse().setResponseCode(403).setBody("""{"error":"token_proof_required"}"""))
+        server.enqueue(MockResponse().setResponseCode(202).setBody("""{"challenge_sent":true,"expires_in":600}"""))
+        server.enqueue(MockResponse().setResponseCode(403).setBody("""{"error":"token_proof_invalid"}"""))
+
+        val registering = async(Dispatchers.IO) {
+            client.register(relayUrl(), "token", NotificationPreferences())
+        }
+        server.takeRequest()
+        server.takeRequest()
+        assertTrue(client.onTokenChallenge(proofNonce))
+
+        try {
+            registering.await()
+            fail("registration should have been refused")
+        } catch (e: PushException) {
+            assertTrue(e.message!!.contains("registration proof"))
+            assertFalse(e.message!!.contains("RELAY_TOKEN_PROOF"))
         }
     }
 }

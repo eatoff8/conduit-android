@@ -204,6 +204,13 @@ class PushService(
     }
 
     /**
+     * A registration-proof nonce the relay pushed to this phone
+     * ([ConduitMessagingService] routes challenge pushes here): it completes
+     * the registration or token change waiting on it in [RelayClient].
+     */
+    fun onTokenChallenge(nonce: String): Boolean = relay.onTokenChallenge(nonce)
+
+    /**
      * A push token that changed ([ConduitMessagingService.onNewToken]): the
      * relay is told, since its old one no longer reaches this phone.
      */
