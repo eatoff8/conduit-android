@@ -35,6 +35,12 @@ data class SignInUiState(
     val error: String? = null,
     val signedIn: Boolean = false,
     val confirmHost: String? = null,
+    /**
+     * Host awaiting confirmation for a public-http connection (issue #104);
+     * non-null shows the "Unencrypted connection" dialog. Not persisted: every
+     * sign-in attempt over public http must be confirmed again.
+     */
+    val pendingInsecureHost: String? = null,
     /** True while a saved dashboard's address is remembered (iOS Saved Dashboard). */
     val hasRememberedDashboard: Boolean = false,
     /** Biometric unlock guards the saved sign-in at launch (iOS "Use Face ID"). */
@@ -67,6 +73,9 @@ class SignInViewModel(
     private val _state = MutableStateFlow(SignInUiState(useBiometrics = biometricsAvailable))
     val state: StateFlow<SignInUiState> = _state.asStateFlow()
 
+    /** The connect action withheld behind the public-http confirmation (issue #104). */
+    private var pendingInsecureAction: (() -> Unit)? = null
+
     /**
      * The dashboard Sign Out kept (iOS `SavedDashboard`): its address, the
      * username that signed in here and the non-secret half of its Cloudflare
@@ -96,6 +105,7 @@ class SignInViewModel(
     // --- field edits ---
 
     fun onUrlChange(url: String) {
+        clearPendingInsecure()
         _state.update { it.copy(url = url, insecureWarning = insecureWarning(url), error = null) }
     }
 
@@ -107,12 +117,52 @@ class SignInViewModel(
     fun onUseBiometricsChange(on: Boolean) = _state.update { it.copy(useBiometrics = on && biometricsAvailable) }
     val canUseBiometrics: Boolean get() = biometricsAvailable
 
+    // --- public-http confirmation (issue #104) ---
+
+    /**
+     * Withhold [action] behind the "Unencrypted connection" confirmation when
+     * [rawUrl] is public http ([insecureWarning]); returns true when withheld.
+     * Gating at the entry points means nothing is sent — not even the
+     * `/api/status` probe, which carries any typed Cloudflare Access secret —
+     * until the user confirms this one attempt. The confirmation is never
+     * persisted, so every attempt over public http asks again.
+     */
+    private fun gateInsecureConnection(rawUrl: String, action: () -> Unit): Boolean {
+        if (!insecureWarning(rawUrl)) return false
+        pendingInsecureAction = action
+        val host = normalizeOrNull(rawUrl)?.toHttpUrlOrNull()?.host ?: rawUrl.trim()
+        _state.update { it.copy(pendingInsecureHost = host) }
+        return true
+    }
+
+    /** Run the connect action withheld by [gateInsecureConnection]. */
+    fun onConfirmInsecure() {
+        val action = pendingInsecureAction
+        pendingInsecureAction = null
+        _state.update { it.copy(pendingInsecureHost = null) }
+        action?.invoke()
+    }
+
+    /** Drop the withheld connect action; nothing was sent. */
+    fun onCancelInsecure() {
+        pendingInsecureAction = null
+        _state.update { it.copy(pendingInsecureHost = null, busy = false) }
+    }
+
+    private fun clearPendingInsecure() {
+        pendingInsecureAction = null
+        if (_state.value.pendingInsecureHost != null) {
+            _state.update { it.copy(pendingInsecureHost = null) }
+        }
+    }
+
     /**
      * Prefill the screen from a `conduit://connect` link. Never connects on its
      * own; the user must press Connect. Sets [SignInUiState.confirmHost] so the
      * screen shows "Sign in to <host>?".
      */
     fun applyConnectLink(link: ConnectLink) {
+        clearPendingInsecure()
         val host = link.url.toHttpUrlOrNull()?.host
         _state.update {
             it.copy(
@@ -129,10 +179,17 @@ class SignInViewModel(
 
     /**
      * Connect after the user confirms a `conduit://connect` link. Chooses the
-     * auth mode from the prefilled fields; never silent.
+     * auth mode from the prefilled fields; never silent. Over public http the
+     * connection itself waits for the unencrypted-connection confirmation
+     * (issue #104), so a crafted link plus one tap sends nothing.
      */
     fun connectConfirmed() {
         val s = _state.value
+        if (gateInsecureConnection(s.url) { doConnectConfirmed(s) }) return
+        doConnectConfirmed(s)
+    }
+
+    private fun doConnectConfirmed(s: SignInUiState) {
         val baseUrl = normalizeOrNull(s.url) ?: run {
             _state.update { it.copy(error = tr("Enter a valid dashboard URL.")) }; return
         }
@@ -171,10 +228,17 @@ class SignInViewModel(
 
     /**
      * Check the typed URL with `GET /api/status` and pick the sign-in mode.
-     * Loopback (`auth_required == false`) connects immediately.
+     * Loopback (`auth_required == false`) connects immediately. Over public
+     * http nothing connects — probe included — until the user confirms the
+     * unencrypted connection (issue #104).
      */
     fun checkUrl() {
         val s = _state.value
+        if (gateInsecureConnection(s.url) { doCheckUrl(s) }) return
+        doCheckUrl(s)
+    }
+
+    private fun doCheckUrl(s: SignInUiState) {
         val baseUrl = normalizeOrNull(s.url)
         if (baseUrl == null) {
             _state.update { it.copy(error = tr("Enter a valid dashboard URL."), insecureWarning = insecureWarning(s.url)) }
@@ -206,9 +270,14 @@ class SignInViewModel(
         }
     }
 
-    /** Password mode → [AuthMode.Password]. */
+    /** Password mode → [AuthMode.Password]. Over public http, withheld for confirmation first (issue #104). */
     fun signInWithPassword() {
         val s = _state.value
+        if (gateInsecureConnection(s.url) { doSignInWithPassword(s) }) return
+        doSignInWithPassword(s)
+    }
+
+    private fun doSignInWithPassword(s: SignInUiState) {
         val baseUrl = normalizeOrNull(s.url) ?: run {
             _state.update { it.copy(error = tr("Enter a valid dashboard URL.")) }; return
         }
@@ -218,9 +287,14 @@ class SignInViewModel(
         }
     }
 
-    /** Token mode → [AuthMode.Token]. */
+    /** Token mode → [AuthMode.Token]. Over public http, withheld for confirmation first (issue #104). */
     fun signInWithToken() {
         val s = _state.value
+        if (gateInsecureConnection(s.url) { doSignInWithToken(s) }) return
+        doSignInWithToken(s)
+    }
+
+    private fun doSignInWithToken(s: SignInUiState) {
         val baseUrl = normalizeOrNull(s.url) ?: run {
             _state.update { it.copy(error = tr("Enter a valid dashboard URL.")) }; return
         }
@@ -231,7 +305,10 @@ class SignInViewModel(
     }
 
     /** Back to URL entry. */
-    fun backToUrl() = _state.update { it.copy(step = SignInStep.Url, error = null, busy = false) }
+    fun backToUrl() {
+        clearPendingInsecure()
+        _state.update { it.copy(step = SignInStep.Url, error = null, busy = false) }
+    }
 
     /**
      * iOS Remove Dashboard: forget the remembered address and username too,
@@ -248,6 +325,7 @@ class SignInViewModel(
             .distinct()
             .forEach { cache?.wipeDashboard(it) }
         credentialStore?.forgetDashboard()
+        pendingInsecureAction = null
         _state.update {
             it.copy(
                 url = "",
@@ -255,6 +333,7 @@ class SignInViewModel(
                 password = "",
                 token = "",
                 confirmHost = null,
+                pendingInsecureHost = null,
                 error = null,
                 insecureWarning = false,
                 hasRememberedDashboard = false,

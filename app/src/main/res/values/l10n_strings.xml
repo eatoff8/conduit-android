@@ -288,6 +288,7 @@
     <string name="l_20ccbc66c1be" formatted="false">"Creative"</string>
     <string name="l_20f86aff7842" formatted="false">"The dashboard returned no config."</string>
     <string name="l_20fe199e48d4" formatted="false">"Another phone is paired. Pairing here moves its notifications to this one."</string>
+    <string name="l_212da055aa1d" formatted="false">"%s is a public address reached over http://, so this connection is not encrypted. Your username, password, session token or Cloudflare secret, if entered, will be sent in cleartext and could be read or changed along the way."</string>
     <string name="l_215ce5dfea5c" formatted="false">"Open full screen"</string>
     <string name="l_216fcddff2f9" formatted="false">"Monospace"</string>
     <string name="l_2181f599443f" formatted="false">"Failing"</string>
@@ -1988,6 +1989,7 @@
     <string name="l_f0d34fcb855e" formatted="false">"Photo set"</string>
     <string name="l_f0d8b2adf36b" formatted="false">"Remove the last user and assistant exchange"</string>
     <string name="l_f0eb2b1f5ea4" formatted="false">"Duties"</string>
+    <string name="l_f104e81fdb78" formatted="false">"Unencrypted connection"</string>
     <string name="l_f165e35939d5" formatted="false">"Wake phrase"</string>
     <string name="l_f169a8ba960a" formatted="false">"Blueprints"</string>
     <string name="l_f1bb84b40649" formatted="false">"Least used first"</string>
@@ -2043,6 +2045,7 @@
     <string name="l_f9442961fd8c" formatted="false">"Archive chats nobody has touched for a while. Pinned chats stay, and nothing is deleted."</string>
     <string name="l_f9504a1a3370" formatted="false">"New Bot"</string>
     <string name="l_f9a0ebd4c8a8" formatted="false">"No Sessions"</string>
+    <string name="l_f9a4440fa3c1" formatted="false">"Connect anyway"</string>
     <string name="l_f9cf0fb32204" formatted="false">"Ask Hermes to confirm your HTTPS address"</string>
     <string name="l_f9d504bc5c82" formatted="false">"Files, pages and links from this chat show up here once Hermes has saved it."</string>
     <string name="l_f9dca6b23bc4" formatted="false">"Theme and interface preferences"</string>
