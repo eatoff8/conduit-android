@@ -108,6 +108,11 @@ rolling:
    from the sign-in screen, or paste a `conduit://connect` link from
    Hermes/your desktop to prefill it.
 
+If the tunnel is behind **Cloudflare Access**, create a Zero Trust service
+token and paste its Client ID and secret on the sign-in screen (or later
+under **Settings > Connection**). The token is bound to that dashboard's
+address and stored only on this device.
+
 ## Build from source
 
 Needs JDK 17 and the Android SDK (`ANDROID_HOME`):

@@ -177,6 +177,7 @@
     <string name="l_14ecb8434668" formatted="false">"The rest is on your screen."</string>
     <string name="l_15141eab3a28" formatted="false">"Edit profile"</string>
     <string name="l_156e0b4cbfb1" formatted="false">"This folder couldn't load"</string>
+    <string name="l_156e50739d2f" formatted="false">"Untitled chat"</string>
     <string name="l_1575e5db3a50" formatted="false">"It ran out before the room started"</string>
     <string name="l_15bd4acbf0ba" formatted="false">"Call about approvals and questions"</string>
     <string name="l_15d88eb6fc32" formatted="false">"No schedule"</string>
@@ -334,6 +335,7 @@
     <string name="l_2745debaa64a" formatted="false">"Area"</string>
     <string name="l_2783bac1e688" formatted="false">"What was wrong with it?"</string>
     <string name="l_27a01d477203" formatted="false">"Amber"</string>
+    <string name="l_27b03160d8db" formatted="false">"Saved — leave blank to keep it"</string>
     <string name="l_27b42150e42a" formatted="false">"Choose the language Conduit’s interface uses. Speech, transcription, and provider language settings are unaffected."</string>
     <string name="l_280576578484" formatted="false">"Reconnected to Hermes."</string>
     <string name="l_283aec408bab" formatted="false">"Run it with two pipelines so it can listen and speak at once."</string>
@@ -567,6 +569,7 @@
     <string name="l_437736fdb5bb" formatted="false">"Jobs"</string>
     <string name="l_4399afd8bf1e" formatted="false">"The conversation reached its turn limit."</string>
     <string name="l_43a943fcdca7" formatted="false">"Persistent shell"</string>
+    <string name="l_43c5f18490bc" formatted="false">"Only for a dashboard behind Cloudflare Access. Create a service token in Cloudflare Zero Trust and paste its Client ID and secret; the secret stays on this device, bound to this dashboard's address."</string>
     <string name="l_43d22a68ed65" formatted="false">"session.context_breakdown returned no breakdown"</string>
     <string name="l_43e01f694966" formatted="false">"Your neighbourhood and city, a position to about 1 km, and distances to your saved places."</string>
     <string name="l_43e47c819a99" formatted="false">"Loading profile settings…"</string>
@@ -592,6 +595,7 @@
     <string name="l_45ddf4aabf44_many" formatted="false">"%s more files were left out."</string>
     <string name="l_45ddf4aabf44_one" formatted="false">"%s more file was left out."</string>
     <string name="l_45ddf4aabf44_other" formatted="false">"%s more files were left out."</string>
+    <string name="l_45dfa907c938" formatted="false">"Cloudflare Client ID"</string>
     <string name="l_45e118d0563e" formatted="false">"Normal"</string>
     <string name="l_45e36dd93e0f" formatted="false">"Helpful"</string>
     <string name="l_468011883f77" formatted="false">"Removed from your calendar"</string>
@@ -1168,6 +1172,7 @@
     <string name="l_90b4ffcf2111" formatted="false">"Precise"</string>
     <string name="l_90ccd6497400" formatted="false">"History"</string>
     <string name="l_910911508a22" formatted="false">"1. Your speech server"</string>
+    <string name="l_910f2e21988e" formatted="false">"Cloudflare Access"</string>
     <string name="l_91631e57e21f" formatted="false">"Reorder Bots"</string>
     <string name="l_918164b4c79f" formatted="false">"Tap Interrupt to speak."</string>
     <string name="l_918b889aa347" formatted="false">"Start on the speaker"</string>
@@ -1321,6 +1326,7 @@
     <string name="l_a268037ad24b" formatted="false">"In Pulse, no notification"</string>
     <string name="l_a2beb53096da" formatted="false">"Not connected to Hermes."</string>
     <string name="l_a2bf9b614b31" formatted="false">"Made %s, a full copy of %s, but its picture was not copied."</string>
+    <string name="l_a3385d327853" formatted="false">"Save Cloudflare Access Token"</string>
     <string name="l_a36ef8aba229" formatted="false">"Light"</string>
     <string name="l_a3730f192a1f" formatted="false">"Gemini Live"</string>
     <string name="l_a38df5fc50fb" formatted="false">"Hub"</string>
@@ -1424,6 +1430,7 @@
     <string name="l_adfd86d26444" formatted="false">"Most file snapshots kept for rolling back."</string>
     <string name="l_ae1ef0143294" formatted="false">"Dark"</string>
     <string name="l_ae2264f82aa8" formatted="false">"The bot was created, but its picture or look was not saved. Edit the bot to try again."</string>
+    <string name="l_ae2f2e9d222d" formatted="false">"Clear Cloudflare Access Token"</string>
     <string name="l_ae2f98a099fe" formatted="false">"Plan"</string>
     <string name="l_ae31ad5d6f76" formatted="false">"Featured"</string>
     <string name="l_ae3b1e33ef2a" formatted="false">"Used for dates, reminders, and scheduled work."</string>
@@ -1679,6 +1686,7 @@
     <string name="l_cb68e3136f65" formatted="false">"Show this session's token usage"</string>
     <string name="l_cb79cdf92800" formatted="false">"Skipped earlier"</string>
     <string name="l_cc11b3a28fa3" formatted="false">"Context"</string>
+    <string name="l_cc2147f0bad4" formatted="false">"Reconnect if sign-in was refused."</string>
     <string name="l_cc4a2be2ff96" formatted="false">"Every member reads the purpose and notes with each message. A change applies from the next message."</string>
     <string name="l_cc5344b0829d" formatted="false">"Clear skies"</string>
     <string name="l_cc55d9411d0f" formatted="false">"Each dashboard keeps its own sign-in and cookies on this device."</string>
@@ -1812,6 +1820,7 @@
     <string name="l_db62f1e4e22d" formatted="false">"Conversation options"</string>
     <string name="l_db6e7e410412" formatted="false">"Safety"</string>
     <string name="l_db7f158f6928" formatted="false">"Other matters"</string>
+    <string name="l_db868f7ab196" formatted="false">"If the tunnel sits behind Cloudflare Access, create a service token there and paste its Client ID and secret on the sign-in screen."</string>
     <string name="l_db86d699fd00" formatted="false">"Next, enter the address Hermes gave you on the sign-in screen. Change Connection signs out of this dashboard so you can enter it."</string>
     <string name="l_db8fcbaaeb40" formatted="false">"Each run is also saved as its own conversation."</string>
     <string name="l_dbd02580d357" formatted="false">"No updates about “%s”"</string>
@@ -1827,6 +1836,7 @@
     <string name="l_dd12f30b1d90" formatted="false">"List or restore file checkpoints"</string>
     <string name="l_dd1966fadfe0" formatted="false">"New Group Chat"</string>
     <string name="l_dd396f235460" formatted="false">"Compress older context when the window becomes crowded."</string>
+    <string name="l_dd4e998b70e8" formatted="false">"Cloudflare Client Secret"</string>
     <string name="l_dd8a4502f45d" formatted="false">"When “%s” cards notify you"</string>
     <string name="l_ddb64ed3b1df" formatted="false">"Same as dictation"</string>
     <string name="l_de00d27f4bc5" formatted="false">"Invalid Qwen Live credential."</string>

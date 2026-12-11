@@ -2,6 +2,7 @@ package app.conduit.android.data
 
 import app.conduit.android.net.AuthError
 import app.conduit.android.net.AuthMode
+import app.conduit.android.net.RpcError
 import app.conduit.android.net.SocketState
 import app.conduit.android.proto.Approval
 import app.conduit.android.proto.ClarifyOutcome
@@ -45,6 +46,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
@@ -438,6 +440,98 @@ class ConnectionTest {
     }
 
     @Test
+    fun `send carries a submission id for Hermes 0_23`() = runBlocking {
+        val listener = FakeServer(respond = autoRespond())
+        enqueueWs(listener)
+        val conn = connection()
+        conn.signIn(tokenCreds())
+
+        conn.send("e7d5f071", "hello")
+
+        val params = listener.jsonFrames
+            .first { it["method"]?.jsonPrimitive?.contentOrNull == "prompt.submit" }["params"]!!.jsonObject
+        val submissionId = params["submission_id"]?.jsonPrimitive?.contentOrNull
+        assertNotNull(submissionId)
+        assertTrue(submissionId!!.isNotBlank())
+        assertEquals(submissionId, UUID.fromString(submissionId).toString())
+    }
+
+    @Test
+    fun `send falls back once without the submission id an old gateway refuses`() = runBlocking {
+        val listener = FakeServer { frame ->
+            val id = frame["id"] ?: return@FakeServer null
+            val refused = frame["method"]?.jsonPrimitive?.contentOrNull == "prompt.submit" &&
+                frame["params"]?.jsonObject?.get("submission_id") != null
+            if (refused) {
+                """{"jsonrpc":"2.0","id":$id,"error":{"code":4000,"message":"invalid params for prompt.submit: submission_id: Extra inputs are not permitted"}}"""
+            } else {
+                """{"jsonrpc":"2.0","id":$id,"result":{}}"""
+            }
+        }
+        enqueueWs(listener)
+        val conn = connection()
+        conn.signIn(tokenCreds())
+
+        conn.send("e7d5f071", "hello")
+
+        val submits = listener.jsonFrames.filter {
+            it["method"]?.jsonPrimitive?.contentOrNull == "prompt.submit"
+        }
+        assertEquals(2, submits.size)
+        assertNotNull(submits[0]["params"]!!.jsonObject["submission_id"])
+        val retried = submits[1]["params"]!!.jsonObject
+        assertNull(retried["submission_id"])
+        assertEquals("e7d5f071", retried["session_id"]?.jsonPrimitive?.contentOrNull)
+        assertEquals("hello", retried["text"]?.jsonPrimitive?.contentOrNull)
+    }
+
+    @Test
+    fun `a bare invalid params refusal is not retried`() = runBlocking {
+        val listener = FakeServer { frame ->
+            val id = frame["id"] ?: return@FakeServer null
+            if (frame["method"]?.jsonPrimitive?.contentOrNull == "prompt.submit") {
+                """{"jsonrpc":"2.0","id":$id,"error":{"code":4001,"message":"invalid_params"}}"""
+            } else {
+                """{"jsonrpc":"2.0","id":$id,"result":{}}"""
+            }
+        }
+        enqueueWs(listener)
+        val conn = connection()
+        conn.signIn(tokenCreds())
+
+        var refused: RpcError? = null
+        try {
+            conn.send("e7d5f071", "hello")
+        } catch (e: RpcError) {
+            refused = e
+        }
+
+        assertEquals(4001, refused?.code)
+        assertEquals(
+            1,
+            listener.jsonFrames.count { it["method"]?.jsonPrimitive?.contentOrNull == "prompt.submit" },
+        )
+    }
+
+    @Test
+    fun `a submission id refusal is told apart from other invalid params`() {
+        assertTrue(
+            isSubmissionIdRefusal(
+                RpcError(4000, "invalid params for prompt.submit: submission_id: Extra inputs are not permitted", null),
+            ),
+        )
+        assertTrue(
+            isSubmissionIdRefusal(RpcError(4000, "Submission_ID: EXTRA INPUTS ARE NOT PERMITTED", null)),
+        )
+        assertFalse(isSubmissionIdRefusal(RpcError(4001, "invalid_params", null)))
+        assertFalse(
+            isSubmissionIdRefusal(
+                RpcError(4000, "invalid params for prompt.submit: profile: Extra inputs are not permitted", null),
+            ),
+        )
+    }
+
+    @Test
     fun `interrupt calls session interrupt with session id`() = runBlocking {
         val listener = FakeServer(respond = autoRespond())
         enqueueWs(listener)
@@ -695,6 +789,24 @@ class ConnectionTest {
         assertEquals("e7d5f071", params["session_id"]?.jsonPrimitive?.contentOrNull)
         assertEquals("next turn", params["text"]?.jsonPrimitive?.contentOrNull)
         assertEquals(true, params["queued"]?.jsonPrimitive?.booleanOrNull)
+    }
+
+    @Test
+    fun `queued send carries a submission id too`() = runBlocking {
+        val listener = FakeServer(respond = autoRespond(fixture("prompt_submit_queued_busy.json")))
+        enqueueWs(listener)
+        val conn = connection()
+        conn.signIn(tokenCreds())
+
+        conn.sendQueued("e7d5f071", "next turn")
+
+        val params = listener.jsonFrames
+            .first { it["method"]?.jsonPrimitive?.contentOrNull == "prompt.submit" }["params"]!!.jsonObject
+        assertEquals(true, params["queued"]?.jsonPrimitive?.booleanOrNull)
+        val submissionId = params["submission_id"]?.jsonPrimitive?.contentOrNull
+        assertNotNull(submissionId)
+        assertTrue(submissionId!!.isNotBlank())
+        assertEquals(submissionId, UUID.fromString(submissionId).toString())
     }
 
     @Test

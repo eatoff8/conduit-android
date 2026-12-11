@@ -251,6 +251,72 @@ class ParseTest {
     }
 
     @Test
+    fun transcriptFoldsCronJobPreambleIntoASystemNotice() {
+        // The shape Hermes' scheduler prepends to a cron job's prompt
+        // (cron/scheduler_prompt.py): the hint carries internal [SILENT]
+        // and [CRON_FAILURE] tokens, so it ends only at its own "]\n\n",
+        // followed by the current-run-time block and the real job prompt.
+        val resume = json.parseToJsonElement(
+            """{"messages":[
+                {"role":"user","text":"[IMPORTANT: You are running as a scheduled cron job. DELIVERY: Send your final report as your reply in this chat. SILENT: If there is nothing new to report, reply with exactly [SILENT] and nothing else; a lone [SILENT] suppresses delivery entirely. FAILURE: If a check fails, say so plainly in the report; never emit [CRON_FAILURE] yourself. RECURSION: Never schedule another run of this job and never emit [SILENT] as part of a real report.]\n\n[CURRENT RUN TIME: Friday, December 11, 2026 9:00 AM Europe/Berlin]\n\nCheck the nightly backup job and post a one-line status report.","row_id":1},
+                {"role":"assistant","text":"Backup finished cleanly.","row_id":2}
+            ]}"""
+        )
+        val messages = Parse.transcript(resume)
+        assertEquals(2, messages.size)
+        assertEquals(Role.System, messages[0].role)
+        assertEquals("Check the nightly backup job and post a one-line status report.", messages[0].text)
+        assertEquals("cron_job", messages[0].displayKind)
+        assertEquals(Role.Assistant, messages[1].role)
+        assertEquals("Backup finished cleanly.", messages[1].text)
+    }
+
+    @Test
+    fun transcriptLeavesOrdinaryImportantUserTextUntouched() {
+        val resume = json.parseToJsonElement(
+            """{"messages":[
+                {"role":"user","text":"[IMPORTANT: Please water the plants on the balcony]\n\nThey are thirsty.","row_id":1},
+                {"role":"assistant","text":"Watered.","row_id":2}
+            ]}"""
+        )
+        val messages = Parse.transcript(resume)
+        assertEquals(Role.User, messages[0].role)
+        assertEquals("[IMPORTANT: Please water the plants on the balcony]\n\nThey are thirsty.", messages[0].text)
+        assertNull(messages[0].displayKind)
+    }
+
+    @Test
+    fun transcriptNeverRejudgesAnExplicitProjectionCarryingACronPreamble() {
+        val resume = json.parseToJsonElement(
+            """{"messages":[
+                {"role":"user","content":"physical carrier secret","display_content":"[IMPORTANT: You are running as a scheduled cron job. DELIVERY: Send your final report as your reply in this chat. SILENT: If there is nothing new to report, reply with exactly [SILENT] and nothing else; a lone [SILENT] suppresses delivery entirely. FAILURE: If a check fails, say so plainly in the report; never emit [CRON_FAILURE] yourself. RECURSION: Never schedule another run of this job and never emit [SILENT] as part of a real report.]\n\n[CURRENT RUN TIME: Friday, December 11, 2026 9:00 AM Europe/Berlin]\n\nCheck the nightly backup job and post a one-line status report.","row_id":1},
+                {"role":"assistant","text":"Backup finished cleanly.","row_id":2}
+            ]}"""
+        )
+        val messages = Parse.transcript(resume)
+        assertEquals(Role.User, messages[0].role)
+        assertEquals(
+            "[IMPORTANT: You are running as a scheduled cron job. DELIVERY: Send your final report as your reply in this chat. SILENT: If there is nothing new to report, reply with exactly [SILENT] and nothing else; a lone [SILENT] suppresses delivery entirely. FAILURE: If a check fails, say so plainly in the report; never emit [CRON_FAILURE] yourself. RECURSION: Never schedule another run of this job and never emit [SILENT] as part of a real report.]\n\n[CURRENT RUN TIME: Friday, December 11, 2026 9:00 AM Europe/Berlin]\n\nCheck the nightly backup job and post a one-line status report.",
+            messages[0].text,
+        )
+        assertNull(messages[0].displayKind)
+    }
+
+    @Test
+    fun transcriptDropsACronPreambleOnlyRow() {
+        val resume = json.parseToJsonElement(
+            """{"messages":[
+                {"role":"assistant","text":"Previous reply.","row_id":1},
+                {"role":"user","text":"[IMPORTANT: You are running as a scheduled cron job. DELIVERY: Send your final report as your reply in this chat. SILENT: If there is nothing new to report, reply with exactly [SILENT] and nothing else; a lone [SILENT] suppresses delivery entirely. FAILURE: If a check fails, say so plainly in the report; never emit [CRON_FAILURE] yourself. RECURSION: Never schedule another run of this job and never emit [SILENT] as part of a real report.]\n\n[CURRENT RUN TIME: Friday, December 11, 2026 9:00 AM Europe/Berlin]\n\n","row_id":2},
+                {"role":"assistant","text":"Next reply.","row_id":3}
+            ]}"""
+        )
+        val messages = Parse.transcript(resume)
+        assertEquals(listOf("Previous reply.", "Next reply."), messages.map { it.text })
+        assertEquals(listOf(Role.Assistant, Role.Assistant), messages.map { it.role })
+    }
+
+    @Test
     fun transcriptKeepsSteerAndRefusedRowsAsTheUsersWords() {
         val resume = json.parseToJsonElement(
             """{"messages":[

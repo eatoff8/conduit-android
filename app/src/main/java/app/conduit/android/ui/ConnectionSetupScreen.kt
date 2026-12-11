@@ -25,7 +25,9 @@ import kotlinx.coroutines.launch
  * Tailscale" and "Use your existing HTTPS domain" pages, strings copied),
  * with a test of the current connection and a way to change it. iOS's
  * step-by-step assistant opens from "Start guided setup" ([ConnectionSetupAssistant]);
- * its address form, staged test, repair mode and Cloudflare Access are not built.
+ * its address form, staged test and repair mode are not built. A Cloudflare
+ * Access service token is entered on the sign-in screen or under
+ * Settings > Connection.
  * Change Connection signs out so the sign-in screen can take a new address.
  */
 @Composable

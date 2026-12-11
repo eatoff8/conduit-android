@@ -160,6 +160,7 @@
     <string name="l_14ecb8434668" formatted="false">"O resto está na sua tela."</string>
     <string name="l_15141eab3a28" formatted="false">"Editar perfil"</string>
     <string name="l_156e0b4cbfb1" formatted="false">"Não foi possível carregar esta pasta"</string>
+    <string name="l_156e50739d2f" formatted="false">"Chat sem título"</string>
     <string name="l_1575e5db3a50" formatted="false">"Expirou antes de a sala começar"</string>
     <string name="l_15bd4acbf0ba" formatted="false">"Ligar sobre aprovações e perguntas"</string>
     <string name="l_15d88eb6fc32" formatted="false">"Sem agendamento"</string>
@@ -533,6 +534,7 @@
     <string name="l_45ddf4aabf44_many" formatted="false">"Mais %s de arquivos ficaram de fora."</string>
     <string name="l_45ddf4aabf44_one" formatted="false">"Mais %s arquivo ficou de fora."</string>
     <string name="l_45ddf4aabf44_other" formatted="false">"Mais %s arquivos ficaram de fora."</string>
+    <string name="l_45dfa907c938" formatted="false">"ID do Cliente Cloudflare"</string>
     <string name="l_45e118d0563e" formatted="false">"Normal"</string>
     <string name="l_45e36dd93e0f" formatted="false">"Prestativo"</string>
     <string name="l_468011883f77" formatted="false">"Removido do seu calendário"</string>
@@ -1660,6 +1662,7 @@
     <string name="l_dd12f30b1d90" formatted="false">"Listar ou restaurar checkpoints de arquivos"</string>
     <string name="l_dd1966fadfe0" formatted="false">"Novo Chat em Grupo"</string>
     <string name="l_dd396f235460" formatted="false">"Comprimir o contexto mais antigo quando a janela ficar cheia."</string>
+    <string name="l_dd4e998b70e8" formatted="false">"Segredo do Cliente Cloudflare"</string>
     <string name="l_dd8a4502f45d" formatted="false">"Quando os cartões “%s” notificam você"</string>
     <string name="l_ddb64ed3b1df" formatted="false">"Igual ao ditado"</string>
     <string name="l_de00d27f4bc5" formatted="false">"Credencial do Qwen Live inválida."</string>

@@ -2,6 +2,8 @@ package app.conduit.android.data
 
 import app.conduit.android.net.AuthError
 import app.conduit.android.net.AuthMode
+import app.conduit.android.net.CloudflareAccessHolder
+import app.conduit.android.net.CloudflareAccessToken
 import app.conduit.android.net.DashboardAuth
 import app.conduit.android.net.DashboardHttp
 import app.conduit.android.net.DashboardHttpException
@@ -70,6 +72,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 import okhttp3.OkHttpClient
 import java.util.concurrent.ConcurrentHashMap
@@ -283,10 +286,16 @@ class Connection(
         rest = null
         configApi = null
         _lastError.value = null
+        // Before the probe, login and ticket of this very attempt: a dashboard
+        // behind Cloudflare Access refuses them otherwise.
+        applyCloudflareAccess(c)
         try {
             connect(c)
         } catch (e: AuthError) {
             log("signIn failed: ${e::class.simpleName}")
+            // The attempt failed: the saved dashboard's own token (if any) is
+            // the one the app was using before (iOS restores it on failure).
+            applyCloudflareAccess(store.load())
             _lastError.value = e
             throw e
         }
@@ -319,6 +328,7 @@ class Connection(
         _lastError.value = null
         signedIn = true
         credentials = c
+        applyCloudflareAccess(c)
         store.save(c)
         reconnectAttempts = 0
         ensureReconnectCollector()
@@ -335,6 +345,8 @@ class Connection(
         reconnectJob = null
         socket.close()
         store.clear()
+        // The token goes with the sign-in; the client must not carry it.
+        CloudflareAccessHolder.current = null
         rest = null
         configApi = null
         _lastError.value = null
@@ -432,6 +444,47 @@ class Connection(
 
     /** Saved credentials, if any. */
     fun savedCredentials(): Credentials? = store.load()
+
+    /**
+     * Settings > Connection > Cloudflare Access: saves [clientId] and
+     * [clientSecret] for the open dashboard without reconnecting; the next
+     * request, reconnect or launch carries them. A blank secret keeps the
+     * saved one (the form cannot show it again), and a blank Client ID clears
+     * the token.
+     */
+    fun updateCloudflareAccess(clientId: String, clientSecret: String) {
+        if (clientId.isBlank()) {
+            clearCloudflareAccess()
+            return
+        }
+        val current = credentials ?: store.load() ?: return
+        val updated = current.copy(
+            cfClientId = clientId.trim(),
+            cfClientSecret = clientSecret.trim().ifBlank { current.cfClientSecret },
+        )
+        store.save(updated)
+        if (credentials != null) credentials = updated
+        applyCloudflareAccess(updated)
+    }
+
+    /** Settings > Connection > Cloudflare Access > Clear: the token goes and the next reconnect runs without it. */
+    fun clearCloudflareAccess() {
+        val current = credentials ?: store.load() ?: return
+        val updated = current.copy(cfClientId = "", cfClientSecret = "")
+        store.save(updated)
+        if (credentials != null) credentials = updated
+        CloudflareAccessHolder.current = null
+    }
+
+    /**
+     * Sets the service token the shared client adds: only requests to this
+     * dashboard's own origin carry it (iOS binds it to the gateway's origin).
+     */
+    private fun applyCloudflareAccess(c: Credentials?) {
+        CloudflareAccessHolder.current = c?.let {
+            CloudflareAccessToken.of(it.baseUrl, it.cfClientId, it.cfClientSecret)
+        }
+    }
 
     // ------------------------------------------------------------------
     // session RPCs
@@ -874,13 +927,7 @@ class Connection(
 
     /** `prompt.submit {session_id (LIVE), text}`. */
     suspend fun send(id: String, text: String) {
-        socket.call(
-            METHOD_PROMPT_SUBMIT,
-            buildJsonObject {
-                put("session_id", liveIdFor(id))
-                put("text", text)
-            },
-        )
+        promptSubmit(id, text, queued = false)
     }
 
     /**
@@ -888,14 +935,28 @@ class Connection(
      * keeps the message as the next turn instead of steering the running one.
      */
     suspend fun sendQueued(id: String, text: String) {
-        socket.call(
-            METHOD_PROMPT_SUBMIT,
-            buildJsonObject {
-                put("session_id", liveIdFor(id))
-                put("text", text)
-                put("queued", true)
-            },
-        )
+        promptSubmit(id, text, queued = true)
+    }
+
+    /**
+     * `prompt.submit {session_id, text[, queued], submission_id}`: Hermes
+     * 0.23+ refuses a send with no `submission_id` (hermes-agent#151715), so
+     * each one mints a UUID. Gateways older than that reject the unknown
+     * field as extra input, so they get the same send once more without it.
+     */
+    private suspend fun promptSubmit(id: String, text: String, queued: Boolean) {
+        val params = buildJsonObject {
+            put("session_id", liveIdFor(id))
+            put("text", text)
+            if (queued) put("queued", true)
+            put("submission_id", UUID.randomUUID().toString())
+        }
+        try {
+            socket.call(METHOD_PROMPT_SUBMIT, params)
+        } catch (error: RpcError) {
+            if (!isSubmissionIdRefusal(error)) throw error
+            socket.call(METHOD_PROMPT_SUBMIT, JsonObject(params.filterKeys { it != SUBMISSION_ID }))
+        }
     }
 
     /** `session.redirect {session_id, text}` (Steer): Hermes rebuilds the live turn. */
@@ -1841,6 +1902,9 @@ class Connection(
      * login + ws-ticket, fresh `socket.open`. [Credentials.profile] applied.
      */
     private suspend fun connect(c: Credentials) {
+        // Every connect (sign-in, resume, each reconnect) sends the token of
+        // the credentials it actually uses.
+        applyCloudflareAccess(c)
         val auth = DashboardAuth(c.baseUrl, http)
         // mode = c.mode ?: Token(loopbackToken() ?: throw NotHermes); loopback scraped fresh each connect
         val mode: AuthMode = c.mode ?: AuthMode.Token(auth.loopbackToken() ?: throw AuthError.NotHermes)
@@ -1900,9 +1964,11 @@ class Connection(
      * at once rather than at the end of a long backoff step.
      */
     private suspend fun reconnectLoop(immediateFirst: Boolean = false) {
-        val c = credentials ?: return
         var attempt = 0
         while (signedIn && !manualClose && socket.state.value != SocketState.Open) {
+            // Re-read each attempt: a saved Access token changed in Settings
+            // rides the next reconnect (iOS reads it per request).
+            val c = credentials ?: return
             if (!(immediateFirst && attempt == 0)) {
                 val delayMs = delays(attempt)
                 log("reconnect attempt=$attempt delayMs=$delayMs")
@@ -2146,3 +2212,16 @@ class Connection(
         )
     }
 }
+
+/** The `prompt.submit` param Hermes 0.23 asks for (hermes-agent#151715). */
+private const val SUBMISSION_ID = "submission_id"
+
+/**
+ * Whether [error] is an older gateway refusing [SUBMISSION_ID] as an unknown
+ * param (`4000 … submission_id: Extra inputs are not permitted`). Hermes
+ * 0.23+ wants the id; one before it knows only the legacy shape.
+ */
+internal fun isSubmissionIdRefusal(error: RpcError): Boolean =
+    error.code == 4000 &&
+        error.message.contains(SUBMISSION_ID, ignoreCase = true) &&
+        error.message.contains("Extra inputs are not permitted", ignoreCase = true)

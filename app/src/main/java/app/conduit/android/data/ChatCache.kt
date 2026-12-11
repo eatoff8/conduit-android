@@ -2,6 +2,7 @@ package app.conduit.android.data
 
 import app.conduit.android.proto.ChatMessage
 import app.conduit.android.proto.MessageReaction
+import app.conduit.android.proto.Parse
 import app.conduit.android.proto.Role
 import app.conduit.android.proto.SessionSummary
 import app.conduit.android.proto.ToolStep
@@ -336,10 +337,24 @@ class ChatCache(
                 preview = row.string("preview"),
             )
         }
+        val storedText = obj.string("text") ?: ""
+        var decodedRole = role
+        var decodedText = storedText
+        if (role == Role.User) {
+            val stripped = Parse.stripCronJobPreamble(storedText)
+            if (stripped != null) {
+                // A pre-fix cache holds a cron job's whole scheduler
+                // preamble in a user bubble; fold it out on the way back
+                // in so the copy heals without waiting for a live resume.
+                if (stripped.isBlank()) return null
+                decodedRole = Role.System
+                decodedText = stripped
+            }
+        }
         return ChatMessage(
             id = id,
-            role = role,
-            text = obj.string("text") ?: "",
+            role = decodedRole,
+            text = decodedText,
             reasoning = obj.string("reasoning"),
             tools = tools,
             timestamp = obj.double("timestamp"),
