@@ -56,10 +56,6 @@ Shown in English in every language until iOS has a translation to copy (port, do
 ### `ui/SettingsInfoScreens.kt`
 - Hermes Conduit
 
-### `ui/VoiceConversationSheet.kt`
-- call waveform
-- speaking phase
-
 ### `ui/VoiceSettingsScreen.kt`
 - MMM d, h:mm a
 
