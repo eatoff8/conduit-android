@@ -24,7 +24,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imeNestedScroll
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -780,9 +779,12 @@ fun ChatScreen(
                         } else {
                             LazyColumn(
                                 state = listState,
+                                // imeNestedScroll dropped (experiment 2, #128):
+                                // with the keyboard open, reaching the bottom
+                                // chained the scroll into the IME and pulled
+                                // the keyboard up. imePadding on the root stays.
                                 modifier = Modifier
                                     .fillMaxSize()
-                                    .imeNestedScroll()
                                     .conduitSoftEdgeFade(top = 14.dp, bottom = 16.dp),
                                 contentPadding = PaddingValues(
                                     horizontal = ConduitSpacing.TranscriptHorizontal,
