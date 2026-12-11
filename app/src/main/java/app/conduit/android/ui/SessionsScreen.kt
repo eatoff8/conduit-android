@@ -84,6 +84,7 @@ import androidx.compose.material.icons.rounded.SettingsEthernet
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.SmartToy
 import androidx.compose.material.icons.rounded.SwapVert
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material.icons.rounded.WbSunny
@@ -203,6 +204,10 @@ import app.conduit.android.ui.theme.V2CapsuleTabBar
 import app.conduit.android.ui.theme.V2Tab
 import app.conduit.android.ui.theme.conduitSoftEdgeFade
 import app.conduit.android.ui.theme.rememberReduceMotion
+import app.conduit.android.update.AppRelease
+import app.conduit.android.update.AppUpdateController
+import app.conduit.android.update.UpdateState
+import app.conduit.android.update.hasPendingUpdate
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -242,6 +247,7 @@ fun SessionsScreen(
     socketState: SocketState = SocketState.Open,
     dashboardUrl: String = "",
     pushClient: PushPairingClient? = null,
+    appUpdater: AppUpdateController? = null,
     /** A saved dashboard was opened: the app reloads on it. */
     onSwitched: () -> Unit = {},
     /** Add Dashboard: the app goes to an empty sign-in, the open dashboard stays saved. */
@@ -281,6 +287,8 @@ fun SessionsScreen(
     var openScheduledJobs by rememberSaveable { mutableStateOf(false) }
     var openAppLanguage by rememberSaveable { mutableStateOf(false) }
     var biometricOn by remember { mutableStateOf(viewModel.requiresBiometric()) }
+    val updateState by (appUpdater?.state?.collectAsStateWithLifecycle() ?: remember { mutableStateOf<UpdateState>(UpdateState.Idle) })
+    val hasAvailableUpdate by (appUpdater?.hasAvailableUpdate?.collectAsStateWithLifecycle() ?: remember { mutableStateOf(false) })
 
     // Bots tab editors & modals
     var botEditor by remember { mutableStateOf<BotEditorTarget?>(null) }
@@ -588,6 +596,13 @@ fun SessionsScreen(
                     BackHandler { openInfoPage = null }
                     AppearanceSettingsScreen(onBack = { openInfoPage = null })
                 }
+                openInfoPage == "updates" && appUpdater != null -> {
+                    BackHandler { openInfoPage = null }
+                    UpdatesSettingsScreen(
+                        controller = appUpdater,
+                        onBack = { openInfoPage = null },
+                    )
+                }
                 openInfoPage == "setup" -> {
                     BackHandler { openInfoPage = null }
                     ConnectionSetupScreen(
@@ -654,6 +669,7 @@ fun SessionsScreen(
                                 tabs = V2Tab.standardOrder,
                                 selected = selectedTab,
                                 actionMode = actionMode,
+                                settingsHasUpdate = hasAvailableUpdate,
                                 onSelect = { tab -> selectedTabToken = tab.token },
                                 onAction = {
                                     when (actionMode) {
@@ -806,6 +822,12 @@ fun SessionsScreen(
                                         savedDashboardsCount = viewModel.savedDashboards().size,
                                         biometricOn = biometricOn,
                                         notificationsAvailable = pushClient != null,
+                                        updateState = updateState,
+                                        hasAvailableUpdate = hasAvailableUpdate,
+                                        currentVersionName = appUpdater?.currentVersionName.orEmpty(),
+                                        onDownloadUpdate = { release -> appUpdater?.downloadUpdate(release) },
+                                        onInstallUpdate = { appUpdater?.installReadyUpdate() },
+                                        onCancelUpdateDownload = { appUpdater?.cancelDownload() },
                                         onOpenProfiles = { profileSheetOpen = true },
                                         onSignOut = onSignOut,
                                         onOpenPage = { openSettingsPage = it },
@@ -2390,6 +2412,12 @@ private fun SettingsTab(
     savedDashboardsCount: Int,
     biometricOn: Boolean,
     notificationsAvailable: Boolean,
+    updateState: UpdateState = UpdateState.Idle,
+    hasAvailableUpdate: Boolean = false,
+    currentVersionName: String = "",
+    onDownloadUpdate: (AppRelease) -> Unit = {},
+    onInstallUpdate: () -> Unit = {},
+    onCancelUpdateDownload: () -> Unit = {},
     onOpenProfiles: () -> Unit,
     onSignOut: () -> Unit,
     onOpenPage: (ProfileSettingsPage) -> Unit,
@@ -2458,6 +2486,18 @@ private fun SettingsTab(
                 ),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
+                if (updateState.hasPendingUpdate()) {
+                    item(key = "sec-update-banner") {
+                        UpdateAvailableBanner(
+                            state = updateState,
+                            onDownload = onDownloadUpdate,
+                            onInstall = onInstallUpdate,
+                            onCancelDownload = onCancelUpdateDownload,
+                            modifier = Modifier.padding(top = 6.dp, bottom = 4.dp),
+                        )
+                    }
+                }
+
                 // 1. Profile
                 item(key = "sec-profile") {
                     ConduitSectionHeader(
@@ -2672,6 +2712,29 @@ private fun SettingsTab(
                                     null
                                 },
                                 onClick = { onOpenInfo("connection") },
+                            )
+                            ConduitHairlineDivider()
+                            SettingsBadgeRow(
+                                title = tr("Updates"),
+                                subtitle = tr("Auto-update, release channel & Wi-Fi preference"),
+                                icon = Icons.Rounded.SystemUpdate,
+                                iconTint = ConduitColors.AuraText,
+                                statusPill = if (hasAvailableUpdate) {
+                                    {
+                                        SettingsStatusPill(
+                                            label = tr("Update"),
+                                            color = ConduitColors.AuraText,
+                                        )
+                                    }
+                                } else {
+                                    null
+                                },
+                                trailingValue = if (!hasAvailableUpdate && currentVersionName.isNotBlank()) {
+                                    "v$currentVersionName"
+                                } else {
+                                    null
+                                },
+                                onClick = { onOpenInfo("updates") },
                             )
                         }
                     }

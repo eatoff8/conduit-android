@@ -145,6 +145,7 @@ declarations. Then complete everything under Dashboard -> "Set up your app":
 | Government / financial / health apps | No |
 | News app, COVID, etc. | No |
 | **Full-screen intent** | The manifest declares `USE_FULL_SCREEN_INTENT` for incoming calls from Hermes. Play only grants it automatically to calling and alarm apps; a "chat app with calls" may be refused. Calls now ring through a self-managed `ConnectionService` (the calling-app shape, which strengthens the declaration), but the Android 14+ grant flow is still unverified on a device. On the App content page declare the call feature honestly with a demo video, or remove the permission for v1 (calls then show as a normal heads-up notification). Decide before submitting; it is a one-line change in `AndroidManifest.xml`. |
+| **App self-updater (`REQUEST_INSTALL_PACKAGES`)** | **Strip before first Play upload** (including Closed Testing). Pre-Play GitHub builds use `REQUEST_INSTALL_PACKAGES` and `app.conduit.android.update` to download and install signed GitHub Releases. Google Play forbids self-updating APKs and restricts `REQUEST_INSTALL_PACKAGES`; split into `github` vs `play` Gradle flavors so the Play bundle omits both. |
 | Permissions note | `RECORD_AUDIO` (dictation), `POST_NOTIFICATIONS`: no declaration form, but explain in the description. |
 | Cleartext HTTP | `usesCleartextTraffic="true"` is needed because home/Tailscale dashboards are `http://`. The app warns for non-private http addresses. Keep, and mention in the reviewer notes. |
 

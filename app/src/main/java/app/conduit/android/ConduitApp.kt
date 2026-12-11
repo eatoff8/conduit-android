@@ -202,6 +202,10 @@ class ConduitApp : Application() {
             listener,
         )
 
+    /** App self-updater watching GitHub Releases (Settings > App > Updates). */
+    lateinit var appUpdater: app.conduit.android.update.AppUpdateController
+        private set
+
     /** The wake phrase listener (Settings > Voice > Wake phrase). */
     lateinit var wake: app.conduit.android.voice.WakeController
         private set
@@ -267,6 +271,11 @@ class ConduitApp : Application() {
         voicePrefs = app.conduit.android.voice.VoicePrefs(this)
         readAloud = app.conduit.android.voice.ReadAloudController(this, voicePrefs) { voiceBackend }
         wake = app.conduit.android.voice.WakeController(this, voicePrefs) { connection.savedCredentials()?.profile ?: "default" }
+        appUpdater = app.conduit.android.update.AppUpdateController(
+            context = this,
+            scope = appScope,
+            currentVersionName = appVersionName(),
+        )
 
         connection = Connection(
             store = credentialStore,
@@ -353,13 +362,22 @@ class ConduitApp : Application() {
         val callback = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
                 connection.networkChanged(available = true)
+                appUpdater.refreshNetworkState()
                 if (pushService.shouldRunDirectWatcher()) {
                     directPushWatcher.checkNow(appScope)
                 }
             }
 
+            override fun onCapabilitiesChanged(
+                network: Network,
+                networkCapabilities: android.net.NetworkCapabilities,
+            ) {
+                appUpdater.refreshNetworkState()
+            }
+
             override fun onLost(network: Network) {
                 connection.networkChanged(available = false)
+                appUpdater.refreshNetworkState()
             }
         }
         cm.registerDefaultNetworkCallback(callback)
@@ -374,6 +392,9 @@ class ConduitApp : Application() {
         registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
             override fun onActivityStarted(activity: android.app.Activity) {
                 startedActivities += 1
+                if (startedActivities == 1) {
+                    appUpdater.onAppOpened()
+                }
                 if (credentialStore.load() == null) return
                 locationController.onAppOpened()
                 healthController.onAppOpened()
