@@ -487,6 +487,13 @@ class PushService(
     }
 
     /**
+     * A registration-proof nonce the relay pushed to this phone
+     * ([ConduitMessagingService] routes challenge pushes here): it completes
+     * the registration or token change waiting on it in [RelayClient].
+     */
+    fun onTokenChallenge(nonce: String): Boolean = relay.onTokenChallenge(nonce)
+
+    /**
      * Rotates the E2E notification encryption key for [profile] via
      * `POST /api/plugins/conduit_push/e2e/rotate`, degrading gracefully to the
      * v1 `POST /api/plugins/conduit_push/e2e` handover or returning `false` if

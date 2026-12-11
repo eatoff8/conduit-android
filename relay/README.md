@@ -26,7 +26,7 @@ MIT licensed; see [LICENSE](./LICENSE).
 | `DATA_PATH` | Where the relay persists installations, pairings and pending decisions, e.g. `./relay-data.json`. |
 | `APNS_TOPIC` | The app id, kept from upstream. On this fork it is the Android package name: `app.conduit.android`. Registration requests must carry the same `bundle_id`. |
 | `FCM_SERVICE_ACCOUNT_PATH` | Path to the Firebase service account JSON. Setting it selects FCM delivery and makes the APNs variables unnecessary. |
-| `RELAY_TOKEN_PROOF` | `required` (default) or `optional`. Registration proof is a nonce pushed to the device; use `optional` for app builds that do not support it yet. |
+| `RELAY_TOKEN_PROOF` | `required` (default) or `optional`. Registration proof is a nonce pushed to the device token; current Android builds answer it. Use `optional` only while older app builds without token proof still need to register. |
 | `HOST` / `PORT` | Listen address and port (default `127.0.0.1:9120`). |
 
 Optional: `TRUST_PROXY`, the `RELAY_*` capacity limits, `CRASH_REPORTS_TOKEN`
@@ -46,7 +46,6 @@ and the rest of the upstream relay's settings still apply.
 3. Start it:
 
    ```sh
-   RELAY_TOKEN_PROOF=optional \
    PUBLIC_URL=https://your-machine.tailnet.ts.net \
    DATA_PATH=./relay-data.json \
    APNS_TOPIC=app.conduit.android \
