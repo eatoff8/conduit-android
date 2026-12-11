@@ -328,7 +328,7 @@ class ComposerDictationService(
         if (isDictating || isStarting) cancel()
     }
 
-    /** Ends it now (the composer went away or was disabled), synchronously restoring audio streams. */
+    /** Ends it now (the composer went away or was disabled), keeping any stop-earcon tail intact. */
     fun cancel() {
         startToken++
         isStarting = false
@@ -340,12 +340,11 @@ class ComposerDictationService(
         if (androidDriver.isDictating) {
             androidDriver.cancel()
         } else {
-            androidDriver.restoreAudioNow()
             clearCallbacks()
         }
     }
 
-    /** Tears down all active/pending work and guarantees synchronous audio restoration. */
+    /** Tears down all active/pending work while allowing any in-flight stop-earcon tail to finish silently. */
     fun destroy() {
         cancel()
     }

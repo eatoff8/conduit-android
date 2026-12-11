@@ -65,6 +65,7 @@ class SpeechRecognizersTest {
                 AudioManager.STREAM_MUSIC to 8,
                 AudioManager.STREAM_NOTIFICATION to 5,
                 AudioManager.STREAM_SYSTEM to 4,
+                AudioManager.STREAM_DTMF to 3,
             ),
         )
         val suppressor = SpeechCueSuppressor(fake)
@@ -75,7 +76,7 @@ class SpeechRecognizersTest {
 
         // Second suppress while active is a no-op.
         suppressor.suppress()
-        assertEquals(3, fake.muteCalls.size)
+        assertEquals(SpeechCueSuppressor.DEFAULT_STREAMS.size, fake.muteCalls.size)
 
         suppressor.restore()
         assertFalse(suppressor.isSuppressed)
@@ -83,10 +84,11 @@ class SpeechRecognizersTest {
         assertFalse(fake.isStreamMuted(AudioManager.STREAM_MUSIC))
         assertFalse(fake.isStreamMuted(AudioManager.STREAM_NOTIFICATION))
         assertFalse(fake.isStreamMuted(AudioManager.STREAM_SYSTEM))
+        assertFalse(fake.isStreamMuted(AudioManager.STREAM_DTMF))
 
         // Second restore is a no-op.
         suppressor.restore()
-        assertEquals(3, fake.unmuteCalls.size)
+        assertEquals(SpeechCueSuppressor.DEFAULT_STREAMS.size, fake.unmuteCalls.size)
     }
 
     @Test fun cueSuppressorNeverUnmutesAlreadyMutedOrZeroVolumeStreams() {
@@ -162,5 +164,39 @@ class SpeechRecognizersTest {
         }
         assertEquals(3, fake.muteCalls.size)
         assertEquals(3, fake.unmuteCalls.size)
+    }
+
+    @Test fun sharedCueGateKeepsStreamsMutedUntilAllOverlappingSuppressorsRestore() {
+        val fake = FakeAudioController(
+            volumes = mutableMapOf(
+                AudioManager.STREAM_MUSIC to 8,
+                AudioManager.STREAM_NOTIFICATION to 5,
+                AudioManager.STREAM_SYSTEM to 4,
+                AudioManager.STREAM_DTMF to 3,
+            ),
+        )
+        val gate = SpeechCueGate(fake)
+        val wake = SpeechCueSuppressor(gate)
+        val voice = SpeechCueSuppressor(gate)
+
+        // Wake acquires the gate and mutes all audible streams once.
+        wake.suppress()
+        assertEquals(SpeechCueSuppressor.DEFAULT_STREAMS, fake.muteCalls)
+
+        // Voice overlaps before Wake's chime tail finishes — must NOT re-mute.
+        voice.suppress()
+        assertEquals(SpeechCueSuppressor.DEFAULT_STREAMS.size, fake.muteCalls.size)
+
+        // Wake's chime tail expires while Voice is still listening — streams must STAY muted.
+        wake.restore()
+        assertTrue(fake.unmuteCalls.isEmpty())
+        assertTrue(fake.isStreamMuted(AudioManager.STREAM_MUSIC))
+        assertTrue(fake.isStreamMuted(AudioManager.STREAM_DTMF))
+
+        // Only when Voice also finishes do the streams unmute.
+        voice.restore()
+        assertEquals(SpeechCueSuppressor.DEFAULT_STREAMS, fake.unmuteCalls)
+        assertFalse(fake.isStreamMuted(AudioManager.STREAM_MUSIC))
+        assertFalse(fake.isStreamMuted(AudioManager.STREAM_DTMF))
     }
 }

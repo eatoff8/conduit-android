@@ -148,12 +148,25 @@ internal class AndroidDictationDriver(
         val gen = generation
         runCatching { recognizer?.stopListening() }
         scheduleSessionTimer(SETTLE_MILLIS) {
-            if (generation == gen && isDictating) finish(restoreDelayMillis = 0L)
+            if (generation == gen && isDictating) finish(restoreDelayMillis = CHIME_TAIL_MILLIS)
         }
     }
 
-    /** Ends immediately and synchronously restores any suppressed audio streams. */
+    /** Ends immediately while keeping cue suppression through the remote cancel/stop chime tail. */
     fun cancel() {
+        if (isDictating) {
+            finish(restoreDelayMillis = CHIME_TAIL_MILLIS)
+        } else {
+            cancelSessionTimers()
+            teardownRecognizer()
+            if (restoreAudioCancel == null && cueSuppressor.isSuppressed) {
+                scheduleAudioRestore(CHIME_TAIL_MILLIS)
+            }
+        }
+    }
+
+    /** Tears down all resources and synchronously restores any suppressed audio streams. */
+    fun destroy() {
         if (isDictating) {
             finish(restoreDelayMillis = 0L)
         } else {
@@ -161,11 +174,6 @@ internal class AndroidDictationDriver(
             teardownRecognizer()
             restoreAudioNow()
         }
-    }
-
-    /** Tears down all resources and synchronously restores any suppressed audio streams. */
-    fun destroy() {
-        cancel()
     }
 
     /** Immediately restores any suppressed audio streams, cancelling any pending tail timer. */
@@ -231,12 +239,11 @@ internal class AndroidDictationDriver(
         }
     }
 
-    private fun remainingChimeTailMillis(): Long {
-        val anchor = maxOf(endOfSpeechAtMillis, stopCalledAtMillis)
-        if (anchor == 0L) return CHIME_TAIL_MILLIS
-        val elapsed = (clockMillis() - anchor).coerceAtLeast(0L)
-        return (CHIME_TAIL_MILLIS - elapsed).coerceAtLeast(0L)
-    }
+    /**
+     * Always hold cue suppression for a full [CHIME_TAIL_MILLIS] AFTER [teardownRecognizer]
+     * so neither the end-of-speech earcon nor the remote `cancel()`/`destroy()` chime can leak.
+     */
+    private fun remainingChimeTailMillis(): Long = CHIME_TAIL_MILLIS
 
     private fun withinInitialGraceWindow(): Boolean =
         (clockMillis() - startedAtMillis).coerceAtLeast(0L) < DictationErrorPolicy.INITIAL_GRACE_WINDOW_MILLIS
@@ -315,9 +322,10 @@ internal class AndroidDictationDriver(
             if (gen != generation || !isDictating) return
             if (endOfSpeechAtMillis == 0L) {
                 endOfSpeechAtMillis = clockMillis()
-                // Hold suppression through the stop-earcon tail (~250–350 ms).
-                scheduleAudioRestore(CHIME_TAIL_MILLIS)
             }
+            // Keep cue suppression continuously engaged until the recognizer is torn down
+            // in finish() — unmuting on onEndOfSpeech would leak the stop/cancel chime if
+            // finalization takes longer than the tail window.
         }
 
         override fun onPartialResult(text: String) {
@@ -399,8 +407,8 @@ internal class AndroidDictationDriver(
         const val MAXIMUM_MILLIS = 15 * 60 * 1000L
         /** Apple's settle after a manual stop (`settleTimeout`). */
         const val SETTLE_MILLIS = 1_500L
-        /** Keeps suppression through Android's remote recognition service stop-earcon tail. */
-        const val CHIME_TAIL_MILLIS = 350L
+        /** Keeps suppression through Android's remote recognition service stop/cancel earcon tail. */
+        const val CHIME_TAIL_MILLIS = 600L
         /** Brief pause before the single opening grace retry. */
         const val RESTART_DELAY_MILLIS = 120L
         /** Backoff after transient ERROR_RECOGNIZER_BUSY before any words arrive. */
