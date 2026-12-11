@@ -52,6 +52,13 @@ class WakeController(
     private var recognizer: SpeechRecognizer? = null
     private var generation = 0L
     private var failures = 0
+    private val cueSuppressor = SpeechCueSuppressor.forContext(app)
+    private var restartRunnable: Runnable? = null
+    private var restorePending = false
+    private val restoreAudioRunnable = Runnable {
+        restorePending = false
+        cueSuppressor.restore()
+    }
 
     /** Set while a voice conversation (or a dictation) holds the microphone. */
     var microphoneHeld: Boolean
@@ -84,33 +91,91 @@ class WakeController(
         }
     }
 
+    private fun suppressNow() {
+        handler.removeCallbacks(restoreAudioRunnable)
+        restorePending = false
+        cueSuppressor.suppress()
+    }
+
+    private fun scheduleAudioRestore(delayMillis: Long) {
+        handler.removeCallbacks(restoreAudioRunnable)
+        if (!cueSuppressor.isSuppressed) {
+            restorePending = false
+            return
+        }
+        restorePending = true
+        handler.postDelayed(restoreAudioRunnable, delayMillis)
+    }
+
+    private fun teardownRecognizer(suppressStopChime: Boolean) {
+        val current = recognizer ?: return
+        if (suppressStopChime) suppressNow()
+        recognizer = null
+        current.setRecognitionListener(null)
+        runCatching { current.cancel() }
+        runCatching { current.destroy() }
+    }
+
+    private fun cancelPendingRestart() {
+        restartRunnable?.let(handler::removeCallbacks)
+        restartRunnable = null
+    }
+
     private fun end() {
         generation++
-        handler.removeCallbacksAndMessages(null)
-        recognizer?.let { it.setRecognitionListener(null); runCatching { it.cancel() }; it.destroy() }
-        recognizer = null
+        cancelPendingRestart()
+        val hadRecognizer = recognizer != null
+        teardownRecognizer(suppressStopChime = hadRecognizer)
+        if (hadRecognizer || restorePending) {
+            scheduleAudioRestore(CHIME_TAIL_MILLIS)
+        } else {
+            cueSuppressor.restore()
+        }
     }
 
     private fun begin() {
-        end()
+        generation++
+        cancelPendingRestart()
+        // Suppress start/stop earcons BEFORE tearing down any prior recognizer or creating the next.
+        suppressNow()
+        teardownRecognizer(suppressStopChime = false)
         val gen = ++generation
         // The same chain dictation uses, best first: the first one this phone can make.
         val r = SpeechRecognizers.makers(app).firstNotNullOfOrNull { maker -> runCatching { maker.make() }.getOrNull() }
-            ?: return
+            ?: run {
+                scheduleAudioRestore(CHIME_TAIL_MILLIS)
+                return
+            }
         recognizer = r
         r.setRecognitionListener(object : RecognitionListener {
-            override fun onReadyForSpeech(params: Bundle?) { failures = 0 }
+            override fun onReadyForSpeech(params: Bundle?) {
+                if (gen != generation) return
+                failures = 0
+                // Release mute after the start earcon finishes so normal media/TTS keeps working
+                // while wake listens quietly in the foreground.
+                scheduleAudioRestore(CHIME_TAIL_MILLIS)
+            }
             override fun onBeginningOfSpeech() = Unit
             override fun onRmsChanged(rmsdB: Float) = Unit
             override fun onBufferReceived(buffer: ByteArray?) = Unit
-            override fun onEndOfSpeech() = Unit
+            override fun onEndOfSpeech() {
+                if (gen != generation) return
+                // Mute before the system recognizer plays its end-of-speech chime.
+                suppressNow()
+            }
             override fun onEvent(eventType: Int, params: Bundle?) = Unit
-            override fun onPartialResults(partialResults: Bundle?) = heard(gen, partialResults)
+            override fun onPartialResults(partialResults: Bundle?) {
+                heard(gen, partialResults)
+            }
             override fun onResults(results: Bundle?) {
-                heard(gen, results)
+                if (gen != generation) return
+                suppressNow()
+                if (heard(gen, results)) return
                 restart(gen, 300)
             }
             override fun onError(error: Int) {
+                if (gen != generation) return
+                suppressNow()
                 when (error) {
                     SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> restart(gen, 300)
                     SpeechRecognizer.ERROR_RECOGNIZER_BUSY, SpeechRecognizer.ERROR_CLIENT -> restart(gen, 1_500)
@@ -121,26 +186,43 @@ class WakeController(
                 }
             }
         })
-        r.startListening(
-            Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-                // The phone's language: a recognizer can only answer in languages it has.
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag())
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, Locale.getDefault().toLanguageTag())
-                putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, app.packageName)
-                // The phrases are hints, as iOS' contextual strings.
-                if (Build.VERSION.SDK_INT >= 33) putStringArrayListExtra(RecognizerIntent.EXTRA_BIASING_STRINGS, ArrayList(phrases()))
-            },
-        )
+        runCatching {
+            r.startListening(
+                Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                    putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                    putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+                    // The phone's language: a recognizer can only answer in languages it has.
+                    putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag())
+                    putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, Locale.getDefault().toLanguageTag())
+                    putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, app.packageName)
+                    // The phrases are hints, as iOS' contextual strings.
+                    if (Build.VERSION.SDK_INT >= 33) putStringArrayListExtra(RecognizerIntent.EXTRA_BIASING_STRINGS, ArrayList(phrases()))
+                },
+            )
+        }.onFailure {
+            teardownRecognizer(suppressStopChime = false)
+            scheduleAudioRestore(CHIME_TAIL_MILLIS)
+        }
     }
 
     private fun restart(gen: Long, delayMillis: Long) {
-        handler.postDelayed({ if (gen == generation && shouldListen()) begin() }, delayMillis)
+        cancelPendingRestart()
+        // Keep cue suppression continuously engaged across short restarts (300ms); on longer
+        // backoffs tear down now and let the chime tail restore audio until begin() re-suppresses.
+        if (delayMillis > CHIME_TAIL_MILLIS) {
+            teardownRecognizer(suppressStopChime = false)
+            scheduleAudioRestore(CHIME_TAIL_MILLIS)
+        }
+        val next = Runnable {
+            restartRunnable = null
+            if (gen == generation && shouldListen()) begin()
+        }
+        restartRunnable = next
+        handler.postDelayed(next, delayMillis)
     }
 
-    private fun heard(gen: Long, bundle: Bundle?) {
-        if (gen != generation) return
+    private fun heard(gen: Long, bundle: Bundle?): Boolean {
+        if (gen != generation) return false
         val candidates = bundle?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty()
         val phrases = phrases()
         for (text in candidates) {
@@ -148,12 +230,15 @@ class WakeController(
                 // Stopped before the announcement, so the microphone is free to be taken.
                 end()
                 _detections.tryEmit(prefs.wakeStartsFresh)
-                return
+                return true
             }
         }
+        return false
     }
 
     private companion object {
         const val MAXIMUM_FAILURES = 5
+        /** Keeps suppression through Android's remote recognition service start/stop earcon tail. */
+        const val CHIME_TAIL_MILLIS = 600L
     }
 }

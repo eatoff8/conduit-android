@@ -63,7 +63,11 @@ class VoiceListener(context: Context, private val backend: () -> VoiceBackend?) 
     private var generation = 0L
     private var liveFeed: LiveFeed? = null
     private val cueSuppressor = SpeechCueSuppressor.forContext(appContext)
-    private val restoreAudioRunnable = Runnable { cueSuppressor.restore() }
+    private var restorePending = false
+    private val restoreAudioRunnable = Runnable {
+        restorePending = false
+        cueSuppressor.restore()
+    }
 
     /**
      * [manual] is push to talk: no pause ends the turn, the caller's
@@ -94,34 +98,42 @@ class VoiceListener(context: Context, private val backend: () -> VoiceBackend?) 
     /** Immediately restores any suppressed audio streams (e.g. before TTS begins speaking). */
     fun restoreAudioNow() {
         handler.removeCallbacks(restoreAudioRunnable)
+        restorePending = false
         cueSuppressor.restore()
     }
 
     fun cancel() {
         // Keep cue suppression through the remote recognition service's cancel/stop chime tail
-        // when cancelling an active Android recognizer; destroy() / restoreAudioNow() restore synchronously.
-        resetSession(deferAudioRestore = recognizer != null)
+        // when cancelling an active Android recognizer; restoreAudioNow() restores synchronously.
+        resetSession(deferAudioRestore = recognizer != null || restorePending)
     }
 
-    /** Tears down all resources and synchronously restores any suppressed audio streams. */
+    /**
+     * Tears down all resources. Preserves any in-flight stop/cancel chime-tail restore so
+     * disposing the call sheet right after [cancel] never leaks Google's stop earcon.
+     */
     fun destroy() {
-        resetSession(deferAudioRestore = false)
+        resetSession(deferAudioRestore = recognizer != null || restorePending)
     }
 
     private fun resetSession(deferAudioRestore: Boolean) {
         generation++
         job?.cancel(); job = null
+        val hadRecognizer = recognizer != null
         recognizer?.let { it.setRecognitionListener(null); runCatching { it.cancel() }; it.destroy() }
         recognizer = null
         recorder?.cancel(); recorder = null
         liveFeed?.cancel(); liveFeed = null
+        val keepSuppressed = (deferAudioRestore || hadRecognizer || restorePending) && cueSuppressor.isSuppressed
         handler.removeCallbacksAndMessages(null)
+        restorePending = false
         isListening = false
         isManual = false
         turnReleased = false
         lastPartial = ""
         done = null
-        if (deferAudioRestore && cueSuppressor.isSuppressed) {
+        if (keepSuppressed) {
+            restorePending = true
             handler.postDelayed(restoreAudioRunnable, CHIME_TAIL_MILLIS)
         } else {
             cueSuppressor.restore()
@@ -173,6 +185,7 @@ class VoiceListener(context: Context, private val backend: () -> VoiceBackend?) 
             return
         }
         handler.removeCallbacks(restoreAudioRunnable)
+        restorePending = false
         cueSuppressor.suppress()
         startMaker(gen, first, words, manual)
     }
@@ -311,6 +324,7 @@ class VoiceListener(context: Context, private val backend: () -> VoiceBackend?) 
         }
         if (cueSuppressor.isSuppressed) {
             handler.removeCallbacks(restoreAudioRunnable)
+            restorePending = true
             handler.postDelayed(restoreAudioRunnable, CHIME_TAIL_MILLIS)
         }
         listenHermes(gen, isManual)
@@ -428,7 +442,7 @@ class VoiceListener(context: Context, private val backend: () -> VoiceBackend?) 
 
     private companion object {
         /** Keeps suppression through the remote recognition service's stop/cancel earcon tail. */
-        const val CHIME_TAIL_MILLIS = 450L
+        const val CHIME_TAIL_MILLIS = 600L
         /** Brief backoff when restarting Classic listening right after a previous recognizer session. */
         const val BUSY_RETRY_MILLIS = 200L
     }

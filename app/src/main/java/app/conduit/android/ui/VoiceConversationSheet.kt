@@ -5,16 +5,22 @@ import android.content.pm.PackageManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.foundation.Canvas
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.waitForUpOrCancellation
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.drag
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -26,37 +32,45 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.VolumeOff
+import androidx.compose.material.icons.automirrored.outlined.VolumeUp
 import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.MicOff
-import androidx.compose.material.icons.outlined.VolumeOff
-import androidx.compose.material.icons.outlined.VolumeUp
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -68,20 +82,22 @@ import app.conduit.android.data.tr
 import app.conduit.android.data.trf
 import app.conduit.android.ui.theme.ConduitBackdrop
 import app.conduit.android.ui.theme.ConduitColors
+import app.conduit.android.ui.theme.ConduitGlassControl
+import app.conduit.android.ui.theme.ConduitGlassSurface
+import app.conduit.android.ui.theme.rememberReduceMotion
 import app.conduit.android.voice.DictationCustomWords
 import app.conduit.android.voice.VoiceCall
 import app.conduit.android.voice.VoiceChatPort
+import app.conduit.android.voice.VoiceConversationController
 import app.conduit.android.voice.VoiceMode
+import app.conduit.android.voice.VoiceState
+import app.conduit.android.voice.VoiceStatusCopy
 import app.conduit.android.voice.live.GeminiLiveConversationController
 import app.conduit.android.voice.live.LocalLiveConversationController
 import app.conduit.android.voice.live.LocalLiveRedirectResult
-import app.conduit.android.voice.VoiceConversationController
-import app.conduit.android.voice.VoiceState
-import app.conduit.android.voice.VoiceStatusCopy
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.map
-import kotlin.math.PI
-import kotlin.math.sin
+import kotlin.math.hypot
 
 /** A [ChatViewModel] as the chat a voice conversation talks through. */
 class ChatVoicePort(private val vm: ChatViewModel) : VoiceChatPort {
@@ -107,11 +123,33 @@ object VoiceLaunch {
     fun take(): Boolean = pending.also { pending = false }
 }
 
+/** One spoken turn accumulated for the call screen's captions and transcript drawer. */
+internal data class CallTranscriptEntry(
+    val id: Long,
+    val isUser: Boolean,
+    val text: String,
+)
+
+/** Formats elapsed call duration like iOS `V2CallHeaderTitle.clock`: `0:12`, `4:05`, `1:02:09`. */
+internal fun formatCallClock(seconds: Int): String {
+    val total = seconds.coerceAtLeast(0)
+    val hours = total / 3600
+    val minutes = (total % 3600) / 60
+    val secs = total % 60
+    return if (hours > 0) {
+        String.format(java.util.Locale.US, "%d:%02d:%02d", hours, minutes, secs)
+    } else {
+        String.format(java.util.Locale.US, "%d:%02d", minutes, secs)
+    }
+}
+
 /**
- * The Classic voice conversation screen (iOS `VoiceConversationSheet`, v1
- * body): a status card with the state and the microphone's level, what was
- * heard and answered, and the microphone, mute and close buttons. Strings are
- * iOS'. Not built or run (see the PR).
+ * Full-screen voice call sheet modeled closely on iOS Conduit's `LiveVoiceCallSheet.swift`:
+ * centered title & ticking call clock flanked by a circular glass Close button, the Siri
+ * Liquid Glass orb (`LiquidOrb`, wired to `VoicePrefs.animateCallOrb` and live mic/speaker
+ * audio levels), centered status title + detail, bottom two-line captions that reserve room
+ * so the orb never jumps, a crossfading Transcript view with a 28 dp still mini-orb header
+ * and rounded speech bubbles, and a row of iOS-style circular glass controls.
  */
 @Composable
 fun VoiceConversationSheet(
@@ -133,8 +171,6 @@ fun VoiceConversationSheet(
                 runtimeId = { viewModel.ids.live ?: viewModel.ids.stored },
                 redirectTurn = { text ->
                     // Words said over a reply steer the running turn, as a typed message would.
-                    // steer() sends them itself when the gateway refuses the redirect, which is the
-                    // approximation here: the call can't tell which one the chat took.
                     if (viewModel.state.value.busy) {
                         viewModel.steer(text)
                         LocalLiveRedirectResult.Redirected
@@ -186,520 +222,815 @@ fun VoiceConversationSheet(
     }
     val close = { controller.close(); onClose() }
     BackHandler(onBack = close)
-    // The live call (iOS's full-screen call UI) forks from the Classic sheet below; Classic is untouched.
+
     val voiceMode = app.voicePrefs.voiceMode
     val live = voiceMode == VoiceMode.LocalLive || voiceMode.liveProvider != null
-    var showTranscript by remember { mutableStateOf(true) }
+    val animateOrb = app.voicePrefs.animateCallOrb
+    var showTranscript by remember { mutableStateOf(false) }
 
     val state = controller.state
     val paused = controller.isMicrophonePaused
     val interrupt = controller.interruptAvailable
     val connecting = controller.isConnecting
-    // One title while a live call opens: the sheet names the mode that is opening (iOS Local Live
-    // shows a plain "Connecting…" until its readiness check passes).
-    val connectingTitle = if (app.voicePrefs.voiceMode == VoiceMode.GeminiLive) {
+
+    // One title while a live call opens: names the mode that is opening.
+    val connectingTitle = if (voiceMode == VoiceMode.GeminiLive) {
         tr("Connecting to Gemini Live…")
     } else {
-        trf("Connecting to %s…", tr(app.voicePrefs.voiceMode.title))
+        trf("Connecting to %s…", tr(voiceMode.title))
     }
-    val title = if (connecting) connectingTitle else VoiceStatusCopy.title(state, paused, interrupt)
-    val detail = if (connecting) "" else VoiceStatusCopy.detail(state, paused, interrupt)
-    val tint = when {
-        paused -> ConduitColors.Attention
-        state is VoiceState.Failed -> Color(0xFFFF453A)
-        state == VoiceState.Listening || state == VoiceState.Speaking -> ConduitColors.Accent
-        else -> ConduitColors.Aura
+
+    // Call clock ticks once per second while the session is open and not failed (iOS V2CallHeaderTitle).
+    var elapsedSeconds by remember(controller) { mutableIntStateOf(0) }
+    LaunchedEffect(controller, state is VoiceState.Failed) {
+        if (state is VoiceState.Failed) return@LaunchedEffect
+        while (true) {
+            delay(1_000L)
+            elapsedSeconds += 1
+        }
+    }
+
+    // Accumulate conversation entries so both bottom captions and the Transcript drawer keep history.
+    val transcript = remember(controller) { mutableStateListOf<CallTranscriptEntry>() }
+    var nextEntryId by remember(controller) { mutableIntStateOf(1) }
+    var previousHeard by remember(controller) { mutableStateOf("") }
+    var previousReply by remember(controller) { mutableStateOf("") }
+
+    val heardNow = controller.lastHeard.trim()
+    val replyNow = controller.lastReply.trim()
+    LaunchedEffect(heardNow) {
+        if (heardNow.isNotEmpty() && heardNow != previousHeard) {
+            previousHeard = heardNow
+            val last = transcript.lastOrNull()
+            if (last != null && last.isUser) {
+                transcript[transcript.lastIndex] = last.copy(text = heardNow)
+            } else {
+                transcript.add(CallTranscriptEntry(id = nextEntryId++.toLong(), isUser = true, text = heardNow))
+            }
+        }
+    }
+    LaunchedEffect(replyNow) {
+        if (replyNow.isNotEmpty() && replyNow != previousReply) {
+            previousReply = replyNow
+            val last = transcript.lastOrNull()
+            if (last != null && !last.isUser) {
+                transcript[transcript.lastIndex] = last.copy(text = replyNow)
+            } else {
+                transcript.add(CallTranscriptEntry(id = nextEntryId++.toLong(), isUser = false, text = replyNow))
+            }
+        }
     }
 
     ConduitBackdrop {
-        if (live) {
-            LiveVoiceCallScreen(
-                controller = controller,
-                voiceMode = voiceMode,
-                connecting = connecting,
-                connectingTitle = connectingTitle,
-                showTranscript = showTranscript,
-                onToggleTranscript = { showTranscript = !showTranscript },
-                onClose = close,
-            )
-        } else {
-        Column(
+        Box(
             modifier = Modifier
                 .fillMaxSize()
                 .statusBarsPadding()
                 .navigationBarsPadding(),
+            contentAlignment = Alignment.TopCenter,
         ) {
-            // ConduitSheetHeader: the title and a close button.
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    tr("Voice conversation"),
-                    color = ConduitColors.TextPrimary,
-                    fontSize = 20.sp,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.weight(1f),
-                )
-                IconButton(onClick = close) {
-                    Icon(ConduitIcons.Xmark, contentDescription = tr("Close"), tint = ConduitColors.TextPrimary, modifier = Modifier.size(18.dp))
-                }
-            }
-            Column(
-                modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(22.dp),
-            ) {
-                InfoSection(trf("%s voice", profileName)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(
-                            modifier = Modifier.size(44.dp).background(tint.copy(alpha = 0.13f), CircleShape),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(stateIcon(state, paused), contentDescription = null, tint = tint, modifier = Modifier.size(22.dp))
-                        }
-                        Spacer(Modifier.width(12.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(tr(title), color = ConduitColors.TextPrimary, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
-                            Text(tr(detail), color = ConduitColors.TextSecondary, fontSize = 13.sp, lineHeight = 17.sp)
-                        }
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(tr("Mic input"), color = ConduitColors.TextSecondary, fontSize = 12.sp)
-                        Spacer(Modifier.width(8.dp))
-                        InputLevelMeter(if (state == VoiceState.Listening && !paused) controller.level else 0f)
-                    }
-                }
-                if (controller.lastHeard.isNotEmpty() || controller.lastReply.isNotEmpty() || controller.visualText.isNotEmpty()) {
-                    InfoSection("Conversation") {
-                        if (controller.lastHeard.isNotEmpty()) {
-                            Text(tr("You"), color = ConduitColors.TextSecondary, fontSize = 12.sp)
-                            Text(controller.lastHeard, color = ConduitColors.TextPrimary, fontSize = 15.sp)
-                        }
-                        if (controller.lastReply.isNotEmpty()) {
-                            Text(tr("Hermes"), color = ConduitColors.TextSecondary, fontSize = 12.sp)
-                            Text(controller.lastReply, color = ConduitColors.TextPrimary, fontSize = 15.sp, maxLines = 12)
-                        }
-                        if (controller.visualText.isNotEmpty()) {
-                            // What the reply wrote to be seen (a table, code, links): shown as the
-                            // markdown text it is. Rich rendering is not ported.
-                            Text(tr("On your screen"), color = ConduitColors.TextSecondary, fontSize = 12.sp)
-                            Text(controller.visualText, color = ConduitColors.TextPrimary, fontSize = 15.sp)
-                        }
-                    }
-                }
-                InfoSection("Microphone and audio") {
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                        val micLabel = when {
-                            state == VoiceState.Transcribing -> tr("Transcribing")
-                            interrupt -> tr("Interrupt")
-                            state == VoiceState.Idle || paused || state is VoiceState.Failed -> tr("Listen")
-                            else -> tr("Pause mic")
-                        }
-                        val micIcon = when {
-                            state == VoiceState.Transcribing -> ConduitIcons.Waveform
-                            interrupt -> ConduitIcons.Stop
-                            state == VoiceState.Idle || paused || state is VoiceState.Failed -> Icons.Outlined.Mic
-                            else -> Icons.Outlined.MicOff
-                        }
-                        if (controller.isPushToTalk) {
-                            HoldToTalkButton(
-                                held = controller.isPushToTalkHeld,
-                                enabled = state != VoiceState.Transcribing && state != VoiceState.Thinking,
-                                modifier = Modifier.weight(1f),
-                                onPress = { controller.beginPushToTalk() },
-                                onRelease = { send -> controller.endPushToTalk(send) },
-                            )
-                        } else ControlButton(micLabel, micIcon, Modifier.weight(1f), enabled = state != VoiceState.Transcribing) {
-                            when {
-                                interrupt -> controller.interrupt()
-                                state == VoiceState.Idle || paused || state is VoiceState.Failed -> controller.listen()
-                                else -> controller.pauseMicrophone()
-                            }
-                        }
-                        ControlButton(
-                            if (controller.isOutputMuted) tr("Unmute") else tr("Mute"),
-                            if (controller.isOutputMuted) Icons.Outlined.VolumeOff else Icons.Outlined.VolumeUp,
-                            Modifier.weight(1f),
-                        ) { controller.muteOutput(!controller.isOutputMuted) }
-                    }
-                    Footnote(
-                        if (controller.isPushToTalk) tr("Hold to talk, let go to send. Close ends the voice session.")
-                        else tr("Pause only affects the microphone. Close ends the voice session."),
-                    )
-                }
-                Text(
-                    tr("Your conversation also continues in chat. Close ends this voice session."),
-                    color = ConduitColors.TextSecondary,
-                    fontSize = 13.sp,
-                    lineHeight = 17.sp,
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp),
-                )
-            }
-        }
-        }
-    }
-}
-
-private fun stateIcon(state: VoiceState, paused: Boolean): ImageVector = when {
-    paused -> Icons.Outlined.MicOff
-    else -> when (state) {
-        VoiceState.Idle -> Icons.Outlined.Mic
-        VoiceState.Listening -> ConduitIcons.Waveform
-        VoiceState.Transcribing -> ConduitIcons.Checkmark
-        VoiceState.Thinking -> ConduitIcons.TextBubble
-        VoiceState.Speaking -> ConduitIcons.SpeakerWave
-        is VoiceState.Failed -> ConduitIcons.WarningTriangle
-    }
-}
-
-@Composable
-private fun ControlButton(label: String, icon: ImageVector, modifier: Modifier, enabled: Boolean = true, onClick: () -> Unit) {
-    Row(
-        modifier = modifier
-            .heightIn(min = 48.dp)
-            .background(ConduitColors.Accent.copy(alpha = if (enabled) 0.16f else 0.06f), RoundedCornerShape(17.dp))
-            .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.Center,
-    ) {
-        Icon(icon, contentDescription = null, tint = ConduitColors.Accent, modifier = Modifier.size(18.dp))
-        Spacer(Modifier.width(8.dp))
-        Text(label, color = ConduitColors.TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-    }
-}
-
-/**
- * Push to talk (iOS Classic voice, #886): hold to speak, let go to send;
- * sliding off the button before letting go cancels.
- */
-@Composable
-private fun HoldToTalkButton(
-    held: Boolean,
-    enabled: Boolean,
-    modifier: Modifier,
-    onPress: () -> Unit,
-    onRelease: (send: Boolean) -> Unit,
-) {
-    val press = rememberUpdatedState(onPress)
-    val release = rememberUpdatedState(onRelease)
-    Row(
-        modifier = modifier
-            .heightIn(min = 48.dp)
-            .background(ConduitColors.Accent.copy(alpha = if (held) 0.4f else if (enabled) 0.16f else 0.06f), RoundedCornerShape(17.dp))
-            .pointerInput(enabled) {
-                if (!enabled) return@pointerInput
-                awaitEachGesture {
-                    awaitFirstDown()
-                    press.value()
-                    // Null when the finger slides off the button or the gesture is taken away.
-                    val up = waitForUpOrCancellation()
-                    release.value(up != null)
-                }
-            }
-            .padding(horizontal = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.Center,
-    ) {
-        Icon(Icons.Outlined.Mic, contentDescription = null, tint = ConduitColors.Accent, modifier = Modifier.size(18.dp))
-        Spacer(Modifier.width(8.dp))
-        Text(tr("Hold to talk"), color = ConduitColors.TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-    }
-}
-
-/** The microphone's level as a row of bars (iOS `VoiceInputLevelMeter`). */
-@Composable
-private fun InputLevelMeter(level: Float) {
-    Row(horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.CenterVertically, modifier = Modifier.height(20.dp)) {
-        val bars = 16
-        repeat(bars) { i ->
-            val on = level * bars > i
-            Box(
-                Modifier
-                    .width(4.dp)
-                    .height((6 + i / 2).dp)
-                    .background(if (on) ConduitColors.Accent else ConduitColors.overlay(0.12f), RoundedCornerShape(2.dp)),
+            VoiceCallScreen(
+                controller = controller,
+                profileName = profileName,
+                voiceMode = voiceMode,
+                live = live,
+                animateOrb = animateOrb,
+                connecting = connecting,
+                connectingTitle = connectingTitle,
+                elapsedSeconds = elapsedSeconds,
+                transcript = transcript,
+                showTranscript = showTranscript,
+                onToggleTranscript = { showTranscript = !showTranscript },
+                onClose = close,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .widthIn(max = 560.dp),
             )
         }
     }
 }
 
-/**
- * The live call's full screen (iOS Conduit's call UI): centered title and
- * provider, the conversation's last words, a large waveform with the call's
- * state under it, and the five call controls. There is no minimize collapse
- * yet (no minimized-call host), so the top bar has no chevron.
- */
 @Composable
-private fun LiveVoiceCallScreen(
+private fun VoiceCallScreen(
     controller: VoiceCall,
+    profileName: String,
     voiceMode: VoiceMode,
+    live: Boolean,
+    animateOrb: Boolean,
     connecting: Boolean,
     connectingTitle: String,
+    elapsedSeconds: Int,
+    transcript: List<CallTranscriptEntry>,
     showTranscript: Boolean,
     onToggleTranscript: () -> Unit,
     onClose: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
+    val reduceMotion = rememberReduceMotion()
     val state = controller.state
     val paused = controller.isMicrophonePaused
     val interruptAvailable = controller.interruptAvailable
     val outputMuted = controller.isOutputMuted
-    // The speaker's level is a volatile, not Compose state: sample it while Hermes
-    // speaks so the waveform follows the voice at display rate rather than only
-    // recomposing on unrelated state changes.
+    val failed = state is VoiceState.Failed
+
+    // Sample the live speaker PCM peak at display rate while Speaking so the Liquid Orb
+    // reacts directly to real speaker audio (Classic TTS leaves outputLevel == 0, letting
+    // LiquidOrb smoothly synthesize syllable swell).
     var speakingLevel by remember { mutableFloatStateOf(0f) }
     LaunchedEffect(state == VoiceState.Speaking) {
         if (state == VoiceState.Speaking) {
             while (true) {
                 speakingLevel = controller.outputLevel
-                delay(33)
+                delay(33L)
             }
         } else {
             speakingLevel = 0f
         }
     }
-    val statusLabel = when {
-        state == VoiceState.Speaking -> tr("Speaking")
-        paused -> tr("Microphone paused")
-        state == VoiceState.Listening || state == VoiceState.Idle -> tr("Listening")
-        state == VoiceState.Thinking || state == VoiceState.Transcribing -> tr("Thinking")
-        else -> tr("Voice needs attention")
+
+    val orbState = state.toLiquidOrbState(paused = paused, connecting = connecting)
+    val orbOpacity = orbTargetOpacity(state = state, paused = paused, connecting = connecting)
+    val orbAudioLevel = when {
+        state == VoiceState.Speaking -> speakingLevel
+        state == VoiceState.Listening && !paused -> controller.level
+        else -> 0f
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .statusBarsPadding()
-            .navigationBarsPadding(),
-    ) {
+    val statusTitle = when {
+        connecting -> connectingTitle
+        controller.isPushToTalk && controller.isPushToTalkHeld && state == VoiceState.Listening -> tr("Listening")
+        controller.isPushToTalk && state == VoiceState.Idle -> tr("Hold to talk")
+        live -> when {
+            state == VoiceState.Speaking -> tr("Speaking")
+            paused -> tr("Microphone paused")
+            state == VoiceState.Listening || state == VoiceState.Idle -> tr("Listening")
+            state == VoiceState.Thinking || state == VoiceState.Transcribing -> tr("Thinking")
+            else -> tr("Voice needs attention")
+        }
+        else -> tr(VoiceStatusCopy.title(state, paused, interruptAvailable))
+    }
+
+    val statusDetail = when {
+        connecting -> ""
+        state is VoiceState.Failed -> tr(state.detail)
+        controller.isPushToTalk && state == VoiceState.Idle ->
+            tr("Hold to talk, let go to send. Close ends the voice session.")
+        live -> ""
+        else -> tr(VoiceStatusCopy.detail(state, paused, interruptAvailable))
+    }
+
+    val displayProfile = profileName.trim().ifEmpty { "Hermes" }
+    val headerTitle = if (live) tr("Voice call") else tr("Voice conversation")
+    val headerSubtitle = buildList {
+        add(displayProfile)
+        add(tr(voiceMode.title))
+        add(formatCallClock(elapsedSeconds))
+    }.joinToString(" · ")
+
+    Column(modifier = modifier) {
+        // Header: 44dp circular glass Close on left, centered title + ticking clock, 44dp balance spacer on right.
         Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            ConduitGlassControl(
+                onClick = onClose,
+                cornerRadius = 22.dp,
+                modifier = Modifier
+                    .size(44.dp)
+                    .semantics { contentDescription = tr("Close") },
+            ) {
+                Icon(
+                    imageVector = ConduitIcons.Xmark,
+                    contentDescription = null,
+                    tint = ConduitColors.TextSecondary,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
             Column(
-                modifier = Modifier.weight(1f),
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(horizontal = 12.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Text(
-                    tr("Voice call"),
+                    text = headerTitle,
                     color = ConduitColors.TextPrimary,
                     fontSize = 17.sp,
                     fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                     textAlign = TextAlign.Center,
-                    modifier = Modifier.fillMaxWidth(),
                 )
+                Spacer(Modifier.height(2.dp))
                 Text(
-                    trf("Hermes · %s", tr(voiceMode.title)),
-                    color = ConduitColors.TextSecondary,
-                    fontSize = 12.sp,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-            IconButton(onClick = { controller.interrupt() }, enabled = interruptAvailable) {
-                Icon(
-                    ConduitIcons.HandTap,
-                    contentDescription = tr("Interrupt"),
-                    tint = if (interruptAvailable) ConduitColors.TextPrimary else ConduitColors.TextSecondary,
-                    modifier = Modifier.size(22.dp),
-                )
-            }
-        }
-        Column(
-            modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            AnimatedVisibility(showTranscript) {
-                Column(
-                    modifier = Modifier.fillMaxWidth().padding(top = 16.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    if (controller.lastHeard.isNotEmpty()) {
-                        Text(
-                            controller.lastHeard,
-                            color = ConduitColors.TextSecondary,
-                            fontSize = 13.sp,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                    if (controller.lastReply.isNotEmpty()) {
-                        Text(
-                            controller.lastReply,
-                            color = ConduitColors.TextPrimary,
-                            fontSize = 20.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            lineHeight = 26.sp,
-                        )
-                    }
-                    if (controller.visualText.isNotEmpty()) {
-                        // What the reply wrote to be seen (a table, code, links), as in the Classic sheet.
-                        Text(tr("On your screen"), color = ConduitColors.TextSecondary, fontSize = 12.sp)
-                        Text(controller.visualText, color = ConduitColors.TextPrimary, fontSize = 15.sp, lineHeight = 20.sp)
-                    }
-                }
-            }
-            Spacer(Modifier.weight(1f))
-            CallWaveform(
-                state = state,
-                level = if (state == VoiceState.Listening && !paused) controller.level else 0f,
-                outputLevel = speakingLevel,
-                paused = paused,
-                modifier = Modifier.fillMaxWidth().height(80.dp),
-            )
-            Spacer(Modifier.height(12.dp))
-            Text(
-                statusLabel,
-                color = ConduitColors.TextSecondary,
-                fontSize = 13.sp,
-                textAlign = TextAlign.Center,
-            )
-            when {
-                // connectingTitle already went through tr()/trf() in VoiceConversationSheet.
-                connecting -> {
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        connectingTitle,
+                    text = headerSubtitle,
+                    style = TextStyle(
                         color = ConduitColors.TextSecondary,
                         fontSize = 13.sp,
-                        textAlign = TextAlign.Center,
-                    )
-                }
-                state is VoiceState.Failed -> {
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        tr(state.detail),
-                        color = Color(0xFFFF453A),
-                        fontSize = 13.sp,
-                        textAlign = TextAlign.Center,
-                    )
-                }
+                        fontFeatureSettings = "tnum",
+                    ),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center,
+                )
             }
-            Spacer(Modifier.weight(1f))
+            // Mirrors the 44dp leading button so the centered title stays optically centered (iOS LiveVoiceCallSheet).
+            Spacer(Modifier.size(44.dp))
         }
+
+        // Body: crossfades cleanly between the Orb Stage and the Transcript View (matching iOS).
+        AnimatedContent(
+            targetState = showTranscript,
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth(),
+            transitionSpec = {
+                if (reduceMotion) {
+                    fadeIn(tween(0)) togetherWith fadeOut(tween(0))
+                } else {
+                    fadeIn(tween(250)) togetherWith fadeOut(tween(200))
+                }
+            },
+            label = "voiceCallBody",
+        ) { transcriptOpen ->
+            if (transcriptOpen) {
+                CallTranscriptPane(
+                    orbState = orbState,
+                    failed = failed,
+                    statusTitle = statusTitle,
+                    statusDetail = statusDetail,
+                    transcript = transcript,
+                    visualText = controller.visualText,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            } else {
+                CallOrbStage(
+                    orbState = orbState,
+                    audioLevel = orbAudioLevel,
+                    animateOrb = animateOrb,
+                    failed = failed,
+                    targetAlpha = orbOpacity,
+                    statusTitle = statusTitle,
+                    statusDetail = statusDetail,
+                    transcript = transcript,
+                    visualText = controller.visualText,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        }
+
+        // Bottom control row: iOS LiveVoiceCallSheet round controls.
         Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 14.dp),
             horizontalArrangement = Arrangement.SpaceEvenly,
             verticalAlignment = Alignment.Top,
         ) {
-            CallControl(
-                label = tr("Mute"),
-                icon = if (paused) Icons.Outlined.MicOff else Icons.Outlined.Mic,
-                onClick = { if (paused) controller.listen() else controller.pauseMicrophone() },
-            )
-            CallControl(
-                label = tr("Silence"),
-                icon = if (outputMuted) Icons.Outlined.VolumeOff else Icons.Outlined.VolumeUp,
-                highlighted = outputMuted,
-                onClick = { controller.muteOutput(!outputMuted) },
-            )
-            CallControl(
-                label = tr("Interrupt"),
-                icon = ConduitIcons.Stop,
-                enabled = interruptAvailable,
-                onClick = { controller.interrupt() },
-            )
-            CallControl(
-                label = tr("Transcript"),
-                icon = ConduitIcons.TextBubble,
-                highlighted = showTranscript,
-                onClick = onToggleTranscript,
-            )
-            CallControl(
-                label = tr("End"),
-                icon = ConduitIcons.Phone,
-                danger = true,
-                onClick = onClose,
-            )
+            if (failed) {
+                CallControlButton(
+                    label = tr("Try again"),
+                    icon = ConduitIcons.Refresh,
+                    style = CallControlStyle.Normal,
+                    onClick = { controller.listen() },
+                )
+                CallControlButton(
+                    label = tr("Transcript"),
+                    icon = ConduitIcons.TextBubble,
+                    style = if (showTranscript) CallControlStyle.Selected else CallControlStyle.Normal,
+                    onClick = onToggleTranscript,
+                )
+                CallControlButton(
+                    label = tr("End"),
+                    icon = ConduitIcons.Phone,
+                    style = CallControlStyle.Destructive,
+                    onClick = onClose,
+                )
+            } else {
+                if (controller.isPushToTalk) {
+                    CallPushToTalkControl(
+                        held = controller.isPushToTalkHeld,
+                        enabled = state != VoiceState.Transcribing && state != VoiceState.Thinking,
+                        onPress = { controller.beginPushToTalk() },
+                        onRelease = { send -> controller.endPushToTalk(send) },
+                    )
+                } else {
+                    val micIdleOrPaused = paused || state == VoiceState.Idle
+                    val micLabel = when {
+                        state == VoiceState.Transcribing -> tr("Transcribing")
+                        paused -> tr("Unmute")
+                        state == VoiceState.Idle -> tr("Listen")
+                        else -> tr("Mute")
+                    }
+                    val micIcon = when {
+                        state == VoiceState.Transcribing -> ConduitIcons.Waveform
+                        micIdleOrPaused -> Icons.Outlined.MicOff
+                        else -> Icons.Outlined.Mic
+                    }
+                    CallControlButton(
+                        label = micLabel,
+                        icon = micIcon,
+                        style = if (paused) CallControlStyle.Selected else CallControlStyle.Normal,
+                        enabled = state != VoiceState.Transcribing,
+                        onClick = {
+                            if (micIdleOrPaused) controller.listen() else controller.pauseMicrophone()
+                        },
+                    )
+                }
+
+                CallControlButton(
+                    label = if (outputMuted) tr("Unmute") else tr("Silence"),
+                    icon = if (outputMuted) {
+                        Icons.AutoMirrored.Outlined.VolumeOff
+                    } else {
+                        Icons.AutoMirrored.Outlined.VolumeUp
+                    },
+                    style = if (outputMuted) CallControlStyle.Selected else CallControlStyle.Normal,
+                    onClick = { controller.muteOutput(!outputMuted) },
+                )
+
+                CallControlButton(
+                    label = tr("Interrupt"),
+                    icon = ConduitIcons.Stop,
+                    style = CallControlStyle.Normal,
+                    enabled = interruptAvailable,
+                    onClick = { controller.interrupt() },
+                )
+
+                CallControlButton(
+                    label = tr("Transcript"),
+                    icon = ConduitIcons.TextBubble,
+                    style = if (showTranscript) CallControlStyle.Selected else CallControlStyle.Normal,
+                    onClick = onToggleTranscript,
+                )
+
+                CallControlButton(
+                    label = tr("End"),
+                    icon = ConduitIcons.Phone,
+                    style = CallControlStyle.Destructive,
+                    onClick = onClose,
+                )
+            }
         }
     }
 }
 
 /**
- * The call's waveform: vertical rounded bars under a bell envelope (the five
- * bars of `VoiceButton` in Composer.kt, generalized), moving with whoever is
- * talking: Listening follows the microphone's level, Speaking the speaker's
- * real PCM peak ([outputLevel], sampled by the live screen); Thinking, Idle
- * and paused sit low; a failed call draws in the sheet's error red.
+ * The main orb stage matching iOS `LiveVoiceCallSheet.stage`:
+ * centered Siri Liquid Glass orb, status title & detail beneath it, and a reserved
+ * bottom captions slot (last 2 lines) so the orb never jumps when speech arrives.
  */
 @Composable
-private fun CallWaveform(
-    state: VoiceState,
-    level: Float,
-    outputLevel: Float,
-    paused: Boolean,
+private fun CallOrbStage(
+    orbState: LiquidOrbState,
+    audioLevel: Float,
+    animateOrb: Boolean,
+    failed: Boolean,
+    targetAlpha: Float,
+    statusTitle: String,
+    statusDetail: String,
+    transcript: List<CallTranscriptEntry>,
+    visualText: String,
     modifier: Modifier = Modifier,
 ) {
-    val failed = state is VoiceState.Failed
-    val speaking = state == VoiceState.Speaking
-    val color = if (failed) Color(0xFFFF453A) else ConduitColors.Accent
-    Canvas(modifier = modifier) {
-        val bars = 27
-        val barWidth = 4.dp.toPx()
-        val minBar = 4.dp.toPx()
-        val gap = ((size.width - bars * barWidth) / (bars - 1)).coerceAtLeast(2.dp.toPx())
-        var x = (size.width - (bars * barWidth + (bars - 1) * gap)) / 2f
-        for (i in 0 until bars) {
-            val t = (i + 1).toFloat() / (bars + 1f)
-            val envelope = sin(PI * t).toFloat()
-            val fraction = when {
-                speaking -> envelope * (0.08f + 0.92f * outputLevel.coerceIn(0f, 1f))
-                paused || failed -> envelope * 0.15f
-                state == VoiceState.Listening -> envelope * (0.18f + 0.82f * level.coerceIn(0f, 1f))
-                else -> envelope * 0.15f
-            }
-            val barHeight = maxOf(minBar, size.height * fraction)
-            drawRoundRect(
-                color = color,
-                topLeft = Offset(x, (size.height - barHeight) / 2f),
-                size = Size(barWidth, barHeight),
-                cornerRadius = CornerRadius(barWidth / 2f, barWidth / 2f),
+    BoxWithConstraints(modifier = modifier) {
+        // Matches iOS: sphere fills ~72% of canvas; 232dp canvas yields an ~167-184dp visible sphere
+        // and shrinks smoothly on compact screens so captions and status never clip.
+        val orbSize = (maxHeight * 0.44f).coerceIn(132.dp, 232.dp)
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Spacer(Modifier.weight(1f))
+            LiquidOrb(
+                state = orbState,
+                audioLevel = audioLevel,
+                animates = animateOrb,
+                failed = failed,
+                targetAlpha = targetAlpha,
+                modifier = Modifier.size(orbSize),
             )
-            x += barWidth + gap
+            Spacer(Modifier.height(18.dp))
+            Text(
+                text = statusTitle,
+                color = ConduitColors.TextPrimary,
+                fontSize = 20.sp,
+                fontWeight = FontWeight.SemiBold,
+                lineHeight = 26.sp,
+                textAlign = TextAlign.Center,
+            )
+            if (statusDetail.isNotEmpty()) {
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = statusDetail,
+                    color = if (failed) ConduitColors.Destructive else ConduitColors.TextSecondary,
+                    fontSize = 13.sp,
+                    lineHeight = 18.sp,
+                    textAlign = TextAlign.Center,
+                )
+            }
+            Spacer(Modifier.weight(1f))
+
+            // Bottom captions block: minHeight reserved from the start so the orb never jumps.
+            val recentLines = transcript.takeLast(2)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 96.dp)
+                    .padding(bottom = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.Bottom),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                recentLines.forEachIndexed { index, entry ->
+                    val isLatest = index == recentLines.lastIndex
+                    Text(
+                        text = entry.text,
+                        color = if (isLatest) ConduitColors.TextPrimary else ConduitColors.TextSecondary,
+                        fontSize = if (isLatest) 17.sp else 15.sp,
+                        lineHeight = if (isLatest) 22.sp else 20.sp,
+                        textAlign = TextAlign.Center,
+                        maxLines = if (isLatest) 4 else 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                if (visualText.isNotEmpty()) {
+                    ConduitGlassSurface(
+                        cornerRadius = 16.dp,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Text(
+                                text = tr("On your screen"),
+                                color = ConduitColors.TextSecondary,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                            )
+                            Text(
+                                text = visualText,
+                                color = ConduitColors.TextPrimary,
+                                fontSize = 14.sp,
+                                lineHeight = 19.sp,
+                                maxLines = 4,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 }
 
-/** One of the live call's five circular controls, its label beneath the circle. */
+/**
+ * Scrollable transcript drawer matching iOS `LiveVoiceCallSheet.transcriptList`:
+ * a 28 dp still mini-orb beside the live status line, over rounded Accent/Aura speech bubbles.
+ */
 @Composable
-private fun CallControl(
+private fun CallTranscriptPane(
+    orbState: LiquidOrbState,
+    failed: Boolean,
+    statusTitle: String,
+    statusDetail: String,
+    transcript: List<CallTranscriptEntry>,
+    visualText: String,
+    modifier: Modifier = Modifier,
+) {
+    val listState = rememberLazyListState()
+    LaunchedEffect(transcript.size, transcript.lastOrNull()?.text) {
+        if (transcript.isNotEmpty()) {
+            listState.animateScrollToItem(transcript.lastIndex)
+        }
+    }
+
+    Column(modifier = modifier) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            LiquidOrb(
+                state = orbState,
+                audioLevel = 0f,
+                animates = false,
+                failed = failed,
+                modifier = Modifier.size(34.dp),
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = statusTitle,
+                    color = ConduitColors.TextPrimary,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (statusDetail.isNotEmpty()) {
+                    Text(
+                        text = statusDetail,
+                        color = if (failed) ConduitColors.Destructive else ConduitColors.TextSecondary,
+                        fontSize = 12.sp,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+
+        if (transcript.isEmpty() && visualText.isEmpty()) {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .padding(horizontal = 28.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = tr("Your conversation also continues in chat. Close ends this voice session."),
+                    color = ConduitColors.TextSecondary,
+                    fontSize = 13.sp,
+                    lineHeight = 18.sp,
+                    textAlign = TextAlign.Center,
+                )
+            }
+        } else {
+            LazyColumn(
+                state = listState,
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                items(transcript, key = { it.id }) { entry ->
+                    val bubbleFill = if (entry.isUser) {
+                        ConduitColors.Accent.copy(alpha = 0.16f)
+                    } else {
+                        ConduitColors.Aura.copy(alpha = 0.16f)
+                    }
+                    Box(
+                        modifier = Modifier.fillMaxWidth(),
+                        contentAlignment = if (entry.isUser) Alignment.CenterEnd else Alignment.CenterStart,
+                    ) {
+                        Text(
+                            text = entry.text,
+                            color = ConduitColors.TextPrimary,
+                            fontSize = 15.sp,
+                            lineHeight = 21.sp,
+                            modifier = Modifier
+                                .widthIn(max = 320.dp)
+                                .background(bubbleFill, RoundedCornerShape(18.dp))
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                        )
+                    }
+                }
+                if (visualText.isNotEmpty()) {
+                    item(key = "visual_text") {
+                        ConduitGlassSurface(
+                            cornerRadius = 18.dp,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Text(
+                                    text = tr("On your screen"),
+                                    color = ConduitColors.TextSecondary,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium,
+                                )
+                                Text(
+                                    text = visualText,
+                                    color = ConduitColors.TextPrimary,
+                                    fontSize = 15.sp,
+                                    lineHeight = 21.sp,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private enum class CallControlStyle {
+    Normal,
+    Selected,
+    Destructive,
+}
+
+/**
+ * One circular control in the call screen's bottom row, matching iOS `LiveVoiceCallButtonIcon`:
+ * frosted `ConduitGlassControl` when normal, high-contrast inverted circle when selected,
+ * and destructive red for End.
+ */
+@Composable
+private fun CallControlButton(
     label: String,
     icon: ImageVector,
+    style: CallControlStyle,
     onClick: () -> Unit,
     enabled: Boolean = true,
-    highlighted: Boolean = false,
-    danger: Boolean = false,
 ) {
-    val background = when {
-        danger -> Color(0xFFFF453A)
-        highlighted -> ConduitColors.Accent
-        else -> ConduitColors.overlay(if (enabled) 0.14f else 0.07f)
-    }
-    val foreground = when {
-        danger -> Color.White
-        highlighted -> Color.Black
-        !enabled -> ConduitColors.TextSecondary
-        else -> ConduitColors.TextPrimary
-    }
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = Modifier.width(64.dp),
+        modifier = Modifier
+            .width(66.dp)
+            .alpha(if (enabled) 1f else 0.4f),
     ) {
-        Box(
-            modifier = Modifier
-                .size(60.dp)
-                .background(background, CircleShape)
-                .clickable(enabled = enabled, onClick = onClick),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(icon, contentDescription = label, tint = foreground, modifier = Modifier.size(24.dp))
+        when (style) {
+            CallControlStyle.Normal -> {
+                ConduitGlassControl(
+                    onClick = onClick,
+                    enabled = enabled,
+                    cornerRadius = 30.dp,
+                    modifier = Modifier
+                        .size(60.dp)
+                        .semantics { contentDescription = label },
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = ConduitColors.TextPrimary,
+                        modifier = Modifier.size(24.dp),
+                    )
+                }
+            }
+            CallControlStyle.Selected -> {
+                Box(
+                    modifier = Modifier
+                        .size(60.dp)
+                        .clip(CircleShape)
+                        .background(ConduitColors.TextPrimary, CircleShape)
+                        .border(1.dp, Color.White.copy(alpha = 0.16f), CircleShape)
+                        .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+                        .semantics { contentDescription = label },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = ConduitColors.Background,
+                        modifier = Modifier.size(24.dp),
+                    )
+                }
+            }
+            CallControlStyle.Destructive -> {
+                Box(
+                    modifier = Modifier
+                        .size(60.dp)
+                        .clip(CircleShape)
+                        .background(ConduitColors.Destructive, CircleShape)
+                        .border(1.dp, Color.White.copy(alpha = 0.16f), CircleShape)
+                        .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+                        .semantics { contentDescription = label },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(24.dp),
+                    )
+                }
+            }
         }
         Spacer(Modifier.height(6.dp))
         Text(
-            label,
-            color = if (highlighted) ConduitColors.TextPrimary else ConduitColors.TextSecondary,
+            text = label,
+            color = ConduitColors.TextSecondary,
             fontSize = 11.sp,
-            maxLines = 1,
+            lineHeight = 13.sp,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center,
+        )
+    }
+}
+
+/**
+ * Push-to-talk circular control matching iOS `VoicePushToTalkControl`:
+ * press and hold to listen, release to send, slide more than 72 dp away to cancel.
+ */
+@Composable
+private fun CallPushToTalkControl(
+    held: Boolean,
+    enabled: Boolean,
+    onPress: () -> Unit,
+    onRelease: (send: Boolean) -> Unit,
+) {
+    val press = rememberUpdatedState(onPress)
+    val release = rememberUpdatedState(onRelease)
+    val cancelDistancePx = with(LocalDensity.current) { 72.dp.toPx() }
+    var cancelling by remember { mutableStateOf(false) }
+
+    val style = when {
+        held && cancelling -> CallControlStyle.Destructive
+        held -> CallControlStyle.Selected
+        else -> CallControlStyle.Normal
+    }
+    val icon = when {
+        held && cancelling -> ConduitIcons.Xmark
+        held -> ConduitIcons.Waveform
+        else -> Icons.Outlined.Mic
+    }
+    val label = tr("Hold to talk")
+
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier
+            .width(66.dp)
+            .alpha(if (enabled) 1f else 0.4f),
+    ) {
+        val gestureModifier = Modifier
+            .size(60.dp)
+            .pointerInput(enabled) {
+                if (!enabled) return@pointerInput
+                awaitEachGesture {
+                    val down = awaitFirstDown()
+                    val origin = down.position
+                    var isCancelling = false
+                    cancelling = false
+                    press.value()
+                    var offset = Offset.Zero
+                    val completed = drag(down.id) { change ->
+                        offset = change.position - origin
+                        isCancelling = hypot(offset.x, offset.y) > cancelDistancePx
+                        cancelling = isCancelling
+                    }
+                    cancelling = false
+                    release.value(completed && !isCancelling)
+                }
+            }
+            .semantics { contentDescription = label }
+
+        when (style) {
+            CallControlStyle.Normal -> {
+                ConduitGlassControl(
+                    cornerRadius = 30.dp,
+                    modifier = gestureModifier,
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = ConduitColors.TextPrimary,
+                        modifier = Modifier.size(24.dp),
+                    )
+                }
+            }
+            CallControlStyle.Selected -> {
+                Box(
+                    modifier = gestureModifier
+                        .clip(CircleShape)
+                        .background(ConduitColors.TextPrimary, CircleShape)
+                        .border(1.dp, Color.White.copy(alpha = 0.16f), CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = ConduitColors.Background,
+                        modifier = Modifier.size(24.dp),
+                    )
+                }
+            }
+            CallControlStyle.Destructive -> {
+                Box(
+                    modifier = gestureModifier
+                        .clip(CircleShape)
+                        .background(ConduitColors.Destructive, CircleShape)
+                        .border(1.dp, Color.White.copy(alpha = 0.16f), CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(24.dp),
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+        Text(
+            text = label,
+            color = ConduitColors.TextSecondary,
+            fontSize = 11.sp,
+            lineHeight = 13.sp,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center,
         )
     }
 }

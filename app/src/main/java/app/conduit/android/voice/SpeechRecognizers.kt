@@ -69,35 +69,22 @@ class AndroidAudioStreamController(private val audioManager: AudioManager) : Aud
 }
 
 /**
- * Suppresses Android [SpeechRecognizer] listening/stop earcons during composer
- * dictation and half-duplex Classic voice turns, guaranteeing every muted stream
- * is restored when listening ends, fails, or is cancelled.
- *
- * Android's system speech services (Google App / Speech Services / Samsung Voice Input)
- * play start and stop chimes on `STREAM_MUSIC`, `STREAM_NOTIFICATION`, or `STREAM_SYSTEM`
- * with no public API to disable them. `STREAM_VOICE_CALL` and `STREAM_RING` are never
- * touched so active calls and ringer/vibrate state are never disrupted.
- *
- * Safety invariants:
- * - Streams already muted or at volume 0 are skipped so a silent phone is never unmuted.
- * - Per-stream `SecurityException` (e.g. Do Not Disturb blocking notification/system
- *   stream adjustments) is caught individually so `STREAM_MUSIC` is still muted cleanly.
- * - [suppress] and [restore] are strictly idempotent via [isSuppressed].
- * - Only streams actually muted by this suppressor are unmuted on [restore].
+ * Process-wide reference-counted audio cue mute gate shared across dictation,
+ * Classic voice turns, and wake-phrase listening so overlapping stop-chime tails
+ * and restarts never prematurely unmute each other.
  */
-class SpeechCueSuppressor(
+internal class SpeechCueGate(
     private val audio: AudioStreamController?,
-    private val streams: List<Int> = DEFAULT_STREAMS,
+    private val streams: List<Int> = SpeechCueSuppressor.DEFAULT_STREAMS,
 ) {
     private val mutedStreams = LinkedHashSet<Int>()
+    private var activeLeases = 0
 
-    var isSuppressed: Boolean = false
-        private set
-
-    fun suppress() {
+    @Synchronized
+    fun acquire() {
         val controller = audio ?: return
-        if (isSuppressed) return
-        isSuppressed = true
+        activeLeases++
+        if (activeLeases > 1) return
         for (stream in streams) {
             val alreadySilent = runCatching {
                 controller.isStreamMuted(stream) || controller.streamVolume(stream) <= 0
@@ -109,19 +96,75 @@ class SpeechCueSuppressor(
         }
     }
 
-    fun restore() {
+    @Synchronized
+    fun release() {
         val controller = audio ?: run {
-            isSuppressed = false
+            activeLeases = 0
             mutedStreams.clear()
             return
         }
-        if (!isSuppressed && mutedStreams.isEmpty()) return
-        isSuppressed = false
+        if (activeLeases <= 0) {
+            activeLeases = 0
+            return
+        }
+        activeLeases--
+        if (activeLeases > 0) return
         val toRestore = mutedStreams.toList()
         mutedStreams.clear()
         for (stream in toRestore) {
             runCatching { controller.unmuteStream(stream) }
         }
+    }
+}
+
+/**
+ * Suppresses Android [SpeechRecognizer] listening/stop earcons during composer
+ * dictation, half-duplex Classic voice turns, and wake-phrase listening,
+ * guaranteeing every muted stream is restored once all active leases and
+ * post-teardown stop-chime tails finish.
+ *
+ * Android's system speech services (Google App / Speech Services / Samsung Voice Input)
+ * play start and stop chimes on `STREAM_MUSIC`, `STREAM_NOTIFICATION`, `STREAM_SYSTEM`,
+ * or `STREAM_DTMF` with no public API to disable them. `STREAM_VOICE_CALL`, `STREAM_RING`,
+ * and `STREAM_ALARM` are never touched so active calls, ringer/vibrate state, and alarms
+ * are never disrupted.
+ *
+ * Safety invariants:
+ * - Streams already muted or at volume 0 are skipped so a silent phone is never unmuted.
+ * - Per-stream `SecurityException` (e.g. Do Not Disturb blocking notification/system
+ *   stream adjustments) is caught individually so `STREAM_MUSIC` is still muted cleanly.
+ * - [suppress] and [restore] are strictly idempotent per suppressor via [isSuppressed].
+ * - Production instances created via [forContext] share a reference-counted [SpeechCueGate]
+ *   so one recognizer finishing never unmutes streams while another is listening or in its
+ *   stop-chime tail.
+ * - Only streams actually muted by the gate are unmuted when the last lease releases.
+ */
+class SpeechCueSuppressor internal constructor(
+    private val gate: SpeechCueGate,
+) {
+    constructor(
+        audio: AudioStreamController?,
+        streams: List<Int> = DEFAULT_STREAMS,
+    ) : this(SpeechCueGate(audio, streams))
+
+    @Volatile
+    var isSuppressed: Boolean = false
+        private set
+
+    fun suppress() {
+        synchronized(this) {
+            if (isSuppressed) return
+            isSuppressed = true
+        }
+        gate.acquire()
+    }
+
+    fun restore() {
+        synchronized(this) {
+            if (!isSuppressed) return
+            isSuppressed = false
+        }
+        gate.release()
     }
 
     companion object {
@@ -129,12 +172,24 @@ class SpeechCueSuppressor(
             AudioManager.STREAM_MUSIC,
             AudioManager.STREAM_NOTIFICATION,
             AudioManager.STREAM_SYSTEM,
+            AudioManager.STREAM_DTMF,
         )
 
-        fun forContext(context: Context): SpeechCueSuppressor {
-            val audioManager = context.applicationContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
-            return SpeechCueSuppressor(audioManager?.let(::AndroidAudioStreamController))
+        @Volatile
+        private var sharedGate: SpeechCueGate? = null
+
+        private fun sharedGateFor(context: Context): SpeechCueGate {
+            sharedGate?.let { return it }
+            return synchronized(this) {
+                sharedGate?.let { return it }
+                val audioManager = context.applicationContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+                SpeechCueGate(audioManager?.let(::AndroidAudioStreamController), DEFAULT_STREAMS)
+                    .also { sharedGate = it }
+            }
         }
+
+        fun forContext(context: Context): SpeechCueSuppressor =
+            SpeechCueSuppressor(sharedGateFor(context))
     }
 }
 

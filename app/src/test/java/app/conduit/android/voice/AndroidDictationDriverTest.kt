@@ -12,6 +12,7 @@ class AndroidDictationDriverTest {
             AudioManager.STREAM_MUSIC to 8,
             AudioManager.STREAM_NOTIFICATION to 5,
             AudioManager.STREAM_SYSTEM to 4,
+            AudioManager.STREAM_DTMF to 3,
         ),
     ) : AudioStreamController {
         val muted = mutableSetOf<Int>()
@@ -165,7 +166,7 @@ class AndroidDictationDriverTest {
         assertTrue(h.audio.muted.isEmpty())
     }
 
-    @Test fun restoresImmediatelyOnFinalResultWhenStopEarconTailAlreadyElapsed() {
+    @Test fun staysSuppressedThroughSlowFinalResultAndTeardownTail() {
         val h = Harness()
         assertTrue(h.driver.start(listOf(h.maker())))
         val rec = h.activeRecognizer!!
@@ -174,12 +175,18 @@ class AndroidDictationDriverTest {
         rec.callbacks.onPartialResult("Hello world")
         rec.callbacks.onEndOfSpeech()
 
-        // Cloud STT finishes 500ms after onEndOfSpeech (past the 350ms tail).
-        h.clock.advanceBy(500L)
-        assertFalse(h.suppressor.isSuppressed)
+        // Even if cloud STT takes 800ms after onEndOfSpeech, suppression stays engaged
+        // until the recognizer is actually torn down so cancel()/destroy() can't leak a stop chime.
+        h.clock.advanceBy(800L)
+        assertTrue(h.suppressor.isSuppressed)
 
         rec.callbacks.onFinalResult("Hello world")
         assertFalse(h.driver.isDictating)
+        assertEquals(1, rec.destroyCount)
+        assertTrue(h.suppressor.isSuppressed)
+
+        // Restores cleanly once the post-teardown chime tail elapses.
+        h.clock.advanceBy(AndroidDictationDriver.CHIME_TAIL_MILLIS)
         assertFalse(h.suppressor.isSuppressed)
         assertTrue(h.audio.muted.isEmpty())
         assertEquals(1, rec.startCount)
@@ -276,24 +283,30 @@ class AndroidDictationDriverTest {
         assertFalse(h1.suppressor.isSuppressed)
         assertTrue(h1.audio.muted.isEmpty())
 
-        // Case 2: stop() with no final callback restores synchronously when settle expires.
+        // Case 2: stop() with no final callback keeps suppression through the post-teardown
+        // chime tail after settle expires, then restores cleanly.
         val h2 = Harness()
         assertTrue(h2.driver.start(listOf(h2.maker())))
         h2.driver.stop()
         assertTrue(h2.suppressor.isSuppressed)
         h2.clock.advanceBy(AndroidDictationDriver.SETTLE_MILLIS)
         assertFalse(h2.driver.isDictating)
+        assertTrue(h2.suppressor.isSuppressed)
+        h2.clock.advanceBy(AndroidDictationDriver.CHIME_TAIL_MILLIS)
         assertFalse(h2.suppressor.isSuppressed)
         assertTrue(h2.audio.muted.isEmpty())
     }
 
-    @Test fun cancelAndDestroyGuaranteeSynchronousAudioRestoreEvenDuringPendingTail() {
-        // cancel() mid-dictation restores synchronously.
+    @Test fun cancelHoldsStopChimeTailWhileDestroyRestoresSynchronously() {
+        // cancel() mid-dictation tears down the recognizer and keeps suppression through the
+        // remote cancel/stop chime tail before restoring.
         val h1 = Harness()
         assertTrue(h1.driver.start(listOf(h1.maker())))
         assertTrue(h1.suppressor.isSuppressed)
         h1.driver.cancel()
         assertFalse(h1.driver.isDictating)
+        assertTrue(h1.suppressor.isSuppressed)
+        h1.clock.advanceBy(AndroidDictationDriver.CHIME_TAIL_MILLIS)
         assertFalse(h1.suppressor.isSuppressed)
         assertTrue(h1.audio.muted.isEmpty())
 
