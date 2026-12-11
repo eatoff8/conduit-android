@@ -748,6 +748,56 @@ class ConnectionTest {
         assertNull(conn.lastError.value)
     }
 
+    // --- expired interactive edge cookie (#124) ---
+
+    @Test
+    fun `a stale edge cookie fails sign-in as expired and is cleared from the store`() = runBlocking {
+        // Discovery answered by a redirect to the sign-in service, despite
+        // the stored cookie: the Access session is over.
+        server.enqueue(
+            MockResponse().setResponseCode(302)
+                .setHeader("Location", "https://login.example.com/cdn-cgi/access/login/test"),
+        )
+        val conn = connection()
+        val creds = tokenCreds().copy(cfCookieHeader = "CF_Authorization=stale-jwt")
+
+        var expired = false
+        try {
+            conn.signIn(creds)
+        } catch (e: AuthError.SessionExpired) {
+            expired = true
+        }
+
+        assertTrue(expired)
+        assertEquals("", store.load()?.cfCookieHeader)
+        assertEquals(AuthMode.Token("abc"), store.load()?.mode)
+    }
+
+    @Test
+    fun `reconnect with a stale edge cookie stops instead of retrying forever`() = runBlocking {
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse =
+                MockResponse().setResponseCode(302)
+                    .setHeader("Location", "https://login.example.com/cdn-cgi/access/login/test")
+        }
+        val conn = connection(delays = { 10 })
+        val creds = tokenCreds().copy(cfCookieHeader = "CF_Authorization=stale-jwt")
+
+        conn.resumeSaved(creds)
+
+        withTimeout(5_000) {
+            while (conn.lastError.value != AuthError.SessionExpired) {
+                kotlinx.coroutines.delay(10)
+            }
+        }
+
+        assertEquals("", store.load()?.cfCookieHeader)
+        val requests = server.requestCount
+        kotlinx.coroutines.delay(200)
+        // The cookie is gone and the loop stopped: no further attempts.
+        assertEquals(requests, server.requestCount)
+    }
+
     // --- Plan 2 Task 2.1: react, queued send, redirect, slash commands ---
 
     private fun fixture(name: String): String =

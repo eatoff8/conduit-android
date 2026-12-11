@@ -1019,6 +1019,13 @@ OVERRIDES = {
     "This dashboard offers no sign-in Conduit can use.": {"zh-Hant": "這個主控台沒有提供 Conduit 可以使用的登入方式。", "zh-Hans": "这个控制台没有提供 Conduit 可以使用的登录方式。"},
     "The dashboard answered unexpectedly. Try again.": {"zh-Hant": "主控台的回應出乎預期，請再試一次。", "zh-Hans": "控制台的响应出乎意料，请再试一次。"},
     "This dashboard asks for sign-in through its sign-in service, which Conduit cannot open yet.": {"zh-Hant": "這個主控台要求透過其登入服務登入，Conduit 目前還無法開啟。", "zh-Hans": "这个控制台要求通过其登录服务登录，Conduit 目前还无法打开。"},
+    "This dashboard sits behind Cloudflare Access. Sign in through its sign-in page here, and Conduit will keep the session on this device.": {"zh-Hant": "這個主控台位於 Cloudflare Access 後方。請在這裡透過其登入頁面登入，Conduit 會把這次登入保留在這台裝置上。", "zh-Hans": "这个控制台位于 Cloudflare Access 后面。请在这里通过其登录页面登录，Conduit 会把这次登录保留在这台设备上。"},
+    "Sign in through Cloudflare": {"zh-Hant": "透過 Cloudflare 登入", "zh-Hans": "通过 Cloudflare 登录"},
+    "Cloudflare Access sign-in": {"zh-Hant": "Cloudflare Access 登入", "zh-Hans": "Cloudflare Access 登录"},
+    "Sign in with the account your Cloudflare Access policy allows.": {"zh-Hant": "請使用你的 Cloudflare Access 政策允許的帳號登入。", "zh-Hans": "请使用你的 Cloudflare Access 策略允许的账号登录。"},
+    "I've finished signing in": {"zh-Hant": "我已完成登入", "zh-Hans": "我已完成登录"},
+    "The sign-in page could not be loaded.": {"zh-Hant": "無法載入登入頁面。", "zh-Hans": "无法加载登录页面。"},
+    "Cloudflare sign-in did not complete. Try again.": {"zh-Hant": "Cloudflare 登入沒有完成，請再試一次。", "zh-Hans": "Cloudflare 登录没有完成，请重试。"},
 }
 
 def cmd_gen(cat):

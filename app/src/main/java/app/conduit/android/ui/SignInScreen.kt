@@ -245,6 +245,17 @@ fun SignInScreen(
         )
     }
 
+    // The Cloudflare-edge WebView sign-in (#124): shown while the view
+    // model waits for the sheet to report the harvested Access cookie.
+    state.edgeBrowserUrl?.let { edgeUrl ->
+        CloudflareEdgeSignInSheet(
+            baseUrl = edgeUrl,
+            onFinished = viewModel::onEdgeBrowserFinished,
+            onCancel = viewModel::cancelEdgeBrowserSignIn,
+            onUnavailable = viewModel::onEdgeWebViewUnavailable,
+        )
+    }
+
     val isHttps = state.url.trim().startsWith("https://", ignoreCase = true)
 
     ConduitBackdrop(drifts = true) {
@@ -385,9 +396,15 @@ fun SignInScreen(
                                 BrowserSignInCard(
                                     busy = state.busy,
                                     legacy = state.browserLegacy,
+                                    edge = state.browserEdge,
                                     awaitingBrowser = state.browserAuthorizeUrl != null,
                                     onSignInWithBrowser = viewModel::signInWithBrowser,
-                                    onCancel = viewModel::cancelBrowserSignIn,
+                                    onSignInWithEdge = viewModel::signInWithEdgeBrowser,
+                                    onCancel = if (state.browserEdge) {
+                                        viewModel::cancelEdgeBrowserSignIn
+                                    } else {
+                                        viewModel::cancelBrowserSignIn
+                                    },
                                     onBack = viewModel::backToUrl,
                                 )
                             }
@@ -806,8 +823,10 @@ private fun PasswordFormCard(
 private fun BrowserSignInCard(
     busy: Boolean,
     legacy: Boolean,
+    edge: Boolean,
     awaitingBrowser: Boolean,
     onSignInWithBrowser: () -> Unit,
+    onSignInWithEdge: () -> Unit,
     onCancel: () -> Unit,
     onBack: () -> Unit,
 ) {
@@ -818,10 +837,10 @@ private fun BrowserSignInCard(
         ) {
             AuthSectionCardTitle(icon = Icons.Rounded.Language, title = tr("Browser sign-in"))
             Text(
-                text = if (legacy) {
-                    tr("This dashboard's sign-in is from an older Hermes that Conduit cannot open in a browser yet. Update Hermes, then try again.")
-                } else {
-                    tr("Conduit opens your browser to sign in. After you finish there, come back here and Conduit will connect.")
+                text = when {
+                    legacy -> tr("This dashboard's sign-in is from an older Hermes that Conduit cannot open in a browser yet. Update Hermes, then try again.")
+                    edge -> tr("This dashboard sits behind Cloudflare Access. Sign in through its sign-in page here, and Conduit will keep the session on this device.")
+                    else -> tr("Conduit opens your browser to sign in. After you finish there, come back here and Conduit will connect.")
                 },
                 style = MaterialTheme.typography.bodySmall,
                 color = ConduitColors.TextSecondary,
@@ -857,9 +876,9 @@ private fun BrowserSignInCard(
                     )
                 } else {
                     ConduitAccentButton(
-                        label = tr("Sign in with browser"),
+                        label = if (edge) tr("Sign in through Cloudflare") else tr("Sign in with browser"),
                         icon = Icons.Rounded.Language,
-                        onClick = onSignInWithBrowser,
+                        onClick = if (edge) onSignInWithEdge else onSignInWithBrowser,
                         style = AccentButtonStyle.PRIMARY,
                         modifier = Modifier.fillMaxWidth(),
                     )

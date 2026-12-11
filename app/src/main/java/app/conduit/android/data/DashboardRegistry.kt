@@ -1,6 +1,7 @@
 package app.conduit.android.data
 
 import app.conduit.android.net.AuthMode
+import app.conduit.android.net.CloudflareAccessCookies
 import app.conduit.android.net.DashboardUrl
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -34,6 +35,8 @@ data class SavedDashboardEntry(
     /** Cloudflare Access service token for this address (iOS `cloudflareAccess`); the secret stays only while signed in. */
     val cfClientId: String = "",
     val cfClientSecret: String = "",
+    /** Interactive Access session cookie(s) for this address (#124); wiped on Sign Out like the secret. */
+    val cfCookieHeader: String = "",
 ) {
     /** The name the list shows: the typed name, else the address's host. */
     val displayName: String
@@ -55,6 +58,7 @@ data class SavedDashboardEntry(
             requireBiometric = requireBiometric,
             cfClientId = cfClientId,
             cfClientSecret = cfClientSecret,
+            cfCookieHeader = cfCookieHeader,
         )
     }
 
@@ -157,6 +161,7 @@ class DashboardRegistry(
             requireBiometric = c.requireBiometric,
             cfClientId = c.cfClientId,
             cfClientSecret = c.cfClientSecret,
+            cfCookieHeader = CloudflareAccessCookies.sanitize(c.cfCookieHeader),
         )
         commit(
             SavedDashboardRegistryState(
@@ -184,6 +189,7 @@ class DashboardRegistry(
                         modeType = "",
                         // The Client ID stays like the username (iOS keeps it).
                         cfClientSecret = "",
+                        cfCookieHeader = "",
                     ) else it
                 },
             ),

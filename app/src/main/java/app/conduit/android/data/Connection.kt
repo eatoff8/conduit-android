@@ -5,6 +5,7 @@ import app.conduit.android.net.AuthMode
 import app.conduit.android.net.CloudflareAccessHolder
 import app.conduit.android.net.CloudflareAccessToken
 import app.conduit.android.net.DashboardAuth
+import app.conduit.android.net.DashboardSignInDecision
 import app.conduit.android.net.DashboardHttp
 import app.conduit.android.net.DashboardHttpException
 import app.conduit.android.net.DashboardResponseTooLargeException
@@ -286,7 +287,8 @@ class Connection(
             credentials?.baseUrl == c.baseUrl &&
             credentials?.mode == c.mode &&
             credentials?.cfClientId == c.cfClientId &&
-            credentials?.cfClientSecret == c.cfClientSecret
+            credentials?.cfClientSecret == c.cfClientSecret &&
+            credentials?.cfCookieHeader == c.cfCookieHeader
         manualClose = false
         _lastError.value = null
         // Before the probe, login and ticket of this very attempt: a dashboard
@@ -339,7 +341,8 @@ class Connection(
             current.baseUrl == c.baseUrl &&
             current.mode == c.mode &&
             current.cfClientId == c.cfClientId &&
-            current.cfClientSecret == c.cfClientSecret
+            current.cfClientSecret == c.cfClientSecret &&
+            current.cfCookieHeader == c.cfCookieHeader
         if (signedIn && !manualClose && sameDashboard && socket.state.value == SocketState.Open) {
             log("switchProfile (keep socket)")
             applyCloudflareAccess(c)
@@ -513,16 +516,21 @@ class Connection(
         val updated = current.copy(cfClientId = "", cfClientSecret = "")
         store.save(updated)
         if (credentials != null) credentials = updated
-        CloudflareAccessHolder.current = null
+        // An interactive Access cookie (#124) is a separate credential and
+        // stays in force; only the service token was cleared.
+        applyCloudflareAccess(updated)
     }
 
     /**
-     * Sets the service token the shared client adds: only requests to this
-     * dashboard's own origin carry it (iOS binds it to the gateway's origin).
+     * Sets what the shared client adds at the edge: the service-token headers
+     * and/or the interactive Access cookie (#124), only on requests to this
+     * dashboard's own origin (iOS binds them to the gateway's origin).
      */
     private fun applyCloudflareAccess(c: Credentials?) {
         CloudflareAccessHolder.current = c?.let {
-            CloudflareAccessToken.of(it.baseUrl, it.cfClientId, it.cfClientSecret)
+            CloudflareAccessToken.ofAny(
+                it.baseUrl, it.cfClientId, it.cfClientSecret, it.cfCookieHeader,
+            )
         }
     }
 
@@ -1958,6 +1966,29 @@ class Connection(
             store.save(updated)
             rest = null
             configApi = null
+        }
+        // Interactive Access cookie expired (#124): discovery is answered by
+        // the edge again despite the stored cookie, so the cookie is stale.
+        // Clear it and fail as an expired session: the reconnect loop stops
+        // on SessionExpired instead of retrying forever, and a fresh sign-in
+        // reaches the edge browser step again (the saved cookie is gone).
+        // A service token needs no such check — when one is configured it is
+        // what carries the probe past the edge.
+        if (c.cfCookieHeader.isNotBlank() &&
+            CloudflareAccessToken.of(c.baseUrl, c.cfClientId, c.cfClientSecret) == null
+        ) {
+            val decision = try {
+                auth.discovery()
+            } catch (e: AuthError) {
+                null // the ordinary connect below surfaces the real failure
+            }
+            if (decision == DashboardSignInDecision.InteractiveRequired) {
+                val cleared = c.copy(cfCookieHeader = "")
+                credentials = cleared
+                store.save(cleared)
+                applyCloudflareAccess(cleared)
+                throw AuthError.SessionExpired
+            }
         }
         // mode = c.mode ?: Token(loopbackToken() ?: throw NotHermes); loopback scraped fresh each connect
         val mode: AuthMode = c.mode ?: AuthMode.Token(auth.loopbackToken() ?: throw AuthError.NotHermes)
