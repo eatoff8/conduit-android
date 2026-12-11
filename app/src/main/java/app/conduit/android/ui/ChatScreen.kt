@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imeNestedScroll
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -462,7 +463,11 @@ fun ChatScreen(
 
     ConduitBackdrop(drifts = true, glowTint = backdropGlowTint) {
         Box(modifier = Modifier.fillMaxSize()) {
-            Column(modifier = Modifier.fillMaxSize()) {
+            // EXPERIMENT for twbluenaxela/conduit-android#128: imePadding on
+            // the chat root, matching the pattern SignInScreen/BotScreenView/
+            // GroupChatsScreen already use. One variable at a time — remove
+            // if it double-compensates with adjustResize on-device.
+            Column(modifier = Modifier.fillMaxSize().imePadding()) {
                 // 1. ConduitTopBar with ConduitControlCapsule
                 ConduitTopBar(
                     title = tr(shownTitle),
