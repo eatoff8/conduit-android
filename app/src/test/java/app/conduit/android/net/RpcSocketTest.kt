@@ -1,5 +1,6 @@
 package app.conduit.android.net
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -82,8 +83,12 @@ class RpcSocketTest {
         val frameSignal = Channel<String>(Channel.UNLIMITED)
 
         @Volatile var socket: WebSocket? = null
+        private val opened = CompletableDeferred<WebSocket>()
 
         init { fakeServers += this }
+
+        suspend fun awaitSocket(timeoutMs: Long = 5_000): WebSocket =
+            withTimeout(timeoutMs) { opened.await() }
 
         fun closeServerSocket() {
             runCatching { socket?.close(1000, null) }
@@ -91,6 +96,7 @@ class RpcSocketTest {
 
         override fun onOpen(webSocket: WebSocket, response: Response) {
             socket = webSocket
+            opened.complete(webSocket)
             onOpenSend?.let { webSocket.send(it) }
         }
 
@@ -127,7 +133,7 @@ class RpcSocketTest {
         val s = socket(keepaliveIntervalMs, pingTimeoutMs)
         withTimeout(5_000) { s.open(wsUrl()) }
         // The server's onOpen can run after the client's: tests send through its socket.
-        if (listener is FakeServer) withTimeout(5_000) { while (listener.socket == null) delay(10) }
+        if (listener is FakeServer) listener.awaitSocket()
         return s
     }
 
@@ -483,7 +489,7 @@ class RpcSocketTest {
         withTimeout(5_000) { listener.frameSignal.receive() }
 
         // server drops the socket
-        listener.socket!!.close(1000, "bye")
+        listener.awaitSocket().close(1000, "bye")
 
         // pending call fails with IOException-derived exception
         val thrown = try {
@@ -583,7 +589,7 @@ class RpcSocketTest {
         server.enqueue(MockResponse().withWebSocketUpgrade(listenerA))
         val s = socket()
         withTimeout(5_000) { s.open(wsUrl()) }
-        val serverSocketA = listenerA.socket!!
+        val serverSocketA = listenerA.awaitSocket()
 
         s.close()
         assertEquals(SocketState.Closed, s.state.value)
