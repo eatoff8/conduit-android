@@ -302,7 +302,6 @@ class DirectHostPushWatcher(
         val page = parseRingRows(response)
         var dispatched = 0
         var handledChanged: Double? = null
-        var stoppedEarly = false
         for (row in page.rows) {
             if (row.state == "ringing") {
                 val alert = ringAlert(row, profile)
@@ -318,7 +317,6 @@ class DirectHostPushWatcher(
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Throwable) {
-                    stoppedEarly = true
                     break
                 }
                 memory.claim(alert.id)
@@ -327,12 +325,15 @@ class DirectHostPushWatcher(
             }
             handledChanged = maxOf(handledChanged ?: row.changedSeconds, row.changedSeconds)
         }
-        // Advance only past handled rows; a quiet page (no rows handled, nothing
-        // stopped early) takes the host's `now`, the cursor desktop keeps.
-        val settledCursor = handledChanged ?: if (stoppedEarly) null else page.nowSeconds
-        if (settledCursor != null) {
+        // Advance only past handled rows. A quiet page advances nothing: taking
+        // the host's `now` here would skip a row the host kept between reading
+        // its rings and its clock (changed <= now, absent from this answer),
+        // and a settled row changed before `now` would never be offered at all.
+        // A failed dispatch likewise sets neither handledChanged nor a claim
+        // for its row, so the cursor already stops short of it.
+        if (handledChanged != null) {
             val previous = ringCursors[profile]
-            ringCursors[profile] = if (previous == null) settledCursor else maxOf(previous, settledCursor)
+            ringCursors[profile] = if (previous == null) handledChanged else maxOf(previous, handledChanged)
         }
         return PollOutcome.Ok(dispatched)
     }

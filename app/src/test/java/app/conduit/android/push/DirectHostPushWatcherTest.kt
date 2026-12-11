@@ -521,7 +521,9 @@ class DirectHostPushWatcherTest {
             isSignedIn = { true },
             memory = DirectPollMemory(),
             onAlert = { alert ->
-                if (failSecond && alert.id.contains("b2c3d4e5")) throw IOException("handler down")
+                // Full row-2 id as suffix: row 1's id contains "b2c3d4e5" as a
+                // substring, so a substring check would fail row 1 instead.
+                if (failSecond && alert.id.endsWith("b2c3d4e5f6a7b8c9d0e1f2a3")) throw IOException("handler down")
                 announced += alert
             },
         )
@@ -535,6 +537,6 @@ class DirectHostPushWatcherTest {
         assertEquals(1, watcher.pollOnce())
         assertEquals(1800000000.0, feed.afters[1])
         assertEquals(2, announced.size)
-        assertTrue(announced[1].id.contains("b2c3d4e5"))
+        assertTrue(announced[1].id.endsWith("b2c3d4e5f6a7b8c9d0e1f2a3"))
     }
 }
