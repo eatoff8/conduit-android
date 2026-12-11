@@ -501,6 +501,34 @@ class ConnectionTest {
     }
 
     @Test
+    fun `a 4000 refusal that does not name the field is still retried once`() = runBlocking {
+        val listener = FakeServer { frame ->
+            val id = frame["id"] ?: return@FakeServer null
+            val refused = frame["method"]?.jsonPrimitive?.contentOrNull == "prompt.submit" &&
+                frame["params"]?.jsonObject?.get("submission_id") != null
+            if (refused) {
+                // A gateway whose contract lacks submission_id refuses the
+                // extra input without naming the field (twbluenaxela#136).
+                """{"jsonrpc":"2.0","id":$id,"error":{"code":4000,"message":"invalid params"}}"""
+            } else {
+                """{"jsonrpc":"2.0","id":$id,"result":{}}"""
+            }
+        }
+        enqueueWs(listener)
+        val conn = connection()
+        conn.signIn(tokenCreds())
+
+        conn.send("e7d5f071", "hello")
+
+        val submits = listener.jsonFrames.filter {
+            it["method"]?.jsonPrimitive?.contentOrNull == "prompt.submit"
+        }
+        assertEquals(2, submits.size)
+        assertNotNull(submits[0]["params"]!!.jsonObject["submission_id"])
+        assertNull(submits[1]["params"]!!.jsonObject["submission_id"])
+    }
+
+    @Test
     fun `a bare invalid params refusal is not retried`() = runBlocking {
         val listener = FakeServer { frame ->
             val id = frame["id"] ?: return@FakeServer null
