@@ -300,6 +300,15 @@ fun HermesCallsStatus.availability(): HermesCallAvailability = when {
     else -> HermesCallAvailability.Available
 }
 
+/**
+ * Whether "Hermes can call me" may be turned on for this profile: the host
+ * says this profile is paired (a relay pairing exists for it), or this phone
+ * is paired with it over Direct Connection — Android's transport with no
+ * relay, whose pairing is app-local and armed by Settings > Notifications.
+ * iOS has no Direct transport and gates on [HermesCallsStatus.paired] alone.
+ */
+fun HermesCallsStatus.canEnableCalls(directArmed: Boolean): Boolean = paired || directArmed
+
 /** Words the call settings and a ringing call say (iOS `HermesCallCopy`, `HermesCallSettingsFormat`). */
 object HermesCallCopy {
     /** "“Check the server” finished." and the like; [name] is the bot that calls. */

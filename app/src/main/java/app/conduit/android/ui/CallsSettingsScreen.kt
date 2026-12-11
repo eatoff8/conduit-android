@@ -75,6 +75,8 @@ import app.conduit.android.data.InstallationId
 import app.conduit.android.data.tr
 import app.conduit.android.data.trf
 import app.conduit.android.proto.HermesCallCopy
+import app.conduit.android.proto.canEnableCalls
+import app.conduit.android.push.ActivePushTransport
 import app.conduit.android.ui.theme.AccentButtonStyle
 import app.conduit.android.ui.theme.ConduitAccentButton
 import app.conduit.android.ui.theme.ConduitCircleButton
@@ -95,10 +97,27 @@ import kotlinx.coroutines.launch
  * and how calls work.
  */
 @Composable
-fun CallsSettingsScreen(connection: ConduitConnection, onBack: () -> Unit) {
+fun CallsSettingsScreen(
+    connection: ConduitConnection,
+    onBack: () -> Unit,
+    profile: String? = null,
+    onOpenNotifications: () -> Unit = {},
+) {
     val context = LocalContext.current
     val app = context.applicationContext as ConduitApp
-    val profile = remember(connection) { connection.savedCredentials()?.profile ?: "default" }
+    // The profile on screen (the active bot the caller names), so the paired gate
+    // asks for the same profile Settings > Notifications pairs; the signed-in
+    // profile is only the fallback when the caller names none.
+    val requestedProfile = profile
+    val profile = remember(connection, requestedProfile) {
+        requestedProfile?.takeIf { it.isNotBlank() } ?: connection.savedCredentials()?.profile ?: "default"
+    }
+    // Direct Connection pairing (Settings > Notifications) is app-local: it
+    // writes no host pairing file, so the host's paired flag alone would keep
+    // this gate shut after pairing there. Direct-armed opens it alongside.
+    val directEnabled by app.pushClient.directEnabled.collectAsState()
+    val activeTransport by app.pushClient.activeTransportState.collectAsState()
+    val directArmed = directEnabled && activeTransport == ActivePushTransport.DIRECT
     val prefs = remember { HermesCallPrefs(context) }
     val model = remember(profile) {
         CallsSettingsModel(
@@ -182,7 +201,7 @@ fun CallsSettingsScreen(connection: ConduitConnection, onBack: () -> Unit) {
                         label = if (state.testing) tr("Ringing…") else tr("Test a call"),
                         icon = Icons.Rounded.PhoneInTalk,
                         style = AccentButtonStyle.PRIMARY,
-                        enabled = !state.testing && status?.paired == true,
+                        enabled = !state.testing && status?.canEnableCalls(directArmed) == true,
                         onClick = { model.testCall(InstallationId.of(context)) },
                         modifier = Modifier.fillMaxWidth(),
                     )
@@ -210,13 +229,24 @@ fun CallsSettingsScreen(connection: ConduitConnection, onBack: () -> Unit) {
                                 icon = Icons.Rounded.Call,
                                 iconTint = ConduitColors.Voice,
                                 checked = draft.enabled,
-                                enabled = status.paired,
+                                enabled = status.canEnableCalls(directArmed),
                                 onCheckedChange = { on -> model.change { it.copy(enabled = on) } },
                             )
-                            if (!status.paired) {
-                                Box(modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)) {
+                            if (!status.canEnableCalls(directArmed)) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 14.dp, vertical = 6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
                                     SettingsNoticeBanner(
-                                        message = tr("Turn on notifications for this profile first, in Settings under Notifications: Hermes calls you through them."),
+                                        message = tr("Pair this phone with this profile first, in Settings > Notifications. Calls stay off until this profile is paired."),
+                                    )
+                                    ConduitAccentButton(
+                                        label = tr("Open Notifications settings"),
+                                        style = AccentButtonStyle.TONAL,
+                                        onClick = onOpenNotifications,
+                                        modifier = Modifier.fillMaxWidth(),
                                     )
                                 }
                             }

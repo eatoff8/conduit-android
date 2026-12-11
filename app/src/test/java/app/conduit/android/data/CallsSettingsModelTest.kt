@@ -21,23 +21,42 @@ class CallsSettingsModelTest {
 
     private class Fake(var host: HermesCallSettings = HermesCallSettings(enabled = true)) : CallsBackend {
         val saves = mutableListOf<HermesCallSettings>()
+        val profiles = mutableListOf<String>()
         var failStatus = false
         var failSave = false
         var test: HermesTestCallResult? = HermesTestCallResult(HermesTestCallResult.Outcome.Rang, deviceName = "Pixel")
         override suspend fun status(profile: String): HermesCallsStatus {
+            profiles += profile
             if (failStatus) throw IOException("down")
             return HermesCallsStatus(paired = true, settings = host)
         }
         override suspend fun save(settings: HermesCallSettings, profile: String): HermesCallSettings {
+            profiles += profile
             if (failSave) throw IOException("refused")
             saves += settings
             host = settings
             return settings
         }
-        override suspend fun testCall(profile: String): HermesTestCallResult = test ?: throw IOException("down")
+        override suspend fun testCall(profile: String): HermesTestCallResult {
+            profiles += profile
+            return test ?: throw IOException("down")
+        }
     }
 
     private fun TestScope.model(fake: Fake) = CallsSettingsModel(this, fake, "default", debounceMillis = 500)
+
+    @Test
+    fun `the model reads and saves the profile it was given, not the default`() = runTest {
+        val fake = Fake()
+        val m = CallsSettingsModel(this, fake, "conduit-chan", debounceMillis = 500)
+        m.load()
+        advanceUntilIdle()
+        m.change { it.copy(perHour = 3) }
+        advanceUntilIdle()
+        m.testCall("abcd1234")
+        advanceUntilIdle()
+        assertEquals(listOf("conduit-chan", "conduit-chan", "conduit-chan"), fake.profiles)
+    }
 
     @Test
     fun `load shows the host's settings`() = runTest {

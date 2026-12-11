@@ -108,6 +108,18 @@ class HermesCallsTest {
     }
 
     @Test
+    fun `calls can be turned on when the host paired this profile or this phone is Direct-paired`() {
+        val status = HermesCallsStatus(paired = false, settings = HermesCallSettings())
+        // Neither pairing: the gate stays shut (the note points at Notifications).
+        assertFalse(status.canEnableCalls(directArmed = false))
+        // Direct Connection pairing is app-local (no host file), but it is this
+        // phone's pairing with the profile, so it opens the gate too.
+        assertTrue(status.canEnableCalls(directArmed = true))
+        // A relay pairing on the host opens it whatever this phone's transport.
+        assertTrue(status.copy(paired = true).canEnableCalls(directArmed = false))
+    }
+
+    @Test
     fun `gap choices stay inside the bounds and keep the current one`() {
         assertEquals(listOf(60, 120, 300), HermesCallCopy.gapChoices(60..300, 120))
         assertEquals(listOf(60, 90, 120, 300), HermesCallCopy.gapChoices(60..300, 90))
