@@ -6,11 +6,6 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -47,6 +42,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -82,6 +78,7 @@ import app.conduit.android.voice.live.LocalLiveRedirectResult
 import app.conduit.android.voice.VoiceConversationController
 import app.conduit.android.voice.VoiceState
 import app.conduit.android.voice.VoiceStatusCopy
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.map
 import kotlin.math.PI
 import kotlin.math.sin
@@ -447,6 +444,20 @@ private fun LiveVoiceCallScreen(
     val paused = controller.isMicrophonePaused
     val interruptAvailable = controller.interruptAvailable
     val outputMuted = controller.isOutputMuted
+    // The speaker's level is a volatile, not Compose state: sample it while Hermes
+    // speaks so the waveform follows the voice at display rate rather than only
+    // recomposing on unrelated state changes.
+    var speakingLevel by remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(state == VoiceState.Speaking) {
+        if (state == VoiceState.Speaking) {
+            while (true) {
+                speakingLevel = controller.outputLevel
+                delay(33)
+            }
+        } else {
+            speakingLevel = 0f
+        }
+    }
     val statusLabel = when {
         state == VoiceState.Speaking -> tr("Speaking")
         paused -> tr("Microphone paused")
@@ -532,6 +543,7 @@ private fun LiveVoiceCallScreen(
             CallWaveform(
                 state = state,
                 level = if (state == VoiceState.Listening && !paused) controller.level else 0f,
+                outputLevel = speakingLevel,
                 paused = paused,
                 modifier = Modifier.fillMaxWidth().height(80.dp),
             )
@@ -605,23 +617,22 @@ private fun LiveVoiceCallScreen(
 
 /**
  * The call's waveform: vertical rounded bars under a bell envelope (the five
- * bars of `VoiceButton` in Composer.kt, generalized). Listening follows the
- * microphone's level (nothing else has one upstream); Speaking animates a
- * sine phase per bar (true speaker metering needs new plumbing); Thinking,
- * Idle and paused sit low; a failed call draws in the sheet's error red.
+ * bars of `VoiceButton` in Composer.kt, generalized), moving with whoever is
+ * talking: Listening follows the microphone's level, Speaking the speaker's
+ * real PCM peak ([outputLevel], sampled by the live screen); Thinking, Idle
+ * and paused sit low; a failed call draws in the sheet's error red.
  */
 @Composable
-private fun CallWaveform(state: VoiceState, level: Float, paused: Boolean, modifier: Modifier = Modifier) {
+private fun CallWaveform(
+    state: VoiceState,
+    level: Float,
+    outputLevel: Float,
+    paused: Boolean,
+    modifier: Modifier = Modifier,
+) {
     val failed = state is VoiceState.Failed
     val speaking = state == VoiceState.Speaking
     val color = if (failed) Color(0xFFFF453A) else ConduitColors.Accent
-    val transition = rememberInfiniteTransition(label = "call waveform")
-    val phase by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = (2 * PI).toFloat(),
-        animationSpec = infiniteRepeatable(tween(durationMillis = 1500, easing = LinearEasing)),
-        label = "speaking phase",
-    )
     Canvas(modifier = modifier) {
         val bars = 27
         val barWidth = 4.dp.toPx()
@@ -632,7 +643,7 @@ private fun CallWaveform(state: VoiceState, level: Float, paused: Boolean, modif
             val t = (i + 1).toFloat() / (bars + 1f)
             val envelope = sin(PI * t).toFloat()
             val fraction = when {
-                speaking -> envelope * (0.35f + 0.65f * (0.5f + 0.5f * sin((phase + i * 0.6f).toDouble()).toFloat()))
+                speaking -> envelope * (0.08f + 0.92f * outputLevel.coerceIn(0f, 1f))
                 paused || failed -> envelope * 0.15f
                 state == VoiceState.Listening -> envelope * (0.18f + 0.82f * level.coerceIn(0f, 1f))
                 else -> envelope * 0.15f
