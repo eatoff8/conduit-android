@@ -1,5 +1,6 @@
 package app.conduit.android.push
 
+import app.conduit.android.net.DashboardHttpException
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -61,6 +62,15 @@ class PushServiceTest {
         val calls = mutableListOf<DashboardCall>()
         var status: JsonObject = JsonObject(emptyMap())
         var pair: JsonObject = JsonObject(emptyMap())
+        var rotateHandler: (JsonObject) -> JsonObject = { body ->
+            buildJsonObject {
+                put("ok", true)
+                put("kid", (body["kid"] as? JsonPrimitive)?.content ?: "")
+            }
+        }
+        var pairMainHandler: (JsonObject) -> JsonObject = { buildJsonObject { put("ok", true) } }
+        var pairRemoveHandler: (JsonObject) -> JsonObject = { buildJsonObject { put("ok", true) } }
+        var waitingHandler: () -> JsonObject = { JsonObject(emptyMap()) }
         var provision: (JsonObject) -> JsonObject = { body ->
             buildJsonObject {
                 put("ok", true)
@@ -78,17 +88,42 @@ class PushServiceTest {
             calls += DashboardCall(method, path, profile, query, body)
             return when (path) {
                 "/api/plugins/conduit_push/e2e" -> if (method == "GET") status else provision(requireNotNull(body))
+                "/api/plugins/conduit_push/e2e/rotate" -> rotateHandler(requireNotNull(body))
                 "/api/plugins/conduit_push/pair" -> pair
+                "/api/plugins/conduit_push/pair/main" -> pairMainHandler(requireNotNull(body))
+                "/api/plugins/conduit_push/pair/remove" -> pairRemoveHandler(requireNotNull(body))
+                "/api/plugins/conduit_push/waiting" -> waitingHandler()
                 else -> JsonObject(emptyMap())
             }
         }
     }
 
-    private class FakeToken(var value: String = "fcm:token-1") : MessagingToken {
+    private class FakeToken(
+        var value: String = "fcm:token-1",
+        var available: Boolean = true,
+    ) : MessagingToken {
         var deleted = false
+        override fun isAvailable(): Boolean = available
         override suspend fun token(): String = value
         override suspend fun delete() {
             deleted = true
+        }
+    }
+
+    private class FakeUnifiedPush : UnifiedPushController {
+        var distributors: List<UnifiedPushDistributor> = listOf(
+            UnifiedPushDistributor("io.heckel.ntfy", "ntfy"),
+        )
+        val registered = mutableListOf<String>()
+        var unregisteredCount = 0
+
+        override fun availableDistributors(): List<UnifiedPushDistributor> = distributors
+        override fun register(distributorPackage: String): Boolean {
+            registered += distributorPackage
+            return true
+        }
+        override fun unregister() {
+            unregisteredCount += 1
         }
     }
 
@@ -102,6 +137,9 @@ class PushServiceTest {
         dashboard: DashboardRequest,
         tokens: MessagingToken = FakeToken(),
         onPaired: suspend () -> Unit = {},
+        unifiedPush: UnifiedPushController = NoOpUnifiedPushController,
+        onDirectStateChanged: (Boolean) -> Unit = {},
+        onSendLocalTestNotification: () -> Boolean = { true },
     ) = PushService(
         store = store,
         relay = RelayClient(OkHttpClient()),
@@ -111,6 +149,9 @@ class PushServiceTest {
         baseUrl = { "https://dash.test" },
         now = { now },
         onPaired = onPaired,
+        unifiedPush = unifiedPush,
+        onDirectStateChanged = onDirectStateChanged,
+        onSendLocalTestNotification = onSendLocalTestNotification,
     )
 
     private fun str(value: String): JsonPrimitive = JsonPrimitive(value)
@@ -342,14 +383,240 @@ class PushServiceTest {
     }
 
     @Test
-    fun `enable needs a relay to register with`() = runBlocking {
-        val push = service(InMemoryPushStore(), FakeDashboard())
+    fun `enable needs a relay to register with when FCM is explicitly selected`() = runBlocking {
+        val store = InMemoryPushStore().apply {
+            transportPreference = PushTransportPreference.FCM
+        }
+        val push = service(store, FakeDashboard())
         try {
             push.enable()
-            fail("enabling without a relay should be refused")
+            fail("enabling FCM without a relay should be refused")
         } catch (e: PushException) {
             assertTrue(e.message!!.contains("relay's address"))
         }
+    }
+
+    @Test
+    fun `enable and pair succeed via Direct Connection under AUTO with no relay URL and no Firebase`() = runBlocking {
+        val store = InMemoryPushStore()
+        val directStates = mutableListOf<Boolean>()
+        val push = service(
+            store = store,
+            dashboard = FakeDashboard(),
+            tokens = FakeToken(available = false),
+            onDirectStateChanged = { directStates += it },
+        )
+
+        assertFalse(push.isFirebaseAvailable())
+        assertEquals(ActivePushTransport.DIRECT, push.activeTransport())
+
+        push.enableNotifications()
+        assertTrue(push.isRegistered.value)
+        assertTrue(push.directEnabled.value)
+        assertTrue(store.directEnabled)
+        assertEquals(listOf(true), directStates)
+        assertEquals(0, server.requestCount)
+
+        // Lock-screen detail updates persist even without a relay registration.
+        push.setDetail(NotificationDetail.Generic)
+        assertEquals(NotificationDetail.Generic, push.detail.value)
+        assertEquals(NotificationDetail.Generic, store.notificationDetail)
+
+        // Pairing in Direct mode succeeds immediately without requiring a relay URL.
+        push.pair("default")
+        assertTrue(push.directEnabled.value)
+
+        // Disabling turns Direct off cleanly.
+        push.disable()
+        assertFalse(push.isRegistered.value)
+        assertFalse(push.directEnabled.value)
+        assertEquals(false, directStates.last())
+    }
+
+    @Test
+    fun `rotateE2EKey posts to e2e rotate, retires previous key, and records timestamp`() = runBlocking {
+        val store = store()
+        val oldKey = NotificationE2E.KeyRecord(
+            kid = "c".repeat(32),
+            secret = ByteArray(32) { 1 },
+            installationId = installation,
+            gatewayId = "gw-1",
+            dashboardId = null,
+            profile = "work",
+            createdAt = now - 5_000,
+        )
+        store.saveKey(oldKey)
+        val dashboard = FakeDashboard()
+        val push = service(store, dashboard)
+
+        assertTrue(push.rotateE2EKeys("work"))
+
+        val rotateCall = dashboard.calls.first { it.path == "/api/plugins/conduit_push/e2e/rotate" }
+        assertEquals("POST", rotateCall.method)
+        assertEquals(oldKey.kid, rotateCall.body!!["previous_kid"]!!.jsonPrimitive.content)
+        assertEquals(now, store.e2eRotatedAtMs)
+        val records = store.keyRecords()
+        assertEquals(2, records.size)
+        assertEquals(now, records.first { it.kid == oldKey.kid }.retiredAt)
+        val snapshot = push.e2eStatus()
+        assertTrue(snapshot.hasKeys)
+        assertEquals(1, snapshot.activeKeyCount)
+        assertEquals(now, snapshot.lastRotatedAtMs)
+    }
+
+    @Test
+    fun `rotateE2EKey degrades gracefully when older plugin returns 404`() = runBlocking {
+        val store = store()
+        store.saveKey(
+            NotificationE2E.KeyRecord(
+                kid = "d".repeat(32),
+                secret = ByteArray(32) { 2 },
+                installationId = installation,
+                gatewayId = "gw-1",
+                dashboardId = null,
+                profile = "work",
+                createdAt = now - 5_000,
+            ),
+        )
+        val dashboard = FakeDashboard().apply {
+            rotateHandler = { throw DashboardHttpException(404, "Not found") }
+            provision = { throw DashboardHttpException(404, "Not found") }
+        }
+        val push = service(store, dashboard)
+
+        assertFalse(push.rotateE2EKey("work"))
+        assertNull(store.e2eRotatedAtMs)
+    }
+
+    @Test
+    fun `setMainGateway, removePairing, and fetchWaiting call plugin routes and degrade on 404`() = runBlocking {
+        server.enqueue(MockResponse().setResponseCode(204))
+        val store = store()
+        store.saveKey(
+            NotificationE2E.KeyRecord(
+                kid = "e".repeat(32),
+                secret = ByteArray(32) { 3 },
+                installationId = installation,
+                gatewayId = "gw-1",
+                dashboardId = null,
+                profile = "work",
+                createdAt = now - 1_000,
+            ),
+        )
+        val dashboard = FakeDashboard().apply {
+            status = statusFor(devices = listOf(device(installation, "Pixel Test", false), device("other", "iPhone", true)))
+            waitingHandler = {
+                obj(
+                    "waiting" to JsonArray(listOf(obj("id" to str("w1"), "kind" to str("approval")))),
+                    "questions" to JsonArray(listOf(obj("id" to str("q1"), "status" to str("open")))),
+                )
+            }
+        }
+        val push = service(store, dashboard)
+        push.status("work")
+
+        assertEquals(2, push.pairedGatewaysSnapshot().size)
+        assertTrue(push.setMainGateway("work", "gw-$installation", installation))
+        assertTrue(store.isMainGateway)
+        assertTrue(push.pairedGatewaysSnapshot().first { it.gatewayId == "gw-$installation" }.isMain)
+
+        val waiting = push.fetchWaiting("work")
+        assertTrue(waiting.supported)
+        assertEquals(1, waiting.waitingCount)
+        assertEquals(1, waiting.questionsCount)
+
+        assertTrue(push.removeGatewayPairing("work", "gw-1", installation))
+        assertTrue(store.keyRecords().none { it.gatewayId == "gw-1" })
+        val deleteGwReq = server.takeRequest()
+        assertEquals("DELETE", deleteGwReq.method)
+        assertEquals("/v1/installations/inst-1/gateways/gw-1", deleteGwReq.path)
+
+        // Older host 404 degrades gracefully without throwing.
+        dashboard.pairMainHandler = { throw DashboardHttpException(404, "Not found") }
+        dashboard.pairRemoveHandler = { throw DashboardHttpException(404, "Not found") }
+        dashboard.waitingHandler = { throw DashboardHttpException(404, "Not found") }
+        assertFalse(push.setMainGateway("work", "gw-other"))
+        assertFalse(push.removePairing("work", "gw-other"))
+        val unsupportedWaiting = push.fetchWaiting("work")
+        assertFalse(unsupportedWaiting.supported)
+        assertEquals(0, unsupportedWaiting.waitingCount)
+    }
+
+    @Test
+    fun `UnifiedPush distributor selection and endpoint callback register with relay`() = runBlocking {
+        server.enqueue(
+            MockResponse().setResponseCode(201)
+                .setBody("""{"installation":{"id":"inst-up"},"credential":"inst-up.secret"}"""),
+        )
+        val store = InMemoryPushStore().apply {
+            relayUrl = relayUrl()
+            transportPreference = PushTransportPreference.UNIFIED_PUSH
+        }
+        val up = FakeUnifiedPush()
+        var testNotifCalled = false
+        val push = service(
+            store = store,
+            dashboard = FakeDashboard(),
+            tokens = FakeToken(available = false),
+            unifiedPush = up,
+            onSendLocalTestNotification = {
+                testNotifCalled = true
+                true
+            },
+        )
+
+        assertEquals(1, push.availableUnifiedPushDistributors().size)
+        assertTrue(push.selectUnifiedPushDistributor("io.heckel.ntfy"))
+        assertEquals(listOf("io.heckel.ntfy"), up.registered)
+        assertEquals(ActivePushTransport.UNIFIED_PUSH, push.activeTransport())
+
+        push.onUnifiedPushEndpoint("https://ntfy.sh/up-topic-1")
+        val req = server.takeRequest()
+        assertEquals("/v1/installations", req.path)
+        val reqBody = Json.parseToJsonElement(req.body.readUtf8()).jsonObject
+        assertEquals("unifiedpush", reqBody["platform"]!!.jsonPrimitive.content)
+        assertEquals("https://ntfy.sh/up-topic-1", reqBody["endpoint"]!!.jsonPrimitive.content)
+        assertEquals("inst-up", store.registration?.installationId)
+
+        assertTrue(push.sendLocalTestNotification())
+        assertTrue(testNotifCalled)
+
+        // Background FCM token refresh must NOT overwrite an active UnifiedPush registration.
+        push.tokenRefreshed("fcm:stray-token")
+        assertEquals(1, server.requestCount)
+        assertEquals("https://ntfy.sh/up-topic-1", store.registration?.deviceToken)
+
+        // Clearing distributor also clears unifiedPushToken so exported receiver fails closed.
+        store.unifiedPushToken = "tok-123"
+        assertTrue(push.selectUnifiedPushDistributor(null))
+        assertNull(store.unifiedPushToken)
+        assertNull(store.unifiedPushDistributor)
+    }
+
+    @Test
+    fun `AUTO with UnifiedPush endpoint marks registered and disarms Direct cleanly`() = runBlocking {
+        val store = InMemoryPushStore().apply {
+            transportPreference = PushTransportPreference.AUTO
+            unifiedPushDistributor = "io.heckel.ntfy"
+            unifiedPushEndpoint = "https://ntfy.sh/up-auto"
+            directEnabled = true
+        }
+        val directEvents = mutableListOf<Boolean>()
+        val push = service(
+            store = store,
+            dashboard = FakeDashboard(),
+            tokens = FakeToken(available = false),
+            unifiedPush = FakeUnifiedPush(),
+            onDirectStateChanged = { directEvents += it },
+        )
+
+        assertEquals(ActivePushTransport.UNIFIED_PUSH, push.activeTransport())
+        assertTrue(push.isRegistered.value)
+
+        push.enable()
+        assertFalse(store.directEnabled)
+        assertEquals(listOf(false), directEvents)
+        assertTrue(push.isRegistered.value)
     }
 
     @Test

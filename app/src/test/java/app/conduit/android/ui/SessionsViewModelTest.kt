@@ -4,15 +4,18 @@ import app.conduit.android.data.Credentials
 import app.conduit.android.data.InMemoryCredentialStore
 import app.conduit.android.data.SessionManagement
 import app.conduit.android.data.SessionsFilter
+import app.conduit.android.net.AuthError
 import app.conduit.android.net.AuthMode
 import app.conduit.android.net.DashboardHttpException
 import app.conduit.android.net.RpcSocketClosedException
 import app.conduit.android.net.SocketState
+import app.conduit.android.proto.BotProfile
 import app.conduit.android.proto.Parse
 import app.conduit.android.proto.SessionSummary
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
@@ -481,5 +484,169 @@ class SessionsViewModelTest {
         )
         assertTrue(vm.state.value.sessions.any { it.id == gone.id })
         assertFalse(vm.state.value.loading)
+    }
+
+    // --- Issue #1, #2, #7: stable profile order, rapid-switch throttling & 429 recovery, default bot name ---
+
+    private class SwitchTrackingConnection(
+        private val delegate: FakeConnection,
+    ) : ConduitConnection by delegate {
+        val switchedProfiles = mutableListOf<String>()
+        var switchError: Throwable? = null
+        var profilesCalls = 0
+
+        override suspend fun switchProfile(c: Credentials) {
+            switchedProfiles += c.profile
+            switchError?.let { throw it }
+            delegate.signIn(c)
+        }
+
+        override suspend fun profiles(): List<String> {
+            profilesCalls++
+            return delegate.profiles()
+        }
+    }
+
+    @Test
+    fun `profile order stays stable even when server returns active profile first`() = runTest {
+        val base = connection().apply {
+            profilesResult = listOf("zeta", "default", "alpha")
+        }
+        val conn = SwitchTrackingConnection(base)
+        val vm = SessionsViewModel(conn, store)
+        advanceUntilIdle()
+
+        assertEquals(listOf("default", "alpha", "zeta"), vm.state.value.profiles)
+
+        // Simulate gateway returning active profile ("zeta") first on refresh.
+        base.profilesResult = listOf("zeta", "alpha", "default")
+        vm.switchProfile("zeta")
+        advanceUntilIdle()
+        vm.refresh()
+        advanceUntilIdle()
+
+        assertEquals("zeta", vm.state.value.currentProfile)
+        assertEquals(listOf("default", "alpha", "zeta"), vm.state.value.profiles)
+    }
+
+    @Test
+    fun `orderProfilesForStrip preserves custom order and keeps default first`() {
+        assertEquals(
+            listOf("default", "alpha", "photon", "zeta"),
+            orderProfilesForStrip(listOf("zeta", "photon", "default", "alpha")),
+        )
+        assertEquals(
+            listOf("zeta", "default", "alpha"),
+            orderProfilesForStrip(
+                profiles = listOf("alpha", "default", "zeta"),
+                customOrder = listOf("zeta", "default"),
+            ),
+        )
+    }
+
+    @Test
+    fun `rapid profile switches coalesce to the last target without flooding requests`() = runTest {
+        val base = connection().apply {
+            profilesResult = listOf("default", "alpha", "beta", "gamma")
+        }
+        val conn = SwitchTrackingConnection(base)
+        val vm = SessionsViewModel(conn, store)
+        advanceUntilIdle()
+        val sessionsBefore = base.sessionsCalls
+        val profilesBefore = conn.profilesCalls
+
+        // Tap three profiles rapidly within the debounce window.
+        vm.switchProfile("alpha")
+        advanceTimeBy(40)
+        vm.switchProfile("beta")
+        advanceTimeBy(40)
+        vm.switchProfile("gamma")
+        advanceUntilIdle()
+
+        // Only the final target ("gamma") should have triggered a switch and reload.
+        assertEquals(listOf("gamma"), conn.switchedProfiles)
+        assertEquals(sessionsBefore + 1, base.sessionsCalls)
+        assertEquals(profilesBefore, conn.profilesCalls)
+        assertEquals("gamma", vm.state.value.currentProfile)
+        assertEquals("gamma", store.load()?.profile)
+    }
+
+    @Test
+    fun `switching back to a recently loaded profile reuses the fresh snapshot without re-fetching`() = runTest {
+        var clock = 1_000L
+        val base = connection().apply {
+            profilesResult = listOf("default", "alpha")
+        }
+        val conn = SwitchTrackingConnection(base)
+        val vm = SessionsViewModel(conn, store, nowMs = { clock })
+        advanceUntilIdle()
+        assertEquals(1, base.sessionsCalls)
+
+        clock += 500L
+        vm.switchProfile("alpha")
+        advanceUntilIdle()
+        assertEquals(2, base.sessionsCalls)
+
+        // Switching back to "default" within PROFILE_CACHE_FRESH_MS skips redundant session reads.
+        clock += 500L
+        vm.switchProfile("default")
+        advanceUntilIdle()
+        assertEquals(2, base.sessionsCalls)
+        assertEquals("default", vm.state.value.currentProfile)
+
+        // Once the cache expires, switching triggers a fresh read again.
+        clock += SessionsViewModel.PROFILE_CACHE_FRESH_MS + 100L
+        vm.switchProfile("alpha")
+        advanceUntilIdle()
+        assertEquals(3, base.sessionsCalls)
+    }
+
+    @Test
+    fun `rate limited profile switch rolls back cleanly and recovers on next switch`() = runTest {
+        val base = connection().apply {
+            profilesResult = listOf("default", "alpha")
+        }
+        val conn = SwitchTrackingConnection(base).apply {
+            switchError = AuthError.RateLimited
+        }
+        val vm = SessionsViewModel(conn, store)
+        advanceUntilIdle()
+
+        vm.switchProfile("alpha")
+        advanceUntilIdle()
+
+        assertEquals("default", vm.state.value.currentProfile)
+        assertEquals("default", store.load()?.profile)
+        assertNotNull(vm.state.value.error)
+
+        // Once rate limit clears, switching works again without permanent lockout.
+        conn.switchError = null
+        vm.switchProfile("alpha")
+        advanceUntilIdle()
+
+        assertEquals("alpha", vm.state.value.currentProfile)
+        assertEquals("alpha", store.load()?.profile)
+        assertNull(vm.state.value.error)
+    }
+
+    @Test
+    fun `profileDisplayName resolves custom default bot name and falls back to Hermes`() {
+        val photonByDisplayName = mapOf(
+            "default" to BotProfile(name = "default", displayName = "photon", isDefault = true),
+        )
+        assertEquals("photon", profileDisplayName("default", photonByDisplayName))
+        assertEquals("photon", profileDisplayName("", photonByDisplayName))
+
+        val photonByBotTitle = mapOf(
+            "default" to BotProfile(name = "default", botTitle = "photon", displayName = "default", isDefault = true),
+        )
+        assertEquals("photon", profileDisplayName("default", photonByBotTitle))
+
+        val unnamedDefault = mapOf(
+            "default" to BotProfile(name = "default", displayName = "default", isDefault = true),
+        )
+        assertEquals("Hermes", profileDisplayName("default", unnamedDefault))
+        assertEquals("Hermes", profileDisplayName("default"))
+        assertEquals("Alice", profileDisplayName("alice", unnamedDefault))
     }
 }

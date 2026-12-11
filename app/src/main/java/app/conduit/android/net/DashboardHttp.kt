@@ -36,7 +36,11 @@ class DashboardResponseTooLargeException : IOException("response too large")
  * maps it to the words iOS shows under a failed dashboard request
  * (`DashboardTicketBridge.describe`, `Conduit/Services/DashboardTicketBridge.swift:561`).
  */
-class DashboardHttpException(val status: Int, val detail: String) : IOException(detail) {
+class DashboardHttpException(
+    val status: Int,
+    val detail: String,
+    val retryAfterSeconds: Long? = null,
+) : IOException(detail) {
 
     val userMessage: String
         get() {
@@ -55,7 +59,12 @@ class DashboardHttpException(val status: Int, val detail: String) : IOException(
                 status == 409 ->
                     tr("Hermes is busy right now. Wait a moment, then try again.")
                 status == 429 ->
-                    if (meaningful) trimmed else tr("Hermes is busy right now. Wait a moment, then try again.")
+                    when {
+                        meaningful -> trimmed
+                        retryAfterSeconds != null && retryAfterSeconds > 0 ->
+                            trf("Hermes is busy right now. Try again in %d seconds.", retryAfterSeconds)
+                        else -> tr("Hermes is busy right now. Wait a moment, then try again.")
+                    }
                 status == 502 ->
                     tr("The Hermes dashboard isn't reachable (HTTP 502). Check that it is running.")
                 status in 500..599 ->
@@ -91,6 +100,7 @@ class DashboardHttp(
     baseUrl: String,
     private val mode: AuthMode?,
     client: OkHttpClient,
+    private val delayMs: suspend (Long) -> Unit = { kotlinx.coroutines.delay(it) },
 ) {
     private val base: String = DashboardUrl.normalize(baseUrl)
 
@@ -126,7 +136,7 @@ class DashboardHttp(
         query: List<Pair<String, String>> = emptyList(),
         body: JsonObject? = null,
         maxResponseBytes: Int = MAX_RESPONSE_BYTES,
-    ): JsonObject = send(method, path, query, body, maxResponseBytes, retryOn401 = true)
+    ): JsonObject = send(method, path, query, body, maxResponseBytes, retryOn401 = true, retryOn429 = true)
 
     private suspend fun send(
         method: String,
@@ -135,6 +145,7 @@ class DashboardHttp(
         body: JsonObject?,
         maxResponseBytes: Int,
         retryOn401: Boolean,
+        retryOn429: Boolean,
     ): JsonObject = withContext(Dispatchers.IO) {
         var url = DashboardUrl.endpoint(base, path)
         if (query.isNotEmpty()) {
@@ -153,11 +164,12 @@ class DashboardHttp(
         }
         val sentCookies = if (mode is AuthMode.Password) cookies else emptyList()
         header?.let { (name, value) -> builder.header(name, value) }
-        when (method.uppercase()) {
+        val normalizedMethod = method.uppercase()
+        when (normalizedMethod) {
             "GET" -> builder.get()
             "DELETE" -> builder.delete()
             else -> builder.method(
-                method.uppercase(),
+                normalizedMethod,
                 (body?.toString() ?: "").toRequestBody(JSON_MEDIA_TYPE),
             )
         }
@@ -166,21 +178,52 @@ class DashboardHttp(
         } catch (e: IOException) {
             throw DashboardHttpException(0, e.message ?: "")
         }
-        val retry = response.use {
+        var retryAuth = false
+        var retryRateLimitDelayMs: Long? = null
+        response.use {
             val text = readBody(it, maxResponseBytes)
+            val retryAfterSeconds = if (it.code == 429) parseRetryAfterSeconds(it.header("Retry-After")) else null
             if (it.code == 401 && retryOn401 && mode is AuthMode.Password) {
-                true
+                retryAuth = true
+            } else if (
+                it.code == 429 &&
+                retryOn429 &&
+                normalizedMethod == "GET" &&
+                (retryAfterSeconds == null || retryAfterSeconds <= MAX_AUTO_RETRY_AFTER_SECONDS)
+            ) {
+                retryRateLimitDelayMs = (retryAfterSeconds ?: DEFAULT_RATE_LIMIT_RETRY_SECONDS)
+                    .coerceIn(0L, MAX_AUTO_RETRY_AFTER_SECONDS) * 1000L
             } else if (!it.isSuccessful) {
-                throw DashboardHttpException(it.code, detailOf(text, it))
+                throw DashboardHttpException(it.code, detailOf(text, it), retryAfterSeconds = retryAfterSeconds)
             } else {
                 return@withContext parseObject(text)
             }
         }
-        if (retry) {
+        if (retryAuth) {
             authMutex.withLock {
                 if (cookies == sentCookies) cookies = emptyList()
             }
-            return@withContext send(method, path, query, body, maxResponseBytes, retryOn401 = false)
+            return@withContext send(
+                method,
+                path,
+                query,
+                body,
+                maxResponseBytes,
+                retryOn401 = false,
+                retryOn429 = retryOn429,
+            )
+        }
+        retryRateLimitDelayMs?.let { waitMs ->
+            if (waitMs > 0L) delayMs(waitMs)
+            return@withContext send(
+                method,
+                path,
+                query,
+                body,
+                maxResponseBytes,
+                retryOn401 = retryOn401,
+                retryOn429 = false,
+            )
         }
         JsonObject(emptyMap())
     }
@@ -339,5 +382,16 @@ class DashboardHttp(
 
         /** The largest JSON answer a route is read up to: iOS `DataURLLimits.maxJSONResponseBytes` (24 MB). */
         const val MAX_RESPONSE_BYTES = 24 * 1024 * 1024
+
+        /** Maximum Retry-After (seconds) automatically waited for a single idempotent GET retry on HTTP 429. */
+        const val MAX_AUTO_RETRY_AFTER_SECONDS = 3L
+        private const val DEFAULT_RATE_LIMIT_RETRY_SECONDS = 1L
+
+        /** Parses an HTTP `Retry-After` delta-seconds header, returning null when absent or non-numeric. */
+        internal fun parseRetryAfterSeconds(header: String?): Long? {
+            val trimmed = header?.trim().orEmpty()
+            if (trimmed.isEmpty()) return null
+            return trimmed.toLongOrNull()?.coerceAtLeast(0L)
+        }
     }
 }

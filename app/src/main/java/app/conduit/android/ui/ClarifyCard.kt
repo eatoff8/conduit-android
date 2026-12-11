@@ -64,9 +64,6 @@ import app.conduit.android.ui.theme.ConduitColors
 // confirm step, Skip / Skip all, and an expired question that keeps what was
 // asked.
 
-/** iOS's destructive red. */
-private val ErrorRed = Color(0xFFFF453A)
-
 /** The card's status caption (iOS `ClarifyCard.statusTitle`). */
 fun clarifyStatusTitle(status: ClarifyStatus): String = when (status) {
     ClarifyStatus.Pending -> tr("NEEDS YOUR INPUT")
@@ -79,7 +76,7 @@ fun clarifyStatusTitle(status: ClarifyStatus): String = when (status) {
 private fun clarifyStatusColor(status: ClarifyStatus): Color = when (status) {
     ClarifyStatus.Pending, ClarifyStatus.Submitting -> ConduitColors.Attention
     ClarifyStatus.Answered -> ConduitColors.Success
-    ClarifyStatus.Error -> ErrorRed
+    ClarifyStatus.Error -> ConduitColors.Destructive
     ClarifyStatus.Expired -> ConduitColors.TextSecondary
 }
 
@@ -252,10 +249,10 @@ fun ClarifyCard(
                     Icon(
                         Icons.Filled.Error,
                         contentDescription = null,
-                        tint = ErrorRed,
+                        tint = ConduitColors.Destructive,
                         modifier = Modifier.size(14.dp),
                     )
-                    Text(text = error, color = ErrorRed, style = MaterialTheme.typography.bodySmall)
+                    Text(text = error, color = ConduitColors.Destructive, style = MaterialTheme.typography.bodySmall)
                 }
             }
         }
@@ -434,10 +431,10 @@ private fun ClarifyQuestionRow(
                         Icon(
                             Icons.Filled.Error,
                             contentDescription = null,
-                            tint = ErrorRed,
+                            tint = ConduitColors.Destructive,
                             modifier = Modifier.size(14.dp),
                         )
-                        Text(text = error, color = ErrorRed, style = MaterialTheme.typography.bodySmall)
+                        Text(text = error, color = ConduitColors.Destructive, style = MaterialTheme.typography.bodySmall)
                     }
                 }
             }
@@ -457,7 +454,7 @@ private fun ClarifyQuestionStatusIcon(question: ClarifyQuestion) {
         question.status == ClarifyStatus.Error -> Icon(
             Icons.Filled.Error,
             contentDescription = null,
-            tint = ErrorRed,
+            tint = ConduitColors.Destructive,
             modifier = Modifier.size(14.dp),
         )
         question.status == ClarifyStatus.Expired -> Icon(

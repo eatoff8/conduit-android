@@ -3,17 +3,15 @@ package app.conduit.android.ui.render
 import java.util.Locale
 
 /**
- * Splits a Markdown document into renderable segments: plain text, math,
- * Mermaid diagrams, inline HTML pages and ::preview cards.
+ * Splits a Markdown document into renderable segments: plain Markdown text,
+ * math, Mermaid diagrams, standalone HTML pages and `::preview` cards.
  *
  * Line-oriented and O(n) so a 2 000-line code block or a 200-row table
  * splits in well under 200 ms. Malformed/unterminated constructs are left
  * as plain text rather than producing a partial segment.
  */
 object MarkdownSplitter {
-    fun split(input: String): List<MarkdownSegment> {
-        return splitMarkdown(input)
-    }
+    fun split(input: String): List<MarkdownSegment> = splitMarkdown(input)
 }
 
 /** Top-level entry point used by tests and callers. */
@@ -30,7 +28,7 @@ private fun splitMarkdownImpl(input: String): List<MarkdownSegment> {
     val textBuf = StringBuilder()
 
     fun flushText() {
-        if (textBuf.length > 0) {
+        if (textBuf.isNotEmpty()) {
             out.add(TextSegment(textBuf.toString()))
             textBuf.setLength(0)
         }
@@ -41,35 +39,45 @@ private fun splitMarkdownImpl(input: String): List<MarkdownSegment> {
     while (i < n) {
         val line = lines[i]
 
-        // Fenced code block
-        val fence = fenceMarker(line)
-        if (fence != null) {
-            // find closing fence
+        // Fenced code block (``` or ~~~, 3+ markers)
+        val openFence = parseFenceOpen(line)
+        if (openFence != null) {
             var j = i + 1
             var closed = false
             while (j < n) {
-                if (fenceMarker(lines[j]) == fence) { closed = true; break }
+                if (isMatchingFenceClose(lines[j], openFence)) {
+                    closed = true
+                    break
+                }
                 j++
             }
             if (!closed) {
-                // Malformed: treat the rest as plain text.
+                // Unterminated fence: leave as text so the Markdown block parser
+                // can render streaming code blocks cleanly without creating partial
+                // Mermaid or Math WebViews.
                 for (k in i until n) {
-                    if (textBuf.length > 0) textBuf.append('\n')
+                    if (textBuf.isNotEmpty()) textBuf.append('\n')
                     textBuf.append(lines[k])
                 }
                 i = n
                 continue
             }
-            val lang = fenceLanguage(line).lowercase(Locale.US)
+            val lang = openFence.language.lowercase(Locale.US)
             val code = lines.subList(i + 1, j).joinToString("\n")
-            if (lang == "mermaid") {
-                flushText()
-                out.add(MermaidSegment(code))
-            } else {
-                // keep the whole fenced block as text
-                for (k in i..j) {
-                    if (textBuf.length > 0) textBuf.append('\n')
-                    textBuf.append(lines[k])
+            when (lang) {
+                "mermaid" -> {
+                    flushText()
+                    out.add(MermaidSegment(code))
+                }
+                "math", "latex", "katex" -> {
+                    flushText()
+                    out.add(MathSegment(code.trim(), display = true))
+                }
+                else -> {
+                    for (k in i..j) {
+                        if (textBuf.isNotEmpty()) textBuf.append('\n')
+                        textBuf.append(lines[k])
+                    }
                 }
             }
             i = j + 1
@@ -87,33 +95,39 @@ private fun splitMarkdownImpl(input: String): List<MarkdownSegment> {
 
         // Block math $$ ... $$
         if (line.trim().startsWith("$$")) {
-            // single-line $$...$$
             val trimmed = line.trim()
             if (trimmed.length > 4 && trimmed.endsWith("$$") && trimmed.indexOf("$$", 2) > 2) {
                 val latex = trimmed.substring(2, trimmed.length - 2).trim()
                 flushText()
-                out.add(MathSegment(latex, true))
+                out.add(MathSegment(latex, display = true))
                 i++
                 continue
             }
-            // multi-line
             var j = i + 1
             var closed2 = false
             while (j < n) {
-                if (lines[j].trim() == "$$" || lines[j].trim().endsWith("$$")) { closed2 = true; break }
+                val closeTrimmed = lines[j].trim()
+                if (closeTrimmed == "$$" || closeTrimmed.endsWith("$$")) {
+                    closed2 = true
+                    break
+                }
                 j++
             }
             if (!closed2) {
-                // malformed: treat as plain text (append line and continue)
-                if (textBuf.length > 0) textBuf.append('\n')
+                if (textBuf.isNotEmpty()) textBuf.append('\n')
                 textBuf.append(line)
                 i++
                 continue
             }
-            val latex = lines.subList(i + 1, j).joinToString("\n").trim()
-            // also handle trailing $$ on closing line
+            val bodyLines = mutableListOf<String>()
+            val openRest = trimmed.removePrefix("$$").trim()
+            if (openRest.isNotEmpty()) bodyLines.add(openRest)
+            if (j > i + 1) bodyLines.addAll(lines.subList(i + 1, j))
+            val closeRest = lines[j].trim().removeSuffix("$$").trim()
+            if (closeRest.isNotEmpty()) bodyLines.add(closeRest)
+            val latex = bodyLines.joinToString("\n").trim()
             flushText()
-            out.add(MathSegment(latex, true))
+            out.add(MathSegment(latex, display = true))
             i = j + 1
             continue
         }
@@ -124,54 +138,60 @@ private fun splitMarkdownImpl(input: String): List<MarkdownSegment> {
             if (trimmed.endsWith("\\]") && trimmed.length > 4) {
                 val latex = trimmed.substring(2, trimmed.length - 2).trim()
                 flushText()
-                out.add(MathSegment(latex, true))
+                out.add(MathSegment(latex, display = true))
                 i++
                 continue
             }
             var j = i + 1
             var closed2 = false
             while (j < n) {
-                if (lines[j].trim().endsWith("\\]")) { closed2 = true; break }
+                if (lines[j].trim().endsWith("\\]")) {
+                    closed2 = true
+                    break
+                }
                 j++
             }
             if (!closed2) {
-                if (textBuf.length > 0) textBuf.append('\n')
+                if (textBuf.isNotEmpty()) textBuf.append('\n')
                 textBuf.append(line)
                 i++
                 continue
             }
-            val latex = (listOf(line.trim().removePrefix("\\[")) + lines.subList(i + 1, j)).joinToString("\n")
-                .trim().removeSuffix("\\]").trim()
+            val bodyLines = mutableListOf<String>()
+            val openRest = trimmed.removePrefix("\\[").trim()
+            if (openRest.isNotEmpty()) bodyLines.add(openRest)
+            if (j > i + 1) bodyLines.addAll(lines.subList(i + 1, j))
+            val closeRest = lines[j].trim().removeSuffix("\\]").trim()
+            if (closeRest.isNotEmpty()) bodyLines.add(closeRest)
+            val latex = bodyLines.joinToString("\n").trim()
             flushText()
-            out.add(MathSegment(latex, true))
+            out.add(MathSegment(latex, display = true))
             i = j + 1
             continue
         }
 
-        // HTML page start (ReplyHTML-style): line starts with a page tag
-        if (startsHtmlPage(line)) {
+        // Standalone HTML page / rich visual widget (e.g. <!doctype html>, <html>, <svg>, <canvas>)
+        // Never trigger on inline prose HTML like <u>, <b>, <i>, <p>, <ul>, <ol>, <br>, <details>.
+        val htmlSpan = tryCollectHtmlPage(lines, i)
+        if (htmlSpan != null) {
             flushText()
-            // collect until tag balance closes
-            val span = collectHtmlPage(lines, i)
-            val html = lines.subList(i, span).joinToString("\n").trim()
+            val html = lines.subList(i, htmlSpan).joinToString("\n").trim()
             out.add(HtmlSegment(html))
-            i = span
+            i = htmlSpan
             continue
         }
 
-        // Inline splitting for math on this line
+        // Inline math splitting on this line (currency-safe)
         val inlineParts = splitInlineMath(line)
         if (inlineParts.size == 1 && inlineParts[0] is TextSegment && inlineParts[0].raw == line) {
-            // no math; append line
-            if (textBuf.length > 0) textBuf.append('\n')
+            if (textBuf.isNotEmpty()) textBuf.append('\n')
             textBuf.append(line)
         } else {
             flushText()
             for (p in inlineParts) {
                 when (p) {
                     is TextSegment -> {
-                        // merge consecutive text? keep separate; but for simplicity append to buf
-                        if (textBuf.length > 0 && !textBuf.endsWith("\n")) textBuf.append('\n')
+                        if (textBuf.isNotEmpty() && !textBuf.endsWith("\n")) textBuf.append('\n')
                         textBuf.append(p.text)
                     }
                     else -> {
@@ -180,57 +200,67 @@ private fun splitMarkdownImpl(input: String): List<MarkdownSegment> {
                     }
                 }
             }
-            // After inline math, if textBuf has content, flush to avoid merging with next line oddly.
-            // Keep textBuf for following plain lines.
         }
         i++
     }
 
     flushText()
 
-    // Inline math may have left text in buf; ensure no empty segments
     val result = out.filter { seg ->
         when (seg) {
             is TextSegment -> seg.text.isNotBlank() || out.size == 1
             else -> true
         }
     }
-    // If everything filtered out, keep original as text
     return if (result.isEmpty()) listOf(TextSegment(input)) else result
 }
 
-private fun fenceMarker(line: String): String? {
+private data class FenceOpen(val char: Char, val length: Int, val language: String)
+
+private fun parseFenceOpen(line: String): FenceOpen? {
     val t = line.trimStart()
-    return when {
-        t.startsWith("```") -> "```"
-        t.startsWith("~~~") -> "~~~"
-        else -> null
-    }
+    if (t.length < 3) return null
+    val ch = t[0]
+    if (ch != '`' && ch != '~') return null
+    var len = 0
+    while (len < t.length && t[len] == ch) len++
+    if (len < 3) return null
+    val rest = t.substring(len).trim()
+    // Backtick info strings cannot contain backticks (that's an inline code span).
+    if (ch == '`' && rest.contains('`')) return null
+    val lang = rest.takeWhile { !it.isWhitespace() }
+    return FenceOpen(ch, len, lang)
 }
 
-private fun fenceLanguage(line: String): String {
+private fun isMatchingFenceClose(line: String, open: FenceOpen): Boolean {
     val t = line.trimStart()
-    val marker = if (t.startsWith("```")) "```" else "~~~"
-    return t.removePrefix(marker).trim().split(Regex("\\s+")).firstOrNull() ?: ""
+    if (t.length < open.length || t[0] != open.char) return false
+    var len = 0
+    while (len < t.length && t[len] == open.char) len++
+    if (len < open.length) return false
+    return t.substring(len).isBlank()
 }
+
+private val PREVIEW_LINE_REGEX = Regex("""^::preview\{(.*)\}\s*$""")
+private val PREVIEW_FILE_REGEX = Regex("""file\s*=\s*(?:"([^"]*)"|'([^']*)')""")
+private val PREVIEW_HTML_REGEX = Regex("""html\s*=\s*(?:"([^"]*)"|'([^']*)')""")
+private val PREVIEW_PATH_REGEX = Regex("""path\s*=\s*(?:"([^"]*)"|'([^']*)')""")
 
 private fun parsePreview(line: String): PreviewSegment? {
     // ::preview{file="..."} or ::preview{html="..."}; attributes are
     // key="value" or key='value' (iOS TranscriptDirectives.swift:37-39).
-    val regex = Regex("""^::preview\{(.*)\}\s*$""")
-    val m = regex.find(line) ?: return null
+    val m = PREVIEW_LINE_REGEX.find(line) ?: return null
     val attrs = m.groupValues[1]
     var path: String? = null
     var html: String? = null
-    Regex("""file\s*=\s*(?:"([^"]*)"|'([^']*)')""").find(attrs)?.let { match ->
+    PREVIEW_FILE_REGEX.find(attrs)?.let { match ->
         path = (match.groupValues[2].ifEmpty { match.groupValues[1] }).trim()
     }
-    Regex("""html\s*=\s*(?:"([^"]*)"|'([^']*)')""").find(attrs)?.let { match ->
+    PREVIEW_HTML_REGEX.find(attrs)?.let { match ->
         html = (match.groupValues[2].ifEmpty { match.groupValues[1] }).trim()
     }
     if (path == null && html == null) {
-        // maybe path=...
-        Regex("""path\s*=\s*(?:"([^"]*)"|'([^']*)')""").find(attrs)?.let { match ->
+        PREVIEW_PATH_REGEX.find(attrs)?.let { match ->
             path = (match.groupValues[2].ifEmpty { match.groupValues[1] }).trim()
         }
     }
@@ -238,105 +268,230 @@ private fun parsePreview(line: String): PreviewSegment? {
     return PreviewSegment(path = path, html = html)
 }
 
-private val pageTags = setOf(
-    "html","head","body","style","script","div","table","svg","canvas","section","article","figure","header","footer","main","nav","aside","form",
-    "img","picture","video","audio","iframe","center","h1","h2","h3","h4","h5","h6","p","ul","ol","dl","blockquote","pre","button","input","select","textarea",
-    "link","meta","template"
+/** Tags that unambiguously start a standalone HTML page or rich graphical embed. */
+private val DOCUMENT_HTML_TAGS = setOf("html", "svg", "canvas", "iframe", "style")
+
+/**
+ * Container tags that only form an [HtmlSegment] when balanced and structured like
+ * real HTML (e.g. a styled `<div>` widget or an HTML `<table>`), never prose markup.
+ */
+private val CONTAINER_HTML_TAGS = setOf("div", "table", "section", "article", "form")
+
+/** HTML5 void elements that never have a closing tag. */
+private val VOID_HTML_TAGS = setOf(
+    "area", "base", "br", "col", "embed", "hr", "img", "input",
+    "link", "meta", "param", "source", "track", "wbr",
 )
 
-private fun startsHtmlPage(line: String): Boolean {
-    val t = line.trimStart()
-    if (!t.startsWith("<")) return false
-    val m = Regex("""^<{1,3}\s*!?([a-zA-Z][a-zA-Z0-9]*)""").find(t) ?: return false
-    val name = (m.groupValues.getOrNull(1) ?: "").lowercase()
-    // handle doctype
-    if (t.lowercase().startsWith("<!doctype")) return true
-    return pageTags.contains(name)
+private val HTML_LINE_START_REGEX = Regex("""^<([a-zA-Z][a-zA-Z0-9]*)(?=[\s>/]|$)""")
+private val HTML_TAG_TOKEN_REGEX = Regex("""<(/)?([a-zA-Z][a-zA-Z0-9]*)(?:\s[^<>]*?)?(/)?>""")
+
+/**
+ * If [lines] at [start] begins a genuine standalone HTML page or balanced HTML widget,
+ * returns the exclusive end line index; otherwise returns `null` so it stays Markdown text.
+ */
+private fun tryCollectHtmlPage(lines: List<String>, start: Int): Int? {
+    val t = lines[start].trimStart()
+    if (!t.startsWith("<")) return null
+    val lower = t.lowercase(Locale.US)
+    val isDoctype = lower.startsWith("<!doctype html")
+    val tagName = if (isDoctype) {
+        "html"
+    } else {
+        HTML_LINE_START_REGEX.find(t)?.groupValues?.getOrNull(1)?.lowercase(Locale.US) ?: return null
+    }
+    val isDocumentTag = isDoctype || tagName in DOCUMENT_HTML_TAGS
+    val isContainerTag = tagName in CONTAINER_HTML_TAGS
+    if (!isDocumentTag && !isContainerTag) return null
+
+    // For container tags like <div> or <table>, require real HTML attributes or
+    // nested HTML markup (not a bare accidental tag in prose).
+    if (isContainerTag && !looksLikeRichHtmlContainer(lines, start, tagName)) return null
+
+    val n = lines.size
+    var i = start
+    var depth = 0
+    var seenOpen = false
+    val maxLines = 4_000
+    while (i < n && i - start < maxLines) {
+        val line = lines[i]
+        for (match in HTML_TAG_TOKEN_REGEX.findAll(line)) {
+            val isClosing = match.groupValues[1] == "/"
+            val name = match.groupValues[2].lowercase(Locale.US)
+            val isSelfClosing = match.groupValues[3] == "/"
+            if (isSelfClosing || (!isClosing && name in VOID_HTML_TAGS)) continue
+            if (isClosing) {
+                depth--
+            } else {
+                depth++
+                seenOpen = true
+            }
+        }
+        i++
+        if (seenOpen && depth <= 0) {
+            return i
+        }
+    }
+    // Document tags (<!doctype html> / <html>) may omit </html>, so accept if it really started a page.
+    // Container tags (<div> / <table>) MUST balance — never swallow the rest of a Markdown reply!
+    return if (isDoctype) i else null
 }
 
-private fun collectHtmlPage(lines: List<String>, start: Int): Int {
-    // collect until tag balance 0 (simple) or blank line followed by non-html
-    var depth = 0
-    var i = start
-    val n = lines.size
-    var seenTag = false
-    while (i < n) {
-        val line = lines[i]
-        // count tags
-        val opens = Regex("<[a-zA-Z][a-zA-Z0-9]*[^>]*>").findAll(line).count()
-        val closes = Regex("</[a-zA-Z][a-zA-Z0-9]*>").findAll(line).count()
-        val selfClosing = Regex("<[a-zA-Z][a-zA-Z0-9]*[^>]*/>").findAll(line).count()
-        depth += opens - selfClosing - closes
-        seenTag = seenTag || opens > 0
-        i++
-        if (seenTag && depth <= 0 && i > start) {
-            // ensure next line not another page tag? break
-            break
-        }
-        if (i - start > 10000) break
+private fun looksLikeRichHtmlContainer(lines: List<String>, start: Int, rootTag: String): Boolean {
+    val firstLine = lines[start].trimStart()
+    // Styled/classed containers (e.g. <div style="..."> or <table class="...">) or HTML tables with <tr>/<td>
+    if (firstLine.contains("style=", ignoreCase = true) || firstLine.contains("class=", ignoreCase = true)) {
+        return true
     }
-    return i
+    if (rootTag == "table") {
+        val lookaheadEnd = minOf(lines.size, start + 6)
+        for (k in start until lookaheadEnd) {
+            val l = lines[k].lowercase(Locale.US)
+            if (l.contains("<tr") || l.contains("<thead") || l.contains("<tbody") || l.contains("<td") || l.contains("<th")) {
+                return true
+            }
+        }
+        return false
+    }
+    if (rootTag == "form") {
+        val lookaheadEnd = minOf(lines.size, start + 6)
+        for (k in start until lookaheadEnd) {
+            val l = lines[k].lowercase(Locale.US)
+            if (l.contains("<input") || l.contains("<button") || l.contains("<select") || l.contains("<label")) {
+                return true
+            }
+        }
+        return false
+    }
+    // Bare <div>/<section>/<article> without attributes is only treated as HTML if it contains
+    // another HTML tag rather than pure Markdown prose.
+    val lookaheadEnd = minOf(lines.size, start + 4)
+    val closeTag = "</$rootTag>"
+    for (k in start until lookaheadEnd) {
+        val l = lines[k]
+        for (m in HTML_TAG_TOKEN_REGEX.findAll(l)) {
+            val name = m.groupValues[2].lowercase(Locale.US)
+            if (name != rootTag && name !in INLINE_PROSE_TAGS) return true
+        }
+        if (k > start && l.contains(closeTag, ignoreCase = true)) break
+    }
+    return false
 }
+
+private val INLINE_PROSE_TAGS = setOf(
+    "b", "strong", "i", "em", "u", "ins", "s", "del", "strike", "mark", "kbd", "code", "sup", "sub", "br", "a", "span",
+)
 
 private fun splitInlineMath(line: String): List<MarkdownSegment> {
-    // Returns list of Text/Math segments for a single line.
     val result = mutableListOf<MarkdownSegment>()
-    var buf = StringBuilder()
+    val buf = StringBuilder()
     var i = 0
     val s = line
     val n = s.length
     while (i < n) {
-        // inline code span: copy verbatim
+        // Escaped dollar sign \$ stays literal text (handled by inline Markdown unescaper).
+        if (s[i] == '\\' && i + 1 < n && s[i + 1] == '$') {
+            buf.append("\\$")
+            i += 2
+            continue
+        }
+        // Inline code span: copy verbatim so `$` or `\(` inside backticks never triggers math.
         if (s[i] == '`') {
             var run = i
             while (run < n && s[run] == '`') run++
             val bt = s.substring(i, run)
-            // find closing
             var j = s.indexOf(bt, run)
-            if (j < 0) j = n
-            else j += bt.length
-            buf.append(s.substring(i, j))
+            j = if (j < 0) n else j + bt.length
+            buf.append(s, i, j)
             i = j
             continue
         }
         // \( ... \)
-        if (i + 1 < n && s[i] == '\\' && s[i+1] == '(') {
+        if (i + 1 < n && s[i] == '\\' && s[i + 1] == '(') {
             val end = s.indexOf("\\)", i + 2)
-            if (end >= 0) {
-                if (buf.length > 0) { result.add(TextSegment(buf.toString())); buf.setLength(0) }
-                result.add(MathSegment(s.substring(i + 2, end), false))
+            if (end > i + 2) {
+                if (buf.isNotEmpty()) {
+                    result.add(TextSegment(buf.toString()))
+                    buf.setLength(0)
+                }
+                result.add(MathSegment(s.substring(i + 2, end).trim(), display = false))
                 i = end + 2
                 continue
             }
         }
         // \[ ... \] inline
-        if (i + 1 < n && s[i] == '\\' && s[i+1] == '[') {
+        if (i + 1 < n && s[i] == '\\' && s[i + 1] == '[') {
             val end = s.indexOf("\\]", i + 2)
-            if (end >= 0) {
-                if (buf.length > 0) { result.add(TextSegment(buf.toString())); buf.setLength(0) }
-                result.add(MathSegment(s.substring(i + 2, end), true))
+            if (end > i + 2) {
+                if (buf.isNotEmpty()) {
+                    result.add(TextSegment(buf.toString()))
+                    buf.setLength(0)
+                }
+                result.add(MathSegment(s.substring(i + 2, end).trim(), display = true))
                 i = end + 2
                 continue
             }
         }
-        // $ ... $  (not $$)
-        if (s[i] == '$' && (i == 0 || s[i-1] != '$') && (i + 1 < n && s[i+1] != '$')) {
-            val end = s.indexOf('$', i + 1)
+        // Currency-safe single-dollar inline math: $ ... $
+        // Follows Pandoc / KaTeX rules so "$50 and $100", "$10-$20", "$HOME/$USER" stay text.
+        if (s[i] == '$' && isValidMathOpenDollar(s, i)) {
+            val end = findClosingMathDollar(s, i + 1)
             if (end > i + 1) {
-                // ensure not empty and no newline
                 val latex = s.substring(i + 1, end)
-                if (!latex.contains('\n')) {
-                    if (buf.length > 0) { result.add(TextSegment(buf.toString())); buf.setLength(0) }
-                    result.add(MathSegment(latex, false))
-                    i = end + 1
-                    continue
+                if (buf.isNotEmpty()) {
+                    result.add(TextSegment(buf.toString()))
+                    buf.setLength(0)
                 }
+                result.add(MathSegment(latex, display = false))
+                i = end + 1
+                continue
             }
         }
         buf.append(s[i])
         i++
     }
-    if (buf.length > 0) result.add(TextSegment(buf.toString()))
+    if (buf.isNotEmpty()) result.add(TextSegment(buf.toString()))
     if (result.isEmpty()) result.add(TextSegment(line))
     return result
+}
+
+private fun isValidMathOpenDollar(s: String, idx: Int): Boolean {
+    val n = s.length
+    if (idx + 1 >= n) return false
+    // Must not be part of $$ or preceded by \ or an alphanumeric character (e.g. USD$50).
+    if (idx > 0 && (s[idx - 1] == '$' || s[idx - 1] == '\\' || s[idx - 1].isLetterOrDigit())) return false
+    val next = s[idx + 1]
+    // Opening $ cannot be followed by whitespace or another $.
+    if (next == '$' || next.isWhitespace()) return false
+    return true
+}
+
+private fun findClosingMathDollar(s: String, start: Int): Int {
+    val n = s.length
+    var j = start
+    while (j < n) {
+        val ch = s[j]
+        if (ch == '\\' && j + 1 < n) {
+            j += 2
+            continue
+        }
+        if (ch == '`') {
+            // Do not match across an inline code span.
+            return -1
+        }
+        if (ch == '$') {
+            // Closing $ cannot be preceded by whitespace, nor immediately followed by
+            // another $ or an alphanumeric char (blocks "$50-$100", "$50/$100", "$HOME/$USER").
+            val prev = s[j - 1]
+            val followedByAlnumOrDollar = j + 1 < n && (s[j + 1].isLetterOrDigit() || s[j + 1] == '$')
+            if (!prev.isWhitespace() && !followedByAlnumOrDollar) {
+                return j
+            }
+            // If this $ failed as a closing delimiter (e.g. "$50 and $100"), abort this
+            // candidate rather than pairing with a third $ further down the line.
+            return -1
+        }
+        j++
+    }
+    return -1
 }

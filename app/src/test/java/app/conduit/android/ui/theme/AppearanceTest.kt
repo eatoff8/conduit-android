@@ -1,10 +1,15 @@
 package app.conduit.android.ui.theme
 
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
 import app.conduit.android.ui.markColor
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** Settings > Appearance: theme and accent, after iOS Theme.swift. */
@@ -38,10 +43,11 @@ class AppearanceTest {
     @Test
     fun `light theme swaps the backgrounds, text and status colors`() {
         AppearanceSettings.apply(ThemePreference.LIGHT, AccentChoice.AMBER)
-        assertEquals(Color(0xFFFFFFFF), ConduitColors.Background)
+        assertEquals(Color(0xFFF0F2FA), ConduitColors.Background)
         assertEquals(Color(0xFFF2F2F7), ConduitColors.Surface)
         assertEquals(Color(0xFF000000), ConduitColors.TextPrimary)
         assertEquals(Color(0xFF8C5E21), ConduitColors.Accent)
+        assertEquals(Color(0xFFD70015), ConduitColors.Destructive)
         assertNotEquals(Color(0xFF61CD80), ConduitColors.Success)
     }
 
@@ -51,7 +57,7 @@ class AppearanceTest {
         AppearanceSettings.systemDark = true
         assertEquals(Color(0xFF0B0D12), ConduitColors.Background)
         AppearanceSettings.systemDark = false
-        assertEquals(Color(0xFFFFFFFF), ConduitColors.Background)
+        assertEquals(Color(0xFFF0F2FA), ConduitColors.Background)
     }
 
     @Test
@@ -68,8 +74,19 @@ class AppearanceTest {
     @Test
     fun `overlay is white on dark and black on light`() {
         assertEquals(Color.White.copy(alpha = 0.05f), ConduitColors.overlay(0.05f))
+        assertEquals(Color(0xFFFF453A), ConduitColors.Destructive)
         AppearanceSettings.apply(ThemePreference.LIGHT, AccentChoice.AMBER)
         assertEquals(Color.Black.copy(alpha = 0.05f), ConduitColors.overlay(0.05f))
+        assertEquals(Color(0xFFD70015), ConduitColors.Destructive)
+    }
+
+    @Test
+    fun `backdrop drift loops smoothly over 26 seconds`() {
+        assertEquals(0f, backdropDriftProgress(0L), 0.0001f)
+        assertEquals(0.5f, backdropDriftProgress(6_500L), 0.001f)
+        assertEquals(1f, backdropDriftProgress(13_000L), 0.0001f)
+        assertEquals(0.5f, backdropDriftProgress(19_500L), 0.001f)
+        assertEquals(0f, backdropDriftProgress(26_000L), 0.0001f)
     }
 
     @Test
@@ -85,6 +102,44 @@ class AppearanceTest {
     fun `the mark on a swatch is black or white, whichever contrasts more`() {
         assertEquals(Color.Black, markColor(Color(0xFFFACF7A)))
         assertEquals(Color.White, markColor(Color(0xFF1F5CCC)))
+    }
+
+    @Test
+    fun `squircle botFaceShape scales corner radius proportionally with avatar size`() {
+        val shape = botFaceShape(BotFaceStyle.SQUIRCLE)
+        val density = Density(density = 3f, fontScale = 1f)
+
+        // 112dp portrait at 3x density = 336px; old CornerSize(28.57f) returned 28.57px instead of ~96px.
+        val largeOutline = shape.createOutline(Size(336f, 336f), LayoutDirection.Ltr, density)
+        assertTrue(largeOutline is Outline.Rounded)
+        val largeRoundRect = (largeOutline as Outline.Rounded).roundRect
+        assertEquals(336f * BotFaceStyle.SQUIRCLE.cornerRatio, largeRoundRect.topLeftCornerRadius.x, 0.01f)
+        assertEquals(336f * BotFaceStyle.SQUIRCLE.cornerRatio, largeRoundRect.bottomRightCornerRadius.y, 0.01f)
+
+        // 44dp list avatar at 2x density = 88px.
+        val smallOutline = shape.createOutline(Size(88f, 88f), LayoutDirection.Ltr, Density(2f))
+        assertTrue(smallOutline is Outline.Rounded)
+        val smallRoundRect = (smallOutline as Outline.Rounded).roundRect
+        assertEquals(88f * BotFaceStyle.SQUIRCLE.cornerRatio, smallRoundRect.topLeftCornerRadius.x, 0.01f)
+    }
+
+    @Test
+    fun `circle botFaceShape produces full half-side radius at any size`() {
+        val shape = botFaceShape(BotFaceStyle.CIRCLE)
+        val density = Density(density = 3f, fontScale = 1f)
+
+        val outline = shape.createOutline(Size(372f, 372f), LayoutDirection.Ltr, density)
+        assertTrue(outline is Outline.Rounded)
+        val roundRect = (outline as Outline.Rounded).roundRect
+        assertEquals(186f, roundRect.topLeftCornerRadius.x, 0.01f)
+        assertEquals(186f, roundRect.topLeftCornerRadius.y, 0.01f)
+        assertEquals(186f, roundRect.bottomRightCornerRadius.x, 0.01f)
+    }
+
+    @Test
+    fun `botFaceShape defaults to AppearanceSettings faceStyle`() {
+        val expected = botFaceShape(AppearanceSettings.faceStyle)
+        assertEquals(expected, botFaceShape())
     }
 
     private fun relativeLuminance(c: Color): Double {

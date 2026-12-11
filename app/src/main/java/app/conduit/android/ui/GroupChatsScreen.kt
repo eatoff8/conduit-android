@@ -1,25 +1,25 @@
 package app.conduit.android.ui
 
 import androidx.activity.compose.BackHandler
-import app.conduit.android.data.tr
-import androidx.activity.compose.BackHandler
-import app.conduit.android.data.trf
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -28,15 +28,46 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.rounded.AttachFile
+import androidx.compose.material.icons.rounded.Block
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.Forum
+import androidx.compose.material.icons.rounded.Groups
+import androidx.compose.material.icons.rounded.HourglassTop
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.RemoveCircleOutline
+import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.StopCircle
+import androidx.compose.material.icons.rounded.Sync
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.WorkspacePremium
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -47,10 +78,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -58,34 +96,68 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.conduit.android.data.Attachment
+import app.conduit.android.data.AttachmentStaging
 import app.conduit.android.data.GroupMemberStatus
 import app.conduit.android.data.GroupMentions
+import app.conduit.android.data.GroupPause
 import app.conduit.android.data.GroupRoomSession
-import app.conduit.android.proto.GroupRoomLimits
 import app.conduit.android.data.GroupRow
-import app.conduit.android.data.AttachmentStaging
-import app.conduit.android.data.adopting
 import app.conduit.android.data.GroupsApi
+import app.conduit.android.data.RoomFiles
+import app.conduit.android.data.RoomFilesClient
+import app.conduit.android.data.RoomInvite
+import app.conduit.android.data.RoomInviteRows
+import app.conduit.android.data.RoomInvitesApi
+import app.conduit.android.data.RoomPluginRequest
+import app.conduit.android.data.adopting
+import app.conduit.android.data.tr
+import app.conduit.android.data.trf
 import app.conduit.android.proto.BotProfile
 import app.conduit.android.proto.GroupCapabilities
 import app.conduit.android.proto.GroupMember
 import app.conduit.android.proto.GroupPendingApproval
 import app.conduit.android.proto.GroupRoom
+import app.conduit.android.proto.GroupRoomLimits
+import app.conduit.android.proto.GroupRouting
+import app.conduit.android.ui.theme.AccentButtonStyle
+import app.conduit.android.ui.theme.AppearanceSettings
+import app.conduit.android.ui.theme.ConduitAccentButton
+import app.conduit.android.ui.theme.ConduitAddButton
+import app.conduit.android.ui.theme.ConduitBackdrop
+import app.conduit.android.ui.theme.ConduitCapsuleIconButton
+import app.conduit.android.ui.theme.ConduitChatCard
+import app.conduit.android.ui.theme.ConduitCircleButton
 import app.conduit.android.ui.theme.ConduitColors
+import app.conduit.android.ui.theme.ConduitControlCapsule
+import app.conduit.android.ui.theme.ConduitEmptyState
+import app.conduit.android.ui.theme.ConduitLiveDot
+import app.conduit.android.ui.theme.ConduitRadius
+import app.conduit.android.ui.theme.ConduitSectionHeader
+import app.conduit.android.ui.theme.ConduitSettingsCard
+import app.conduit.android.ui.theme.ConduitSheetHeader
+import app.conduit.android.ui.theme.ConduitSourceCircle
+import app.conduit.android.ui.theme.ConduitSpacing
+import app.conduit.android.ui.theme.ConduitTopBar
+import app.conduit.android.ui.theme.ConfirmationDialog
+import app.conduit.android.ui.theme.SettingsNoticeBanner
+import app.conduit.android.ui.theme.conduitPressable
+import app.conduit.android.ui.theme.conduitSoftEdgeFade
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.UUID
 
 /** What the rooms list shows. */
-private class RoomsController(private val api: GroupsApi?, private val invitesApi: app.conduit.android.data.RoomInvitesApi? = null) {
-    /** Invites to rooms people you've linked host (plugin `rooms/invites`); empty where the host has none. */
-    var invites by mutableStateOf<List<app.conduit.android.data.RoomInvite>>(emptyList())
+private class RoomsController(
+    private val api: GroupsApi?,
+    private val invitesApi: RoomInvitesApi? = null,
+) {
+    var invites by mutableStateOf<List<RoomInvite>>(emptyList())
     var dismissedInvites by mutableStateOf<Set<String>>(emptySet())
-    val inviteRows: List<app.conduit.android.data.RoomInvite>
-        get() = app.conduit.android.data.RoomInviteRows.rows(invites, dismissedInvites)
+    val inviteRows: List<RoomInvite>
+        get() = RoomInviteRows.rows(invites, dismissedInvites)
 
-    /** A host without the invites route (or without Links) simply has none: nothing is shown. */
     suspend fun loadInvites() {
         val invitesApi = invitesApi ?: return
         try {
@@ -100,12 +172,11 @@ private class RoomsController(private val api: GroupsApi?, private val invitesAp
     var capabilities by mutableStateOf<GroupCapabilities?>(null)
     var rooms by mutableStateOf<List<GroupRoom>>(emptyList())
     var loading by mutableStateOf(true)
-    /** This Hermes has no hosted Group Chat. */
     var unsupported by mutableStateOf(false)
     var error by mutableStateOf<String?>(null)
 
     suspend fun load() {
-        val api = api ?: run { loading = false; error = "Connect to Hermes to use group chats."; return }
+        val api = api ?: run { loading = false; error = tr("Connect to Hermes to use group chats."); return }
         try {
             val caps = api.capabilities()
             capabilities = caps
@@ -120,7 +191,7 @@ private class RoomsController(private val api: GroupsApi?, private val invitesAp
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
-            error = "Couldn't load your group chats: ${e.message ?: "check your connection."}"
+            error = trf("Couldn't load your group chats: %s", e.message ?: tr("check your connection."))
         } finally {
             loading = false
         }
@@ -128,20 +199,20 @@ private class RoomsController(private val api: GroupsApi?, private val invitesAp
 }
 
 /**
- * Group Chats (iOS Bots Home's "Group Chats" section, `GroupChatView`): the
- * rooms hosted on this Hermes, New Group Chat from 2 to 6 bots, and a room's
- * transcript with @mentions, Stop, approvals and Disband. Linked rooms,
- * room files, drafts/invites, lead bot and the context sheet are Plan 7's
- * later slices.
+ * Group Chats list and live hosted room view using `ConduitTopBar`,
+ * `GroupRoomStatusStrip` (lead crown + live status indicators), `ConduitSettingsCard` room rows,
+ * `GroupApprovalCard` with `ConduitAccentButton`, and `ComposerBar`-matched room composer while
+ * preserving both `BackHandler`s, live `@mention` autocomplete, file attachment upload, retry
+ * banner, and `GroupRoomSettingsSheet`.
  */
 @Composable
 fun GroupChatsScreen(connection: ConduitConnection, onBack: () -> Unit) {
     val api = remember(connection) { connection.groupsApi() }
     val pluginRequest = remember(connection) { connection.roomPluginRequest() }
-    val invitesApi = remember(pluginRequest) { pluginRequest?.let { app.conduit.android.data.RoomInvitesApi(it) } }
+    val invitesApi = remember(pluginRequest) { pluginRequest?.let { RoomInvitesApi(it) } }
     val controller = remember(api) { RoomsController(api, invitesApi) }
     var open by remember { mutableStateOf<GroupRoom?>(null) }
-    var openInvite by remember { mutableStateOf<app.conduit.android.data.RoomInvite?>(null) }
+    var openInvite by remember { mutableStateOf<RoomInvite?>(null) }
     var creating by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
@@ -162,41 +233,101 @@ fun GroupChatsScreen(connection: ConduitConnection, onBack: () -> Unit) {
 
     BackHandler(onBack = onBack)
 
-    Column(Modifier.fillMaxSize()) {
-        Row(
-            Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 8.dp, vertical = 8.dp).height(44.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(
-                ConduitIcons.ChevronBack, tr("Back"), tint = ConduitColors.Accent,
-                modifier = Modifier.clip(CircleShape).clickable(onClick = onBack).padding(10.dp).size(24.dp),
+    ConduitBackdrop {
+        Column(Modifier.fillMaxSize()) {
+            ConduitTopBar(
+                title = tr("Group Chats"),
+                subtitle = if (controller.rooms.isNotEmpty()) trf("%d rooms", controller.rooms.size) else null,
+                onBack = onBack,
+                actions = {
+                    if (!controller.unsupported && controller.capabilities != null) {
+                        ConduitAddButton(
+                            contentDescription = tr("New Group Chat"),
+                            onClick = { creating = true },
+                        )
+                    }
+                },
             )
-            Text(
-                tr("Group Chats"), color = ConduitColors.TextPrimary,
-                style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f),
-            )
-            if (!controller.unsupported && controller.capabilities != null) {
-                Icon(
-                    ConduitIcons.PlusCircle, tr("New Group Chat"), tint = ConduitColors.Accent,
-                    modifier = Modifier.clip(CircleShape).clickable { creating = true }.padding(10.dp).size(26.dp),
+            controller.error?.let { err ->
+                SettingsNoticeBanner(
+                    message = err,
+                    isError = true,
+                    modifier = Modifier.padding(horizontal = ConduitSpacing.ScreenHorizontal, vertical = 4.dp),
+                    trailing = {
+                        TextButton(onClick = { scope.launch { controller.load() } }) {
+                            Text(tr("Try Again"), color = ConduitColors.Accent, fontWeight = FontWeight.SemiBold)
+                        }
+                    },
                 )
             }
-        }
-        controller.error?.let {
-            Text(it, color = ConduitColors.Attention, style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
-        }
-        Box(Modifier.weight(1f).fillMaxWidth()) {
-            when {
-                controller.loading -> CircularProgressIndicator(Modifier.align(Alignment.Center))
-                controller.unsupported -> CenteredNote("This Hermes has no Group Chat yet.")
-                controller.rooms.isEmpty() && controller.inviteRows.isEmpty() -> EmptyGroupChats()
-                else -> LazyColumn(Modifier.fillMaxSize()) {
-                    items(controller.inviteRows, key = { "invite:" + it.id }) { invite ->
-                        RoomInviteRow(invite) { openInvite = invite }
-                    }
-                    items(controller.rooms, key = { it.roomId }) { room ->
-                        RoomRow(room) { open = room }
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                when {
+                    controller.loading -> CircularProgressIndicator(
+                        color = ConduitColors.Accent,
+                        strokeWidth = 2.dp,
+                        modifier = Modifier.align(Alignment.Center),
+                    )
+                    controller.unsupported -> ConduitEmptyState(
+                        icon = Icons.Rounded.Groups,
+                        title = tr("Group Chat unavailable"),
+                        description = tr("This Hermes has no Group Chat yet."),
+                    )
+                    controller.rooms.isEmpty() && controller.inviteRows.isEmpty() -> ConduitEmptyState(
+                        icon = Icons.Rounded.Groups,
+                        title = tr("No group chats yet"),
+                        description = tr("Start one with two or more bots."),
+                        actionLabel = if (controller.capabilities != null) tr("New Group Chat") else null,
+                        actionIcon = Icons.Rounded.Add,
+                        onAction = if (controller.capabilities != null) {
+                            { creating = true }
+                        } else {
+                            null
+                        },
+                    )
+                    else -> LazyColumn(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .conduitSoftEdgeFade(top = 10.dp, bottom = 16.dp)
+                            .navigationBarsPadding(),
+                        contentPadding = PaddingValues(
+                            start = ConduitSpacing.ScreenHorizontal,
+                            end = ConduitSpacing.ScreenHorizontal,
+                            top = 8.dp,
+                            bottom = 24.dp,
+                        ),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        if (controller.inviteRows.isNotEmpty()) {
+                            item(key = "header_invites") {
+                                ConduitSectionHeader(
+                                    title = tr("Room Invites"),
+                                    count = controller.inviteRows.size,
+                                    horizontalPadding = 2.dp,
+                                )
+                            }
+                            items(controller.inviteRows, key = { "invite:" + it.id }) { invite ->
+                                ConduitSettingsCard(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    cornerRadius = ConduitRadius.SettingsCard,
+                                ) {
+                                    RoomInviteRow(invite) { openInvite = invite }
+                                }
+                            }
+                        }
+                        if (controller.rooms.isNotEmpty()) {
+                            if (controller.inviteRows.isNotEmpty()) {
+                                item(key = "header_rooms") {
+                                    ConduitSectionHeader(
+                                        title = tr("Hosted Rooms"),
+                                        count = controller.rooms.size,
+                                        horizontalPadding = 2.dp,
+                                    )
+                                }
+                            }
+                            items(controller.rooms, key = { it.roomId }) { itemRoom ->
+                                RoomRow(itemRoom) { open = itemRoom }
+                            }
+                        }
                     }
                 }
             }
@@ -234,67 +365,53 @@ fun GroupChatsScreen(connection: ConduitConnection, onBack: () -> Unit) {
 }
 
 @Composable
-private fun CenteredNote(text: String) {
-    Box(Modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
-        Text(text, color = ConduitColors.TextSecondary, style = MaterialTheme.typography.bodyMedium)
-    }
-}
-
-/** iOS `ContentUnavailableView`: the people glyph, what is missing, and how to start one (as EmptyScheduledJobs). */
-@Composable
-private fun EmptyGroupChats() {
-    Column(
-        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Spacer(Modifier.height(60.dp))
-        Icon(
-            ConduitIcons.People,
-            contentDescription = null,
-            tint = ConduitColors.TextSecondary,
-            modifier = Modifier.size(44.dp),
-        )
-        Spacer(Modifier.height(10.dp))
-        Text(
-            text = tr("No group chats yet"),
-            color = ConduitColors.TextPrimary,
-            fontSize = 17.sp,
-            fontWeight = FontWeight.SemiBold,
-            textAlign = TextAlign.Center,
-        )
-        Spacer(Modifier.height(4.dp))
-        Text(
-            text = tr("Tap + to start one with two or more bots."),
-            color = ConduitColors.TextSecondary,
-            fontSize = 13.sp,
-            lineHeight = 17.sp,
-            textAlign = TextAlign.Center,
-        )
-    }
-}
-
-@Composable
 private fun RoomRow(room: GroupRoom, onClick: () -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
+    ConduitSettingsCard(
+        modifier = Modifier.fillMaxWidth(),
+        cornerRadius = ConduitRadius.SettingsCard,
+        onClick = onClick,
     ) {
-        Box(
-            Modifier.size(44.dp).clip(CircleShape).background(ConduitColors.Accent.copy(alpha = 0.15f)),
-            contentAlignment = Alignment.Center,
-        ) { Icon(ConduitIcons.People, null, tint = ConduitColors.Accent, modifier = Modifier.size(22.dp)) }
-        Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f)) {
-            Text(room.name, color = ConduitColors.TextPrimary, style = MaterialTheme.typography.bodyLarge,
-                maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(room.members.joinToString(", ") { it.label }, color = ConduitColors.TextSecondary,
-                style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            ConduitSourceCircle(
+                icon = Icons.Rounded.Groups,
+                tint = ConduitColors.Accent,
+                size = 44.dp,
+                iconSize = 22.dp,
+            )
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = room.name,
+                    color = ConduitColors.TextPrimary,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = room.members.joinToString(", ") { it.label },
+                    color = ConduitColors.TextSecondary,
+                    style = MaterialTheme.typography.bodySmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Spacer(Modifier.width(6.dp))
+            Icon(
+                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                contentDescription = null,
+                tint = ConduitColors.TextTertiary,
+                modifier = Modifier.size(20.dp),
+            )
         }
-        Icon(ConduitIcons.ChevronRight, null, tint = ConduitColors.TextTertiary, modifier = Modifier.size(18.dp))
     }
 }
 
-/** New Group Chat: a name and 2 to 6 of the bots (iOS `createGroupRoom`). */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun NewGroupSheet(
@@ -308,7 +425,6 @@ private fun NewGroupSheet(
     var picked by remember { mutableStateOf<List<String>>(emptyList()) }
     var error by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
-    // One id per logical room, so a retry of an ambiguous create never forks a twin.
     val roomId = remember { "conduit-${UUID.randomUUID().toString().lowercase()}" }
     val scope = rememberCoroutineScope()
     val pictures = rememberBotPictures { botName -> connection.botAvatar(botName) }
@@ -323,101 +439,138 @@ private fun NewGroupSheet(
         }
     }
 
-    ModalBottomSheet(onDismissRequest = onDismiss) {
-        Column(Modifier.padding(horizontal = 16.dp).navigationBarsPadding()) {
-            Text(tr("New Group Chat"), color = ConduitColors.TextPrimary, style = MaterialTheme.typography.titleMedium)
-            Spacer(Modifier.height(10.dp))
-            Box(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(ConduitColors.Surface).padding(12.dp),
-            ) {
-                if (name.isEmpty()) Text(tr("Group name"), color = ConduitColors.TextSecondary)
-                BasicTextField(
-                    value = name, onValueChange = { name = it }, singleLine = true,
-                    textStyle = MaterialTheme.typography.bodyMedium.copy(color = ConduitColors.TextPrimary),
-                    cursorBrush = SolidColor(ConduitColors.Accent), modifier = Modifier.fillMaxWidth(),
-                )
-            }
-            Spacer(Modifier.height(10.dp))
-            Text(
-                tr("Pick 2 to 6 bots for a group chat."),
-                color = ConduitColors.TextSecondary, style = MaterialTheme.typography.labelMedium,
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = ConduitColors.Background,
+    ) {
+        val isDark = AppearanceSettings.isDark
+        Column(Modifier.fillMaxWidth().navigationBarsPadding()) {
+            ConduitSheetHeader(
+                title = tr("New Group Chat"),
+                subtitle = tr("Pick 2 to 6 bots for a group chat."),
+                onDismiss = onDismiss,
+                dismissLabel = tr("Cancel"),
             )
-            Spacer(Modifier.height(4.dp))
-            val roster = bots
-            if (roster == null) {
-                CircularProgressIndicator(Modifier.padding(16.dp).size(24.dp))
-            } else {
-                LazyColumn(Modifier.weight(1f, fill = false).height(280.dp)) {
-                    items(roster, key = { it.name }) { bot ->
-                        val on = bot.name in picked
-                        Row(
-                            Modifier.fillMaxWidth().clickable {
-                                picked = when {
-                                    on -> picked - bot.name
-                                    picked.size < GroupRoomLimits.MAX_MEMBERS -> picked + bot.name
-                                    else -> picked
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = ConduitSpacing.ScreenHorizontal, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    placeholder = { Text(tr("Group name")) },
+                    singleLine = true,
+                    colors = editorFieldColors(),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                val roster = bots
+                if (roster == null) {
+                    Box(Modifier.fillMaxWidth().height(120.dp), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(color = ConduitColors.Accent, strokeWidth = 2.dp, modifier = Modifier.size(24.dp))
+                    }
+                } else {
+                    LazyColumn(
+                        modifier = Modifier
+                            .weight(1f, fill = false)
+                            .height(280.dp)
+                            .conduitSoftEdgeFade(top = 6.dp, bottom = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        items(roster, key = { it.name }) { bot ->
+                            val on = bot.name in picked
+                            val rowInteraction = remember { MutableInteractionSource() }
+                            val rowShape = RoundedCornerShape(ConduitRadius.RowHighlight)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .conduitPressable(interactionSource = rowInteraction)
+                                    .clip(rowShape)
+                                    .background(
+                                        if (on) ConduitColors.Accent.copy(alpha = if (isDark) 0.16f else 0.12f) else ConduitColors.CardFill,
+                                        rowShape,
+                                    )
+                                    .border(
+                                        width = if (on) 1.dp else 0.5.dp,
+                                        color = if (on) ConduitColors.Accent.copy(alpha = 0.45f) else ConduitColors.CardStroke,
+                                        shape = rowShape,
+                                    )
+                                    .clickable(
+                                        interactionSource = rowInteraction,
+                                        indication = ripple(bounded = true, color = ConduitColors.Accent.copy(alpha = 0.12f)),
+                                    ) {
+                                        picked = when {
+                                            on -> picked - bot.name
+                                            picked.size < GroupRoomLimits.MAX_MEMBERS -> picked + bot.name
+                                            else -> picked
+                                        }
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                BotPictureFace(bot, size = 32.dp, pictures = pictures)
+                                Spacer(Modifier.width(10.dp))
+                                Text(
+                                    text = tr(bot.displayLabel),
+                                    color = ConduitColors.TextPrimary,
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                if (on) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Check,
+                                        contentDescription = tr("Selected"),
+                                        tint = ConduitColors.Accent,
+                                        modifier = Modifier.size(18.dp),
+                                    )
                                 }
-                            }.padding(vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            // The bot's picture, as Bots Home and iOS' picker draw it.
-                            BotPictureFace(bot, size = 32.dp, pictures = pictures)
-                            Spacer(Modifier.width(10.dp))
-                            Text(tr(bot.displayLabel), color = ConduitColors.TextPrimary, modifier = Modifier.weight(1f))
-                            if (on) Text("✓", color = ConduitColors.Accent, fontWeight = FontWeight.Bold)
+                            }
                         }
                     }
                 }
-            }
-            error?.let { Text(it, color = ConduitColors.Attention, style = MaterialTheme.typography.bodySmall) }
-            Spacer(Modifier.height(8.dp))
-            val ready = name.isNotBlank() && GroupMentions.canCreate(picked.size) && !busy
-            // An enabled Create is the accent itself, with the theme's on-accent
-            // text, so it can't be mistaken for the muted pill a disabled one is
-            // (iOS `GroupCreateSheet.canCreate`: a name and 2–6 bots, no create
-            // in flight).
-            Box(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
-                    .background(if (ready) ConduitColors.Accent else ConduitColors.Accent.copy(alpha = 0.3f))
-                    .clickable(enabled = ready) {
+                error?.let { SettingsNoticeBanner(message = it, isError = true) }
+                val ready = name.isNotBlank() && GroupMentions.canCreate(picked.size) && !busy
+                ConduitAccentButton(
+                    label = tr("Create"),
+                    icon = Icons.Rounded.Add,
+                    style = AccentButtonStyle.PRIMARY,
+                    enabled = ready,
+                    modifier = Modifier.fillMaxWidth(),
+                    onClick = {
                         busy = true
                         error = null
                         scope.launch {
                             try {
-                                val chosen = picked.mapNotNull { n -> roster_find(bots, n) }
+                                val chosen = picked.mapNotNull { n -> rosterFind(bots, n) }
                                 onCreated(api.create(roomId, name.trim(), chosen))
                             } catch (e: CancellationException) {
                                 throw e
                             } catch (e: Throwable) {
                                 error = if (e is IllegalArgumentException) e.message
-                                else trf("Could not create the group chat: %s", e.message ?: "try again.")
+                                else trf("Could not create the group chat: %s", e.message ?: tr("try again."))
                             } finally {
                                 busy = false
                             }
                         }
-                    }.padding(vertical = 14.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    tr("Create"),
-                    color = if (ready) ConduitColors.Background else ConduitColors.TextSecondary,
-                    fontWeight = FontWeight.SemiBold,
+                    },
                 )
+                Spacer(Modifier.height(8.dp))
             }
-            Spacer(Modifier.height(16.dp))
         }
     }
 }
 
-private fun roster_find(bots: List<BotProfile>?, name: String): BotProfile? = bots?.firstOrNull { it.name == name }
+private fun rosterFind(bots: List<BotProfile>?, name: String): BotProfile? = bots?.firstOrNull { it.name == name }
 
-/** One open room: transcript, member pills, approvals and the composer. */
 @Composable
 private fun GroupRoomScreen(
     api: GroupsApi,
     room: GroupRoom,
     connection: ConduitConnection,
-    pluginRequest: app.conduit.android.data.RoomPluginRequest?,
+    pluginRequest: RoomPluginRequest?,
     capabilities: GroupCapabilities?,
     onBack: () -> Unit,
 ) {
@@ -425,9 +578,8 @@ private fun GroupRoomScreen(
     val state by session.state.collectAsStateWithLifecycle()
     BackHandler(onBack = onBack)
     val scope = rememberCoroutineScope()
+    val view = LocalView.current
     val listState = rememberLazyListState()
-    // The roster and its pictures: a member's face, as iOS draws each bot's
-    // (`groupMemberBot` + `BotAvatarView`), with the fallback BotFace keeps.
     val pictures = rememberBotPictures { botName -> connection.botAvatar(botName) }
     var roster by remember { mutableStateOf<List<BotProfile>>(emptyList()) }
     var draft by remember { mutableStateOf("") }
@@ -435,20 +587,21 @@ private fun GroupRoomScreen(
     var confirmDisband by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
     var renaming by remember { mutableStateOf<String?>(null) }
-    var staged by remember { mutableStateOf<List<app.conduit.android.data.Attachment>>(emptyList()) }
+    var staged by remember { mutableStateOf<List<Attachment>>(emptyList()) }
     var uploading by remember { mutableStateOf(false) }
     var fileProblem by remember { mutableStateOf<String?>(null) }
+
     val hasPeers = state.room.members.any { it.isPeer }
     val filePicker = rememberRoomFilePicker(
-        capMegabytes = app.conduit.android.data.RoomFiles.capMegabytes(hasPeers),
+        capMegabytes = RoomFiles.capMegabytes(hasPeers),
         onStaged = { file -> staged = staged + file },
         onProblem = { fileProblem = it },
     )
     val filesClient = remember(pluginRequest) {
         pluginRequest?.let { request ->
-            app.conduit.android.data.RoomFilesClient(
+            RoomFilesClient(
                 request = { path, body, _ -> request.call("POST", path, body) },
-                readBytes = { AttachmentStaging.readBytes(it, app.conduit.android.data.RoomFiles.MAXIMUM_MEGABYTES) },
+                readBytes = { AttachmentStaging.readBytes(it, RoomFiles.MAXIMUM_MEGABYTES) },
             )
         }
     }
@@ -474,170 +627,331 @@ private fun GroupRoomScreen(
         if (state.rows.isNotEmpty()) listState.animateScrollToItem(state.rows.lastIndex)
     }
 
-    Column(Modifier.fillMaxSize().imePadding()) {
-        Row(
-            Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 8.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(
-                ConduitIcons.ChevronBack, tr("Back"), tint = ConduitColors.Accent,
-                modifier = Modifier.clip(CircleShape).clickable(onClick = onBack).padding(10.dp).size(24.dp),
-            )
-            Column(Modifier.weight(1f)) {
-                Text(state.room.name, color = ConduitColors.TextPrimary, style = MaterialTheme.typography.titleMedium,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
-                MemberPills(state.room.members, state.statuses, roster, pictures)
-            }
-            if (state.working && session.canStop) {
-                Icon(
-                    ConduitIcons.Stop, tr("Stop"), tint = ConduitColors.Attention,
-                    modifier = Modifier.clip(CircleShape).clickable { scope.launch { session.stop() } }.padding(10.dp).size(24.dp),
-                )
-            }
-            Box {
-                Icon(
-                    ConduitIcons.Ellipsis, tr("More"), tint = ConduitColors.TextPrimary,
-                    modifier = Modifier.clip(CircleShape).clickable { menuOpen = true }.padding(10.dp).size(24.dp),
-                )
-                androidx.compose.material3.DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                    if (session.canEditSettings) {
-                        androidx.compose.material3.DropdownMenuItem(
-                            text = { Text(tr("Group Settings")) },
-                            onClick = { menuOpen = false; showSettings = true },
-                        )
-                    }
-                    if (session.canRename) {
-                        androidx.compose.material3.DropdownMenuItem(
-                            text = { Text(tr("Rename")) },
-                            onClick = { menuOpen = false; renaming = state.room.name },
-                        )
-                    }
-                    androidx.compose.material3.DropdownMenuItem(
-                        text = { Text(tr("Disband group chat"), color = ConduitColors.Attention) },
-                        onClick = { menuOpen = false; confirmDisband = true },
-                    )
-                }
-            }
+    val roomContext = state.driver?.roomContext
+    val leadMemberId = roomContext?.takeIf { it.routing == GroupRouting.Lead }?.leadMemberId?.takeIf { it.isNotBlank() }
+    val subtitle = buildString {
+        append(trf("%d members", state.room.members.size))
+        if (state.room.isDisbanded) {
+            append(" · ")
+            append(tr("Disbanded"))
         }
+    }
 
-        state.error?.let {
-            Text(it, color = ConduitColors.Attention, style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier.fillMaxWidth().clickable { session.clearError() }.padding(horizontal = 16.dp, vertical = 6.dp))
-        }
-        fileProblem?.let {
-            Text(it, color = ConduitColors.Attention, style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier.fillMaxWidth().clickable { fileProblem = null }.padding(horizontal = 16.dp, vertical = 6.dp))
-        }
-
-        Box(Modifier.weight(1f).fillMaxWidth()) {
-            if (state.loading) {
-                CircularProgressIndicator(Modifier.align(Alignment.Center))
-            } else if (state.rows.isEmpty()) {
-                CenteredNote("Say something. Use @ to address one bot, or @all.")
-            } else {
-                LazyColumn(
-                    state = listState,
-                    modifier = Modifier.fillMaxSize(),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                    contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
-                ) {
-                    items(state.rows, key = { it.key }) { row ->
-                        RoomMessage(
-                            row, state.room.members,
-                            roster = roster,
-                            pictures = pictures,
-                            pause = state.pauses[row.key],
-                            continuing = state.pauses[row.key]?.let { it.discussionEventId in state.continuing } == true,
-                            onContinue = { id -> scope.launch { session.continueDiscussion(id) } },
-                        )
-                    }
-                }
-            }
-        }
-
-        state.pendingApprovals.forEach { approval ->
-            ApprovalRow(
-                approval = approval,
-                who = state.room.members.firstOrNull {
-                    it.memberId.equals(approval.memberId, true) || it.profile.equals(approval.memberId, true)
-                }?.label ?: approval.memberId,
-                enabled = session.canApprove,
-                onAnswer = { choice -> scope.launch { session.approve(approval, choice) } },
-            )
-        }
-
-        val suggestions = GroupMentions.suggestions(draft, state.room.members)
-        if (suggestions.isNotEmpty()) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                suggestions.take(6).forEach { tag ->
-                    Text(
-                        "@$tag", color = ConduitColors.Accent, style = MaterialTheme.typography.labelLarge,
-                        modifier = Modifier.clip(RoundedCornerShape(14.dp)).background(ConduitColors.AccentSoft)
-                            .clickable { draft = GroupMentions.completing(draft, tag) }.padding(horizontal = 10.dp, vertical = 6.dp),
-                    )
-                }
-            }
-        }
-
-        if (state.pendingText != null && !state.sending && state.error != null) {
-            Text(
-                "Retry sending: ${state.pendingText}", color = ConduitColors.Accent,
-                style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.fillMaxWidth().clickable { scope.launch { session.retry() } }.padding(horizontal = 16.dp, vertical = 6.dp),
-            )
-        }
-
-        StagedRoomFiles(staged) { file -> staged = staged - file }
-        Row(
-            Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.Bottom,
-        ) {
-            if (filesClient != null && !state.room.isDisbanded) {
-                Icon(
-                    ConduitIcons.PlusCircle, tr("Attach a file"), tint = ConduitColors.Accent,
-                    modifier = Modifier.clip(CircleShape).clickable(enabled = !uploading) { filePicker.open() }.padding(6.dp).size(28.dp),
-                )
-                Spacer(Modifier.width(4.dp))
-            }
-            Box(
-                Modifier.weight(1f).clip(RoundedCornerShape(20.dp)).background(ConduitColors.Surface)
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
-            ) {
-                if (draft.isEmpty()) Text(tr("Message the room"), color = ConduitColors.TextSecondary)
-                BasicTextField(
-                    value = draft, onValueChange = { draft = it }, maxLines = 6,
-                    textStyle = MaterialTheme.typography.bodyMedium.copy(color = ConduitColors.TextPrimary),
-                    cursorBrush = SolidColor(ConduitColors.Accent), modifier = Modifier.fillMaxWidth(),
-                )
-            }
-            Spacer(Modifier.width(8.dp))
-            val canSend = (draft.isNotBlank() || staged.isNotEmpty()) && !state.sending && !uploading && !state.room.isDisbanded
-            Box(
-                Modifier.size(40.dp).clip(CircleShape)
-                    .background(if (canSend) ConduitColors.Accent else ConduitColors.Accent.copy(alpha = 0.3f))
-                    .clickable(enabled = canSend) {
-                        scope.launch {
-                            var text = draft
-                            val files = staged
-                            if (files.isNotEmpty() && filesClient != null) {
-                                // Files go up first; their `@file:` lines lead the message (iOS roomMessageText).
-                                uploading = true
-                                try {
-                                    text = filesClient.messageText(draft, files)
-                                } catch (e: CancellationException) {
-                                    throw e
-                                } catch (e: Throwable) {
-                                    fileProblem = e.message
-                                    uploading = false
-                                    return@launch
-                                }
-                                uploading = false
-                            }
-                            if (session.send(text)) { draft = ""; staged = emptyList() }
+    ConduitBackdrop {
+        Column(Modifier.fillMaxSize().imePadding()) {
+            ConduitTopBar(
+                title = state.room.name,
+                subtitle = subtitle,
+                onBack = onBack,
+                actions = {
+                    ConduitControlCapsule {
+                        if (state.working && session.canStop) {
+                            ConduitCapsuleIconButton(
+                                icon = Icons.Rounded.Stop,
+                                contentDescription = tr("Stop"),
+                                tint = ConduitColors.Error,
+                                onClick = {
+                                    Haptics.tap(view)
+                                    scope.launch { session.stop() }
+                                },
+                            )
                         }
+                        if (session.canEditSettings) {
+                            ConduitCapsuleIconButton(
+                                icon = Icons.Rounded.Tune,
+                                contentDescription = tr("Group Settings"),
+                                onClick = {
+                                    Haptics.tap(view)
+                                    showSettings = true
+                                },
+                            )
+                        }
+                        Box {
+                            ConduitCapsuleIconButton(
+                                icon = Icons.Rounded.MoreVert,
+                                contentDescription = tr("More"),
+                                onClick = {
+                                    Haptics.tap(view)
+                                    menuOpen = true
+                                },
+                            )
+                            DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                                if (session.canEditSettings) {
+                                    DropdownMenuItem(
+                                        leadingIcon = { Icon(Icons.Rounded.Tune, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                                        text = { Text(tr("Group Settings")) },
+                                        onClick = { menuOpen = false; showSettings = true },
+                                    )
+                                }
+                                if (session.canRename) {
+                                    DropdownMenuItem(
+                                        leadingIcon = { Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                                        text = { Text(tr("Rename")) },
+                                        onClick = { menuOpen = false; renaming = state.room.name },
+                                    )
+                                }
+                                DropdownMenuItem(
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Rounded.DeleteOutline,
+                                            contentDescription = null,
+                                            tint = ConduitColors.Destructive,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    },
+                                    text = { Text(tr("Disband group chat"), color = ConduitColors.Destructive) },
+                                    onClick = { menuOpen = false; confirmDisband = true },
+                                )
+                            }
+                        }
+                    }
+                },
+            )
+
+            // Room status strip with lead crown & live status indicators
+            GroupRoomStatusStrip(
+                members = state.room.members,
+                statuses = state.statuses,
+                leadMemberId = leadMemberId,
+                roster = roster,
+                pictures = pictures,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = ConduitSpacing.ScreenHorizontal, vertical = 4.dp),
+            )
+
+            roomContext?.purpose?.takeIf { it.isNotBlank() }?.let { purpose ->
+                ConduitSettingsCard(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = ConduitSpacing.ScreenHorizontal, vertical = 4.dp),
+                    cornerRadius = ConduitRadius.RowHighlight,
+                ) {
+                    Text(
+                        text = purpose,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = ConduitColors.TextSecondary,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    )
+                }
+            }
+
+            state.error?.let {
+                SettingsNoticeBanner(
+                    message = it,
+                    isError = true,
+                    modifier = Modifier
+                        .padding(horizontal = ConduitSpacing.ScreenHorizontal, vertical = 4.dp)
+                        .clickable { session.clearError() },
+                )
+            }
+            fileProblem?.let {
+                SettingsNoticeBanner(
+                    message = it,
+                    modifier = Modifier
+                        .padding(horizontal = ConduitSpacing.ScreenHorizontal, vertical = 4.dp)
+                        .clickable { fileProblem = null },
+                )
+            }
+
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                when {
+                    state.loading -> CircularProgressIndicator(
+                        color = ConduitColors.Accent,
+                        strokeWidth = 2.dp,
+                        modifier = Modifier.align(Alignment.Center),
+                    )
+                    state.rows.isEmpty() -> ConduitEmptyState(
+                        icon = Icons.Rounded.Forum,
+                        title = state.room.name,
+                        description = tr("Say something. Use @ to address one bot, or @all."),
+                    )
+                    else -> LazyColumn(
+                        state = listState,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .conduitSoftEdgeFade(top = 12.dp, bottom = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        contentPadding = PaddingValues(16.dp),
+                    ) {
+                        items(state.rows, key = { it.key }) { row ->
+                            RoomMessage(
+                                row = row,
+                                members = state.room.members,
+                                leadMemberId = leadMemberId,
+                                roster = roster,
+                                pictures = pictures,
+                                pause = state.pauses[row.key],
+                                continuing = state.pauses[row.key]?.let { it.discussionEventId in state.continuing } == true,
+                                onContinue = { id -> scope.launch { session.continueDiscussion(id) } },
+                            )
+                        }
+                    }
+                }
+            }
+
+            state.pendingApprovals.forEach { approval ->
+                GroupApprovalCard(
+                    approval = approval,
+                    who = state.room.members.firstOrNull {
+                        it.memberId.equals(approval.memberId, true) || it.profile.equals(approval.memberId, true)
+                    }?.label ?: approval.memberId,
+                    enabled = session.canApprove,
+                    onAnswer = { choice -> scope.launch { session.approve(approval, choice) } },
+                    modifier = Modifier.padding(horizontal = ConduitSpacing.ScreenHorizontal, vertical = 4.dp),
+                )
+            }
+
+            // Live @mention autocomplete strip
+            val suggestions = GroupMentions.suggestions(draft, state.room.members)
+            if (suggestions.isNotEmpty()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = ConduitSpacing.ScreenHorizontal, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    suggestions.take(6).forEach { tag ->
+                        val chipInteraction = remember { MutableInteractionSource() }
+                        val chipShape = CircleShape
+                        Text(
+                            text = "@$tag",
+                            color = ConduitColors.Accent,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier
+                                .conduitPressable(interactionSource = chipInteraction)
+                                .clip(chipShape)
+                                .background(ConduitColors.Accent.copy(alpha = 0.14f), chipShape)
+                                .border(0.5.dp, ConduitColors.Accent.copy(alpha = 0.35f), chipShape)
+                                .clickable(
+                                    interactionSource = chipInteraction,
+                                    indication = ripple(bounded = true, color = ConduitColors.Accent.copy(alpha = 0.14f)),
+                                ) { draft = GroupMentions.completing(draft, tag) }
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                        )
+                    }
+                }
+            }
+
+            if (state.pendingText != null && !state.sending && state.error != null) {
+                SettingsNoticeBanner(
+                    message = trf("Retry sending: %s", state.pendingText.orEmpty()),
+                    modifier = Modifier.padding(horizontal = ConduitSpacing.ScreenHorizontal, vertical = 4.dp),
+                    trailing = {
+                        ConduitAccentButton(
+                            label = tr("Retry"),
+                            icon = Icons.Rounded.Refresh,
+                            style = AccentButtonStyle.TONAL,
+                            onClick = { scope.launch { session.retry() } },
+                        )
                     },
-                contentAlignment = Alignment.Center,
-            ) { Icon(ConduitIcons.Send, tr("Send"), tint = androidx.compose.ui.graphics.Color.White, modifier = Modifier.size(20.dp)) }
+                )
+            }
+
+            StagedRoomFiles(staged) { file -> staged = staged - file }
+
+            // Grounded room composer bar
+            val canSend = (draft.isNotBlank() || staged.isNotEmpty()) && !state.sending && !uploading && !state.room.isDisbanded
+            val composerShape = RoundedCornerShape(ConduitRadius.Composer)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 12.dp, vertical = 8.dp)
+                    .clip(composerShape)
+                    .background(ConduitColors.ComposerSurface, composerShape)
+                    .border(1.dp, ConduitColors.ComposerStroke, composerShape)
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.Bottom,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (filesClient != null && !state.room.isDisbanded) {
+                    ConduitCircleButton(
+                        icon = Icons.Rounded.AttachFile,
+                        contentDescription = tr("Attach a file"),
+                        tint = ConduitColors.TextSecondary,
+                        size = 40.dp,
+                        iconSize = 20.dp,
+                        enabled = !uploading,
+                        onClick = { filePicker.open() },
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 40.dp)
+                        .padding(horizontal = 6.dp, vertical = 9.dp),
+                    contentAlignment = Alignment.CenterStart,
+                ) {
+                    if (draft.isEmpty()) {
+                        Text(
+                            text = tr("Message the room"),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = ConduitColors.TextSecondary,
+                        )
+                    }
+                    BasicTextField(
+                        value = draft,
+                        onValueChange = { draft = it },
+                        maxLines = 6,
+                        textStyle = MaterialTheme.typography.bodyMedium.copy(color = ConduitColors.TextPrimary),
+                        cursorBrush = SolidColor(ConduitColors.Accent),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                val sendInteraction = remember { MutableInteractionSource() }
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .conduitPressable(interactionSource = sendInteraction, enabled = canSend)
+                        .clip(CircleShape)
+                        .background(
+                            if (canSend) ConduitColors.Accent else ConduitColors.TextPrimary.copy(alpha = 0.08f),
+                            CircleShape,
+                        )
+                        .clickable(
+                            interactionSource = sendInteraction,
+                            indication = ripple(bounded = true, color = ConduitColors.OnAccent.copy(alpha = 0.16f)),
+                            enabled = canSend,
+                            role = Role.Button,
+                        ) {
+                            Haptics.tap(view)
+                            scope.launch {
+                                var text = draft
+                                val files = staged
+                                if (files.isNotEmpty() && filesClient != null) {
+                                    uploading = true
+                                    try {
+                                        text = filesClient.messageText(draft, files)
+                                    } catch (e: CancellationException) {
+                                        throw e
+                                    } catch (e: Throwable) {
+                                        fileProblem = e.message
+                                        uploading = false
+                                        return@launch
+                                    }
+                                    uploading = false
+                                }
+                                if (session.send(text)) {
+                                    draft = ""
+                                    staged = emptyList()
+                                }
+                            }
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.ArrowUpward,
+                        contentDescription = tr("Send"),
+                        tint = if (canSend) ConduitColors.OnAccent else ConduitColors.TextTertiary,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            }
         }
     }
 
@@ -657,80 +971,175 @@ private fun GroupRoomScreen(
     renaming?.let { text ->
         AlertDialog(
             onDismissRequest = { renaming = null },
-            title = { Text(tr("Rename")) },
+            shape = RoundedCornerShape(24.dp),
+            containerColor = MaterialTheme.colorScheme.surface,
+            title = { Text(tr("Rename"), style = MaterialTheme.typography.titleMedium) },
             text = {
-                Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(ConduitColors.Surface).padding(12.dp)) {
-                    BasicTextField(
-                        value = text, onValueChange = { renaming = it }, singleLine = true,
-                        textStyle = MaterialTheme.typography.bodyMedium.copy(color = ConduitColors.TextPrimary),
-                        cursorBrush = SolidColor(ConduitColors.Accent), modifier = Modifier.fillMaxWidth(),
-                    )
-                }
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = { renaming = it },
+                    singleLine = true,
+                    colors = editorFieldColors(),
+                    modifier = Modifier.fillMaxWidth(),
+                )
             },
             confirmButton = {
                 TextButton(
                     enabled = text.isNotBlank() && text.trim() != state.room.name,
                     onClick = { renaming = null; scope.launch { session.rename(text) } },
-                ) { Text(tr("Save")) }
+                ) {
+                    Text(
+                        text = tr("Save"),
+                        color = if (text.isNotBlank() && text.trim() != state.room.name) ConduitColors.Accent else ConduitColors.TextSecondary,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
             },
-            dismissButton = { TextButton(onClick = { renaming = null }) { Text(tr("Cancel")) } },
+            dismissButton = {
+                TextButton(onClick = { renaming = null }) {
+                    Text(tr("Cancel"), color = ConduitColors.TextSecondary)
+                }
+            },
         )
     }
 
     if (confirmDisband) {
-        AlertDialog(
-            onDismissRequest = { confirmDisband = false },
-            title = { Text(tr("Disband this group chat?")) },
-            text = { Text(tr("It stops the room's work and can't be reopened.")) },
-            confirmButton = {
-                TextButton(onClick = { confirmDisband = false; scope.launch { session.disband() } }) {
-                    Text(tr("Disband"), color = ConduitColors.Attention)
-                }
-            },
-            dismissButton = { TextButton(onClick = { confirmDisband = false }) { Text(tr("Cancel")) } },
+        ConfirmationDialog(
+            title = tr("Disband this group chat?"),
+            message = tr("It stops the room's work and can't be reopened."),
+            confirmLabel = tr("Disband"),
+            isDestructive = true,
+            onConfirm = { confirmDisband = false; scope.launch { session.disband() } },
+            onDismiss = { confirmDisband = false },
         )
     }
 }
 
-/**
- * The members under the title, each a pill with its picture, its name and how
- * its turn went, scrolling sideways when they don't fit (iOS
- * `GroupRoomStatusStrip` + `GroupRoomStatusPill`).
- */
 @Composable
-private fun MemberPills(
+private fun GroupRoomStatusStrip(
     members: List<GroupMember>,
     statuses: Map<String, GroupMemberStatus>,
+    leadMemberId: String?,
     roster: List<BotProfile>,
     pictures: BotPictureCache,
+    modifier: Modifier = Modifier,
 ) {
     if (members.isEmpty()) return
     Row(
-        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        modifier = modifier.horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
         members.forEach { member ->
+            val key = member.identityKey
+            val status = statuses[key]
+            val crown = !leadMemberId.isNullOrBlank() &&
+                !member.memberId.isNullOrBlank() &&
+                member.memberId.equals(leadMemberId, ignoreCase = true)
             val bot = rosterBot(member, roster)
-            Row(
-                Modifier.clip(RoundedCornerShape(14.dp)).background(ConduitColors.Accent.copy(alpha = 0.06f))
-                    .padding(start = 3.dp, end = 10.dp, top = 3.dp, bottom = 3.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                if (bot != null) BotPictureFace(bot, size = 20.dp, pictures = pictures) else InitialFace(member.label, 20.dp)
-                Spacer(Modifier.width(5.dp))
-                Text(
-                    member.label, color = ConduitColors.TextPrimary, style = MaterialTheme.typography.labelSmall,
-                    maxLines = 1,
-                )
-                statuses[member.identityKey]?.let {
-                    Text(" ${it.label}", color = ConduitColors.TextSecondary, style = MaterialTheme.typography.labelSmall, maxLines = 1)
-                }
-            }
+            GroupMemberStatusPill(
+                member = member,
+                bot = bot,
+                pictures = pictures,
+                status = status,
+                crown = crown,
+            )
         }
     }
 }
 
-/** The roster bot a member is (iOS `GroupRoomTurns.rosterBot`); a peer's bot isn't one of ours. */
+@Composable
+private fun GroupMemberStatusPill(
+    member: GroupMember,
+    bot: BotProfile?,
+    pictures: BotPictureCache,
+    status: GroupMemberStatus?,
+    crown: Boolean,
+) {
+    val (tint, statusIcon, spoken) = when (status) {
+        GroupMemberStatus.NeedsApproval -> Triple(ConduitColors.Attention, Icons.Rounded.Shield, tr("Needs approval"))
+        GroupMemberStatus.Responding -> Triple(ConduitColors.Accent, Icons.Rounded.Sync, tr("Responding"))
+        GroupMemberStatus.Waiting -> Triple(ConduitColors.AuraText, Icons.Rounded.HourglassTop, tr("Waiting"))
+        GroupMemberStatus.Replied -> Triple(ConduitColors.Success, Icons.Rounded.Check, tr("Replied"))
+        GroupMemberStatus.Passed -> Triple(ConduitColors.TextSecondary, Icons.Rounded.RemoveCircleOutline, tr("Passed"))
+        GroupMemberStatus.Failed -> Triple(ConduitColors.Error, Icons.Rounded.ErrorOutline, tr("Failed"))
+        GroupMemberStatus.Stopped -> Triple(ConduitColors.TextSecondary, Icons.Rounded.StopCircle, tr("Stopped"))
+        GroupMemberStatus.Unavailable -> Triple(ConduitColors.TextTertiary, Icons.Rounded.Block, tr("Unavailable"))
+        null -> Triple(ConduitColors.TextSecondary, null, "")
+    }
+
+    val shape = CircleShape
+    val fill = when (status) {
+        GroupMemberStatus.NeedsApproval, GroupMemberStatus.Responding, GroupMemberStatus.Failed ->
+            tint.copy(alpha = 0.14f)
+        null -> ConduitColors.CardFill
+        else -> tint.copy(alpha = 0.09f)
+    }
+    val border = when (status) {
+        GroupMemberStatus.NeedsApproval, GroupMemberStatus.Responding, GroupMemberStatus.Failed ->
+            tint.copy(alpha = 0.45f)
+        null -> ConduitColors.CardStroke
+        else -> tint.copy(alpha = 0.25f)
+    }
+
+    Row(
+        modifier = Modifier
+            .clip(shape)
+            .background(fill, shape)
+            .border(0.5.dp, border, shape)
+            .padding(start = 4.dp, end = 10.dp, top = 4.dp, bottom = 4.dp)
+            .semantics(mergeDescendants = true) {
+                val stateText = buildList {
+                    if (crown) add(tr("Lead"))
+                    if (spoken.isNotEmpty()) add(spoken)
+                }.joinToString(", ")
+                if (stateText.isNotEmpty()) stateDescription = stateText
+            },
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        if (bot != null) {
+            BotPictureFace(bot, size = 20.dp, pictures = pictures)
+        } else {
+            InitialFace(member.label, 20.dp)
+        }
+        if (crown) {
+            Icon(
+                imageVector = Icons.Rounded.WorkspacePremium,
+                contentDescription = tr("Lead bot"),
+                tint = ConduitColors.Attention,
+                modifier = Modifier.size(14.dp),
+            )
+        }
+        Text(
+            text = member.label,
+            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+            color = ConduitColors.TextPrimary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        if (status == GroupMemberStatus.Responding) {
+            ConduitLiveDot(color = ConduitColors.Accent, size = 7.dp, pulsing = true, bordered = false)
+        } else if (statusIcon != null) {
+            Icon(
+                imageVector = statusIcon,
+                contentDescription = null,
+                tint = tint,
+                modifier = Modifier.size(12.dp),
+            )
+        }
+        if (spoken.isNotEmpty()) {
+            Text(
+                text = spoken,
+                style = MaterialTheme.typography.labelSmall,
+                color = tint,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
 private fun rosterBot(member: GroupMember?, roster: List<BotProfile>): BotProfile? {
     if (member == null || member.isPeer) return null
     val profile = member.profile?.trim().orEmpty()
@@ -742,7 +1151,6 @@ private fun rosterBot(member: GroupMember?, roster: List<BotProfile>): BotProfil
         ?: roster.firstOrNull { it.displayLabel == label }
 }
 
-/** The member a message row's actor is, matched on member id then profile (as the approvals match). */
 private fun memberOf(row: GroupRow.Member, members: List<GroupMember>): GroupMember? {
     val id = row.event.actor.id.trim()
     if (id.isEmpty()) return null
@@ -753,68 +1161,127 @@ private fun memberOf(row: GroupRow.Member, members: List<GroupMember>): GroupMem
 private fun RoomMessage(
     row: GroupRow,
     members: List<GroupMember>,
+    leadMemberId: String?,
     pictures: BotPictureCache,
     roster: List<BotProfile> = emptyList(),
-    pause: app.conduit.android.data.GroupPause? = null,
+    pause: GroupPause? = null,
     continuing: Boolean = false,
     onContinue: (String) -> Unit = {},
 ) {
+    val bubbleShape = RoundedCornerShape(ConduitRadius.UserBubble)
     when (row) {
         is GroupRow.User -> Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
-            Column(
-                Modifier.clip(RoundedCornerShape(18.dp))
-                    .background(if (row.scheduled) ConduitColors.Surface else ConduitColors.UserBubble)
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
-            ) {
-                if (row.scheduled) Text(tr("Scheduled job"), color = ConduitColors.Scheduled, style = MaterialTheme.typography.labelSmall)
+            val userBubbleMod = if (row.scheduled) {
+                Modifier
+                    .clip(bubbleShape)
+                    .background(ConduitColors.CardFill, bubbleShape)
+                    .border(0.5.dp, ConduitColors.CardStroke, bubbleShape)
+            } else {
+                Modifier
+                    .clip(bubbleShape)
+                    .background(
+                        Brush.linearGradient(listOf(ConduitColors.UserBubble, ConduitColors.UserBubbleShade)),
+                        bubbleShape,
+                    )
+            }
+            Column(userBubbleMod.padding(horizontal = 14.dp, vertical = 10.dp)) {
+                if (row.scheduled) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier.padding(bottom = 3.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Schedule,
+                            contentDescription = null,
+                            tint = ConduitColors.Scheduled,
+                            modifier = Modifier.size(12.dp),
+                        )
+                        Text(tr("Scheduled job"), color = ConduitColors.Scheduled, style = MaterialTheme.typography.labelSmall)
+                    }
+                }
                 Text(
-                    mentioned(row.text, members, tagColor = if (row.scheduled) ConduitColors.TextPrimary else androidx.compose.ui.graphics.Color.White),
-                    color = if (row.scheduled) ConduitColors.TextPrimary else androidx.compose.ui.graphics.Color.White,
+                    text = mentioned(row.text, members, tagColor = if (row.scheduled) ConduitColors.Accent else ConduitColors.OnUserBubble),
+                    color = if (row.scheduled) ConduitColors.TextPrimary else ConduitColors.OnUserBubble,
+                    style = MaterialTheme.typography.bodyMedium,
                 )
             }
         }
         is GroupRow.Member -> {
-            val bot = rosterBot(memberOf(row, members), roster)
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                // Its face beside the name, as iOS' group bubble header draws it.
-                if (bot != null) BotPictureFace(bot, size = 28.dp, pictures = pictures) else InitialFace(row.author, 28.dp)
-                Column(Modifier.weight(1f)) {
-                    Text(row.author, color = ConduitColors.TextSecondary, style = MaterialTheme.typography.labelMedium)
-                    Column(
-                        Modifier.clip(RoundedCornerShape(18.dp)).background(ConduitColors.Surface)
-                            .padding(horizontal = 14.dp, vertical = 10.dp),
+            val member = memberOf(row, members)
+            val bot = rosterBot(member, roster)
+            val isLead = !leadMemberId.isNullOrBlank() &&
+                member != null &&
+                !member.memberId.isNullOrBlank() &&
+                member.memberId.equals(leadMemberId, ignoreCase = true)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (bot != null) BotPictureFace(bot, size = 30.dp, pictures = pictures) else InitialFace(row.author, 30.dp)
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        Text(mentioned(row.text, members, tagColor = ConduitColors.Accent), color = ConduitColors.TextPrimary)
+                        Text(
+                            text = row.author,
+                            color = ConduitColors.TextSecondary,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        if (isLead) {
+                            Icon(
+                                imageVector = Icons.Rounded.WorkspacePremium,
+                                contentDescription = tr("Lead bot"),
+                                tint = ConduitColors.Attention,
+                                modifier = Modifier.size(13.dp),
+                            )
+                        }
+                    }
+                    ConduitSettingsCard(cornerRadius = ConduitRadius.GlassSurface) {
+                        Text(
+                            text = mentioned(row.text, members, tagColor = ConduitColors.Accent),
+                            color = ConduitColors.TextPrimary,
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        )
                     }
                 }
             }
         }
         is GroupRow.Caption -> Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
             Text(
-                row.text, color = ConduitColors.TextTertiary, style = MaterialTheme.typography.labelSmall,
-                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                text = row.text,
+                color = ConduitColors.TextTertiary,
+                style = MaterialTheme.typography.labelSmall,
+                textAlign = TextAlign.Center,
             )
             if (row.turnLimit && pause != null) {
-                Text(
-                    "▸ ${tr("Continue")}",
-                    color = if (continuing) ConduitColors.TextSecondary else ConduitColors.Accent,
-                    style = MaterialTheme.typography.labelLarge,
-                    modifier = Modifier.padding(top = 4.dp).clip(RoundedCornerShape(14.dp))
-                        .background(ConduitColors.AccentSoft)
-                        .clickable(enabled = !continuing) { onContinue(pause.discussionEventId) }
-                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                Spacer(Modifier.height(6.dp))
+                ConduitAccentButton(
+                    label = tr("Continue"),
+                    icon = Icons.Rounded.PlayArrow,
+                    style = AccentButtonStyle.TONAL,
+                    enabled = !continuing,
+                    onClick = { onContinue(pause.discussionEventId) },
                 )
             }
         }
-        is GroupRow.Notice -> Text(
-            row.text, color = ConduitColors.TextSecondary, style = MaterialTheme.typography.bodySmall,
-            modifier = Modifier.fillMaxWidth(), textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-        )
+        is GroupRow.Notice -> Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+            Text(
+                text = row.text,
+                color = ConduitColors.TextSecondary,
+                style = MaterialTheme.typography.labelSmall,
+                textAlign = TextAlign.Center,
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(ConduitColors.CardFill, CircleShape)
+                    .border(0.5.dp, ConduitColors.CardStroke, CircleShape)
+                    .padding(horizontal = 12.dp, vertical = 5.dp),
+            )
+        }
     }
 }
 
-/** [text] with the room's recognised @tags styled as mentions; other @words stay plain. */
-private fun mentioned(text: String, members: List<GroupMember>, tagColor: androidx.compose.ui.graphics.Color): AnnotatedString =
+private fun mentioned(text: String, members: List<GroupMember>, tagColor: Color): AnnotatedString =
     buildAnnotatedString {
         var at = 0
         for ((range, _) in GroupMentions.spans(text, members)) {
@@ -827,20 +1294,96 @@ private fun mentioned(text: String, members: List<GroupMember>, tagColor: androi
         append(text.substring(at))
     }
 
-/** A member's tool call the room is holding for an answer: Allow once or Deny. */
 @Composable
-private fun ApprovalRow(approval: GroupPendingApproval, who: String, enabled: Boolean, onAnswer: (String) -> Unit) {
-    Column(
-        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)
-            .clip(RoundedCornerShape(14.dp)).background(ConduitColors.Surface).padding(12.dp),
+private fun GroupApprovalCard(
+    approval: GroupPendingApproval,
+    who: String,
+    enabled: Boolean,
+    onAnswer: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    ConduitChatCard(
+        cornerRadius = ConduitRadius.ChatCard,
+        tint = ConduitColors.Attention.copy(alpha = 0.08f),
+        modifier = modifier.fillMaxWidth(),
     ) {
-        Text(trf("%s needs approval", who), color = ConduitColors.Attention, style = MaterialTheme.typography.labelLarge)
-        if (approval.description.isNotBlank()) Text(tr(approval.description), color = ConduitColors.TextPrimary, style = MaterialTheme.typography.bodySmall)
-        if (approval.command.isNotBlank()) Text(approval.command, color = ConduitColors.TextSecondary, style = MaterialTheme.typography.bodySmall, maxLines = 4, overflow = TextOverflow.Ellipsis)
-        if (enabled) {
-            Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                if (approval.allows("once")) TextButton(onClick = { onAnswer("once") }) { Text(tr("Allow once")) }
-                if (approval.allows("deny")) TextButton(onClick = { onAnswer("deny") }) { Text(tr("Deny"), color = ConduitColors.Attention) }
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Shield,
+                    contentDescription = null,
+                    tint = ConduitColors.Attention,
+                    modifier = Modifier.size(18.dp),
+                )
+                Text(
+                    text = trf("%s needs approval", who),
+                    style = MaterialTheme.typography.labelLarge.copy(
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 0.2.sp,
+                    ),
+                    color = ConduitColors.Attention,
+                )
+            }
+            if (approval.description.isNotBlank()) {
+                SelectionContainer {
+                    Text(
+                        text = tr(approval.description),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = ConduitColors.TextPrimary,
+                    )
+                }
+            }
+            if (approval.command.isNotBlank()) {
+                SelectionContainer {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 160.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(ConduitColors.TextPrimary.copy(alpha = 0.06f))
+                            .verticalScroll(rememberScrollState())
+                            .padding(10.dp),
+                    ) {
+                        Text(
+                            text = approval.command,
+                            style = MaterialTheme.typography.labelMedium.copy(fontFamily = FontFamily.Monospace),
+                            color = ConduitColors.TextPrimary,
+                        )
+                    }
+                }
+            }
+            if (enabled) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (approval.allows("once")) {
+                        ConduitAccentButton(
+                            label = tr("Allow once"),
+                            icon = Icons.Rounded.PlayArrow,
+                            style = AccentButtonStyle.PRIMARY,
+                            onClick = { onAnswer("once") },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    if (approval.allows("deny")) {
+                        ConduitAccentButton(
+                            label = tr("Deny"),
+                            icon = Icons.Rounded.Close,
+                            style = AccentButtonStyle.DESTRUCTIVE,
+                            onClick = { onAnswer("deny") },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
             }
         }
     }

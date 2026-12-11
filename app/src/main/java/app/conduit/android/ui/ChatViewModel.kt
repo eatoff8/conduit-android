@@ -12,12 +12,16 @@ import app.conduit.android.data.AttachmentText
 import app.conduit.android.data.AttachmentTypePolicy
 import app.conduit.android.data.BusyInputMode
 import app.conduit.android.data.BotMentions
+import app.conduit.android.data.BotSaveResult
 import app.conduit.android.data.ChatCache
 import app.conduit.android.data.ComposerSendChoice
 import app.conduit.android.data.ChatIds
 import app.conduit.android.data.ChatReducer
 import app.conduit.android.data.ChatState
 import app.conduit.android.data.ConnectionStatus
+import app.conduit.android.data.ModelConfirmRequired
+import app.conduit.android.data.ModelInfo
+import app.conduit.android.data.ProviderInfo
 import app.conduit.android.data.ReplyPictures
 import app.conduit.android.data.ReplySpeedSetting
 import app.conduit.android.data.Resumed
@@ -29,6 +33,7 @@ import app.conduit.android.net.RpcSocketClosedException
 import app.conduit.android.net.SocketState
 import app.conduit.android.proto.Approval
 import app.conduit.android.proto.ApprovalStatus
+import app.conduit.android.proto.BotMode
 import app.conduit.android.proto.ChatMessage
 import app.conduit.android.proto.ClarifyActivity
 import app.conduit.android.proto.ClarifyOutcome
@@ -85,6 +90,56 @@ data class ContextMeter(
     /** A `session.compress` is on the wire. */
     val compressing: Boolean = false,
 )
+
+/**
+ * Confirmation requested by Hermes before switching to a guarded/expensive model.
+ */
+data class ModelConfirmPrompt(
+    val provider: String,
+    val model: String,
+    val reasoning: String,
+    val message: String,
+)
+
+/**
+ * Active model catalog, selection, and reasoning effort for the in-chat Model Picker sheet.
+ */
+data class ChatModelState(
+    val providers: List<ProviderInfo> = emptyList(),
+    val model: String = "",
+    val provider: String = "",
+    val reasoning: String = "medium",
+    val loading: Boolean = false,
+    val saving: Boolean = false,
+    val error: String? = null,
+    val confirmPrompt: ModelConfirmPrompt? = null,
+)
+
+/**
+ * Ensures the currently active [model] / [provider] appears in [providers] so the picker
+ * can always highlight the active row even when a provider has no cached model list yet
+ * (matching iOS `modelProvidersIncludingCurrentSelection`).
+ */
+internal fun modelProvidersIncludingCurrent(
+    providers: List<ProviderInfo>,
+    model: String,
+    provider: String,
+): List<ProviderInfo> {
+    val cleanProvider = provider.trim()
+    val cleanModel = model.trim()
+    if (cleanModel.isEmpty() || cleanProvider.isEmpty() || ProviderInfo.normalized(cleanProvider) == "custom") {
+        return providers
+    }
+    val current = ModelInfo(id = cleanModel, label = null, reasoningCapable = false)
+    val index = providers.indexOfFirst { it.matches(cleanProvider) }
+    if (index < 0) {
+        return listOf(ProviderInfo(name = cleanProvider, models = listOf(current), isCurrent = true)) + providers
+    }
+    if (providers[index].models.isNotEmpty()) return providers
+    return providers.mapIndexed { offset, row ->
+        if (offset == index) row.copy(models = listOf(current)) else row
+    }
+}
 
 /**
  * One open chat. Holds [ids] (live + stored), seeds [ChatState] from
@@ -328,6 +383,14 @@ class ChatViewModel(
      */
     val botRoster: StateFlow<List<app.conduit.android.proto.BotProfile>> = _botRoster.asStateFlow()
 
+    /** Resolved display name for this chat's agent (custom default bot title/displayName, else "Hermes"). */
+    fun resolvedAgentName(): String = ComposerPlaceholder.agentName(activeProfile, _botRoster.value)
+
+    private val _modelState = MutableStateFlow(ChatModelState())
+
+    /** Active model catalog, current model/provider, and reasoning effort for this chat. */
+    val modelState: StateFlow<ChatModelState> = _modelState.asStateFlow()
+
     /**
      * The profile's bot picture for the chat's top bar (`profiles.get_asset`,
      * as Bots Home reads it); null when it has none.
@@ -360,6 +423,7 @@ class ChatViewModel(
         }
         viewModelScope.launch { loadSlashCommands() }
         viewModelScope.launch { loadBusyInputMode() }
+        loadModelCatalog(force = false)
         // A review card reads its rounds from this chat's Hermes, as iOS
         // installs its reader (`AppState+Boards.swift:212-219`).
         ReviewRounds.shared.read = { id, round -> readReviewRound(id, round) }
@@ -581,7 +645,7 @@ class ChatViewModel(
      */
     fun replyTo(text: String) {
         if (text.isBlank()) return
-        _replyReference.value = ComposerReplyReference(authorName = AGENT_NAME, text = text)
+        _replyReference.value = ComposerReplyReference(authorName = resolvedAgentName(), text = text)
     }
 
     /** The chip's ×: the reply no longer travels with the next message. */
@@ -654,6 +718,7 @@ class ChatViewModel(
             try {
                 mentionRoster = connection.botRoster()?.bots.orEmpty()
                 _botRoster.value = mentionRoster
+                seedModelFromRoster(mentionRoster)
                 // The roster arrives after the first keystrokes: offer again.
                 refreshSuggestions(_composer.value)
             } catch (e: CancellationException) {
@@ -662,6 +727,255 @@ class ChatViewModel(
                 // A gateway without Bot Mode has no roster: mentions stay plain text.
             }
         }
+    }
+
+    private fun seedModelFromRoster(roster: List<app.conduit.android.proto.BotProfile>) {
+        val current = _modelState.value
+        if (current.model.isNotBlank()) return
+        val bot = matchingBot(roster) ?: return
+        val botModel = bot.model?.trim().orEmpty()
+        if (botModel.isEmpty()) return
+        val botProvider = bot.provider?.trim().orEmpty()
+        _modelState.update { state ->
+            if (state.model.isNotBlank()) {
+                state
+            } else {
+                state.copy(
+                    model = botModel,
+                    provider = botProvider.ifBlank { state.provider },
+                    providers = modelProvidersIncludingCurrent(
+                        state.providers,
+                        botModel,
+                        botProvider.ifBlank { state.provider },
+                    ),
+                )
+            }
+        }
+    }
+
+    private fun matchingBot(roster: List<app.conduit.android.proto.BotProfile>): app.conduit.android.proto.BotProfile? {
+        val target = activeProfile
+        return roster.firstOrNull { it.name.equals(target, ignoreCase = true) }
+            ?: if (BotMode.isDefaultProfile(target)) {
+                roster.firstOrNull { it.isDefault || BotMode.isDefaultProfile(it.name) }
+            } else {
+                null
+            }
+    }
+
+    /**
+     * Loads the gateway's provider/model catalog and this chat's active model & reasoning effort.
+     * When [force] is false (background seed on chat open), failures stay silent.
+     */
+    fun loadModelCatalog(force: Boolean = true) {
+        viewModelScope.launch {
+            if (force) {
+                _modelState.update { it.copy(loading = true, error = null) }
+            }
+            try {
+                val defaults = connection.modelDefaults()
+                val isSeparateBot = !activeProfile.equals(profile, ignoreCase = true)
+                val botDetails = if (isSeparateBot) {
+                    try {
+                        connection.botManager()?.describe(activeProfile)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        null
+                    }
+                } else {
+                    null
+                }
+                val rosterBot = matchingBot(_botRoster.value)
+                val defaultSel = defaults?.selection
+                val resolvedProvider = when {
+                    isSeparateBot -> botDetails?.provider?.trim().orEmpty()
+                        .ifEmpty { rosterBot?.provider?.trim().orEmpty() }
+                        .ifEmpty { defaultSel?.first.orEmpty() }
+                    else -> defaultSel?.first.orEmpty()
+                        .ifEmpty { rosterBot?.provider?.trim().orEmpty() }
+                }
+                val resolvedModel = when {
+                    isSeparateBot -> botDetails?.model?.trim().orEmpty()
+                        .ifEmpty { rosterBot?.model?.trim().orEmpty() }
+                        .ifEmpty { defaultSel?.second.orEmpty() }
+                    else -> defaultSel?.second.orEmpty()
+                        .ifEmpty { rosterBot?.model?.trim().orEmpty() }
+                }
+                val resolvedReasoning = defaults?.reasoning?.trim().orEmpty()
+                    .ifEmpty { _modelState.value.reasoning }
+                val rawProviders = defaults?.providers ?: _modelState.value.providers
+                val providers = modelProvidersIncludingCurrent(rawProviders, resolvedModel, resolvedProvider)
+                _modelState.update { state ->
+                    state.copy(
+                        providers = providers,
+                        model = resolvedModel.ifEmpty { state.model },
+                        provider = resolvedProvider.ifEmpty { state.provider },
+                        reasoning = resolvedReasoning,
+                        loading = false,
+                        error = if (force && defaults == null && providers.isEmpty()) {
+                            tr("Couldn't load Hermes' model catalog.")
+                        } else {
+                            null
+                        },
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                _modelState.update { state ->
+                    state.copy(
+                        loading = false,
+                        error = if (force) {
+                            t.message?.takeIf { it.isNotBlank() } ?: tr("Couldn't load Hermes' model catalog.")
+                        } else {
+                            state.error
+                        },
+                    )
+                }
+            }
+        }
+    }
+
+    /**
+     * Switches the active chat/profile model and reasoning effort immediately.
+     * Updates both [modelState] and the matching [botRoster] entry on success.
+     */
+    fun selectModel(
+        provider: String,
+        model: String,
+        reasoning: String = _modelState.value.reasoning,
+        confirmed: Boolean = false,
+        onSuccess: () -> Unit = {},
+    ) {
+        val current = _modelState.value
+        val targetModel = model.trim()
+        if (targetModel.isEmpty()) return
+        val targetProvider = provider.trim()
+            .ifEmpty { current.provider.trim() }
+            .ifEmpty { current.providers.firstOrNull { it.isCurrent }?.name.orEmpty() }
+            .ifEmpty { current.providers.firstOrNull()?.name.orEmpty() }
+        val targetReasoning = reasoning.trim().ifEmpty { current.reasoning.ifEmpty { "medium" } }
+        val modelChanged = targetModel != current.model.trim() ||
+            ProviderInfo.normalized(targetProvider) != ProviderInfo.normalized(current.provider)
+        val reasoningChanged = targetReasoning.lowercase() != current.reasoning.trim().lowercase()
+        if (!modelChanged && !reasoningChanged && !confirmed) {
+            onSuccess()
+            return
+        }
+        viewModelScope.launch {
+            _modelState.update { it.copy(saving = true, error = null, confirmPrompt = null) }
+            try {
+                val isSeparateBot = !activeProfile.equals(profile, ignoreCase = true)
+                val manager = connection.botManager()
+                if ((isSeparateBot || confirmed) && manager != null) {
+                    if (modelChanged || confirmed) {
+                        when (val res = manager.saveModel(activeProfile, targetProvider, targetModel, confirmed)) {
+                            is BotSaveResult.ConfirmModel -> {
+                                _modelState.update {
+                                    it.copy(
+                                        saving = false,
+                                        confirmPrompt = ModelConfirmPrompt(
+                                            provider = targetProvider,
+                                            model = targetModel,
+                                            reasoning = targetReasoning,
+                                            message = res.message,
+                                        ),
+                                    )
+                                }
+                                return@launch
+                            }
+                            is BotSaveResult.Failed -> {
+                                _modelState.update { it.copy(saving = false, error = res.message) }
+                                return@launch
+                            }
+                            is BotSaveResult.Saved -> Unit
+                        }
+                    }
+                    if (reasoningChanged) {
+                        val saved = manager.reasoningWriter?.invoke(activeProfile, targetReasoning) ?: true
+                        if (!saved) {
+                            _modelState.update {
+                                it.copy(saving = false, error = tr("The reasoning was not saved."))
+                            }
+                            return@launch
+                        }
+                    }
+                } else {
+                    connection.setMainModel(targetProvider, targetModel, targetReasoning)
+                }
+                _modelState.update { state ->
+                    state.copy(
+                        providers = modelProvidersIncludingCurrent(state.providers, targetModel, targetProvider),
+                        provider = targetProvider,
+                        model = targetModel,
+                        reasoning = targetReasoning,
+                        saving = false,
+                        error = null,
+                        confirmPrompt = null,
+                    )
+                }
+                // Reflect the updated model immediately in botRoster for chat header & chips.
+                val updatedRoster = _botRoster.value.map { bot ->
+                    val matches = bot.name.equals(activeProfile, ignoreCase = true) ||
+                        (BotMode.isDefaultProfile(activeProfile) && (bot.isDefault || BotMode.isDefaultProfile(bot.name)))
+                    if (matches) bot.copy(model = targetModel, provider = targetProvider.ifEmpty { bot.provider }) else bot
+                }
+                mentionRoster = updatedRoster
+                _botRoster.value = updatedRoster
+                onSuccess()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: ModelConfirmRequired) {
+                _modelState.update {
+                    it.copy(
+                        saving = false,
+                        confirmPrompt = ModelConfirmPrompt(
+                            provider = targetProvider,
+                            model = targetModel,
+                            reasoning = targetReasoning,
+                            message = e.message?.takeIf { m -> m.isNotBlank() }
+                                ?: tr("Hermes requires confirmation before using this model."),
+                        ),
+                    )
+                }
+            } catch (t: Throwable) {
+                _modelState.update {
+                    it.copy(
+                        saving = false,
+                        error = t.message?.takeIf { m -> m.isNotBlank() } ?: tr("Could not switch the model."),
+                    )
+                }
+            }
+        }
+    }
+
+    /** Updates reasoning effort while keeping the current model and provider. */
+    fun selectReasoning(reasoning: String) {
+        val current = _modelState.value
+        val model = current.model.ifBlank { matchingBot(_botRoster.value)?.model.orEmpty() }
+        if (model.isBlank()) {
+            _modelState.update { it.copy(reasoning = reasoning) }
+            return
+        }
+        selectModel(provider = current.provider, model = model, reasoning = reasoning)
+    }
+
+    /** Confirms a guarded/expensive model switch that Hermes asked the user to confirm. */
+    fun confirmPendingModel(onSuccess: () -> Unit = {}) {
+        val pending = _modelState.value.confirmPrompt ?: return
+        selectModel(
+            provider = pending.provider,
+            model = pending.model,
+            reasoning = pending.reasoning,
+            confirmed = true,
+            onSuccess = onSuccess,
+        )
+    }
+
+    /** Dismisses an expensive-model confirmation prompt without switching. */
+    fun dismissModelConfirm() {
+        _modelState.update { it.copy(confirmPrompt = null) }
     }
 
     /** Convenience: send current composer text. */
@@ -1864,6 +2178,8 @@ class ChatViewModel(
                 }
                 deliverHeld(stillHeld, ids.live ?: ids.stored)
                 loadBusyInputMode()
+                if (_botRoster.value.isEmpty()) loadMentionRoster()
+                if (_modelState.value.providers.isEmpty()) loadModelCatalog(force = false)
             } catch (t: Throwable) {
                 if (!isSocketDown(t)) {
                     applyImmediate { it.copy(error = dashboardErrorMessage(t)) }
@@ -1920,7 +2236,7 @@ class ChatViewModel(
                 dropHeldRow(held.id)
                 _composer.value = held.draftText ?: held.text
                 _replyReference.value = held.replyQuote?.let {
-                    ComposerReplyReference(authorName = AGENT_NAME, text = it)
+                    ComposerReplyReference(authorName = resolvedAgentName(), text = it)
                 }
                 refreshSuggestions(_composer.value)
                 applyImmediate { it.copy(error = failureMessage(held.mode, t), busy = false) }

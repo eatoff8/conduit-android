@@ -1,9 +1,5 @@
 package app.conduit.android.ui
 
-import app.conduit.android.data.tr
-import app.conduit.android.data.trf
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -17,14 +13,23 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.CreateNewFolder
+import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.FolderOff
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -40,29 +45,42 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import app.conduit.android.data.tr
+import app.conduit.android.data.trf
+import app.conduit.android.proto.ProjectSummary
 import app.conduit.android.proto.WorkspaceEntry
+import app.conduit.android.ui.theme.AccentButtonStyle
+import app.conduit.android.ui.theme.ConduitAccentButton
 import app.conduit.android.ui.theme.ConduitColors
+import app.conduit.android.ui.theme.ConduitEmptyState
+import app.conduit.android.ui.theme.ConduitHairlineDivider
+import app.conduit.android.ui.theme.ConduitRadius
+import app.conduit.android.ui.theme.ConduitSettingsCard
+import app.conduit.android.ui.theme.ConduitSheetHeader
+import app.conduit.android.ui.theme.ConduitSpacing
+import app.conduit.android.ui.theme.SettingsNoticeBanner
 import kotlinx.coroutines.launch
 
 /**
- * New Project (`ProjectCreateSheet`, SidebarView.swift:2178-2352): a name and
- * the Hermes host folders the project covers. The Idea section is left out:
- * the protocol doc has no route for writing `IDEA.md`, so no field is shown
- * that couldn't be saved. Plan 2 task 2.7 slice B.
+ * New Project sheet using `ConduitSheetHeader`, `ConduitSettingsCard`,
+ * `ConduitAccentButton`, and `Icons.Rounded.*` while preserving multi-folder creation and
+ * remote host browsing via [ProjectFolderPickerSheet].
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ProjectCreateSheet(
     viewModel: ProjectsViewModel,
     onDismiss: () -> Unit,
-    onCreated: (app.conduit.android.proto.ProjectSummary) -> Unit,
+    onCreated: (ProjectSummary) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     var name by remember { mutableStateOf("") }
@@ -74,8 +92,6 @@ fun ProjectCreateSheet(
     val clash = viewModel.creationProblem(name, folders)
     val canCreate = name.trim().isNotEmpty() && folders.isNotEmpty() && !isCreating && clash == null
 
-    // The picker starts at Home's folder, else the host's home folder
-    // (iOS `projectFolderPickerRoot`, AppState+Projects.swift:535-542).
     val pickerRoot = viewModel.state.value.projects
         .firstOrNull { it.isHome }
         ?.primaryPath
@@ -103,133 +119,141 @@ fun ProjectCreateSheet(
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = ConduitColors.Background,
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp)
-                .padding(bottom = 24.dp)
-                .navigationBarsPadding(),
-            verticalArrangement = Arrangement.spacedBy(18.dp),
-        ) {
-            Text(
-                text = tr("New Project"),
-                color = ConduitColors.TextPrimary,
-                fontSize = 22.sp,
-                fontWeight = FontWeight.Bold,
+        Column(modifier = Modifier.fillMaxWidth().navigationBarsPadding()) {
+            ConduitSheetHeader(
+                title = tr("New Project"),
+                onDismiss = { if (!isCreating) onDismiss() },
+                dismissLabel = tr("Cancel"),
             )
-
-            SheetSection(tr("Name")) {
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it; message = null },
-                    placeholder = { Text(tr("e.g. Skunkworks")) },
-                    singleLine = true,
-                    enabled = !isCreating,
-                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
-                    colors = sheetFieldColors(),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Text(
-                    text = tr("Name a workspace and add one or more folders."),
-                    color = ConduitColors.TextSecondary,
-                    fontSize = 13.sp,
-                )
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(tr("Profile"), color = ConduitColors.TextSecondary, fontSize = 15.sp)
-                    Spacer(Modifier.weight(1f))
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = ConduitSpacing.ScreenHorizontal, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                SheetSection(tr("Name")) {
+                    OutlinedTextField(
+                        value = name,
+                        onValueChange = { name = it; message = null },
+                        placeholder = { Text(tr("e.g. Skunkworks")) },
+                        singleLine = true,
+                        enabled = !isCreating,
+                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
+                        colors = sheetFieldColors(),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
                     Text(
-                        text = profileDisplayName(viewModel.currentProfile),
-                        color = ConduitColors.TextPrimary,
-                        fontSize = 15.sp,
+                        text = tr("Name a workspace and add one or more folders."),
+                        color = ConduitColors.TextSecondary,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(tr("Profile"), color = ConduitColors.TextSecondary, style = MaterialTheme.typography.bodyMedium)
+                        Spacer(Modifier.weight(1f))
+                        Text(
+                            text = profileDisplayName(viewModel.currentProfile),
+                            color = ConduitColors.TextPrimary,
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Medium,
+                        )
+                    }
+                    Text(
+                        text = tr("New projects go to the profile in use. To make one in another profile, switch to it first."),
+                        color = ConduitColors.TextSecondary,
+                        style = MaterialTheme.typography.bodySmall,
                     )
                 }
-                Text(
-                    text = tr("New projects go to the profile in use. To make one in another profile, switch to it first."),
-                    color = ConduitColors.TextSecondary,
-                    fontSize = 13.sp,
-                )
-            }
 
-            SheetSection(tr("Folders")) {
-                if (folders.isEmpty()) {
-                    Text(tr("No folders added yet."), color = ConduitColors.TextSecondary, fontSize = 15.sp)
-                }
-                folders.forEach { folder ->
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            ConduitIcons.Folder,
-                            contentDescription = null,
-                            tint = Color(0xFF5E9BFF),
-                            modifier = Modifier.size(15.dp),
-                        )
-                        Spacer(Modifier.width(8.dp))
+                SheetSection(tr("Folders")) {
+                    if (folders.isEmpty()) {
                         Text(
-                            text = folder,
-                            color = ConduitColors.TextPrimary,
-                            fontSize = 15.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
+                            text = tr("No folders added yet."),
+                            color = ConduitColors.TextSecondary,
+                            style = MaterialTheme.typography.bodyMedium,
                         )
-                        Spacer(Modifier.width(8.dp))
-                        if (!isCreating) {
-                            Box(
-                                modifier = Modifier
-                                    .size(36.dp)
-                                    .clickable { folders = folders.filterNot { it == folder } },
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Icon(
-                                    ConduitIcons.Xmark,
-                                    contentDescription = trf("Remove %s", folder),
-                                    tint = ConduitColors.TextSecondary,
-                                    modifier = Modifier.size(14.dp),
-                                )
+                    }
+                    folders.forEachIndexed { index, folder ->
+                        if (index > 0) ConduitHairlineDivider(insetStart = 0.dp, insetEnd = 0.dp)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Rounded.Folder,
+                                contentDescription = null,
+                                tint = ConduitColors.Aura,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(Modifier.width(10.dp))
+                            Text(
+                                text = folder,
+                                color = ConduitColors.TextPrimary,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontFamily = FontFamily.Monospace,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            if (!isCreating) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .clip(CircleShape)
+                                        .clickable(role = Role.Button) {
+                                            folders = folders.filterNot { it == folder }
+                                        },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = trf("Remove %s", folder),
+                                        tint = ConduitColors.TextSecondary,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                }
                             }
                         }
                     }
+                    ConduitAccentButton(
+                        label = tr("Add folder"),
+                        icon = Icons.Rounded.Add,
+                        style = AccentButtonStyle.TONAL,
+                        enabled = !isCreating,
+                        onClick = { message = null; folderPickerOpen = true },
+                    )
                 }
-                TextButton(
-                    onClick = { message = null; folderPickerOpen = true },
-                    enabled = !isCreating,
-                ) {
-                    Icon(ConduitIcons.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text(tr("Add folder"))
+
+                (clash ?: message)?.let { text ->
+                    SettingsNoticeBanner(message = text)
                 }
-            }
 
-            (clash ?: message)?.let { text ->
-                Text(
-                    text = text,
-                    color = ConduitColors.Attention,
-                    fontSize = 14.sp,
-                )
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                TextButton(
-                    onClick = onDismiss,
-                    enabled = !isCreating,
-                    modifier = Modifier.weight(1f),
-                ) { Text(tr("Cancel")) }
-                Button(
-                    onClick = { create() },
-                    enabled = canCreate,
-                    modifier = Modifier.weight(1f),
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    ConduitAccentButton(
+                        label = tr("Cancel"),
+                        style = AccentButtonStyle.TONAL,
+                        enabled = !isCreating,
+                        onClick = onDismiss,
+                        modifier = Modifier.weight(1f),
+                    )
                     if (isCreating) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(16.dp),
-                            color = ConduitColors.TextPrimary,
-                            strokeWidth = 1.5.dp,
-                        )
+                        Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(20.dp),
+                                color = ConduitColors.Accent,
+                                strokeWidth = 2.dp,
+                            )
+                        }
                     } else {
-                        Text(tr("Create"))
+                        ConduitAccentButton(
+                            label = tr("Create"),
+                            style = AccentButtonStyle.PRIMARY,
+                            enabled = canCreate,
+                            onClick = { create() },
+                            modifier = Modifier.weight(1f),
+                        )
                     }
                 }
             }
@@ -251,20 +275,24 @@ fun ProjectCreateSheet(
 
 @Composable
 internal fun SheetSection(title: String, content: @Composable () -> Unit) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(ConduitColors.overlay(0.05f), RoundedCornerShape(20.dp))
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ConduitSettingsCard(
+        modifier = Modifier.fillMaxWidth(),
+        cornerRadius = ConduitRadius.SettingsCard,
     ) {
-        Text(
-            text = tr(title),
-            color = ConduitColors.TextSecondary,
-            fontSize = 13.sp,
-            fontWeight = FontWeight.SemiBold,
-        )
-        content()
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text(
+                text = tr(title),
+                color = ConduitColors.TextSecondary,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+            )
+            content()
+        }
     }
 }
 
@@ -280,13 +308,12 @@ internal fun sheetFieldColors() = TextFieldDefaults.colors(
     unfocusedIndicatorColor = ConduitColors.overlay(0.18f),
     focusedPlaceholderColor = ConduitColors.TextSecondary,
     unfocusedPlaceholderColor = ConduitColors.TextSecondary,
+    cursorColor = ConduitColors.Accent,
 )
 
 /**
- * Hermes' folders from where the chat works (or Home's), into a folder, out
- * to the one holding it, and a new folder (`ProjectFolderPickerSheet`,
- * SidebarView.swift:2359-2576). The folders are the Hermes host's, so it
- * browses them rather than the device's own.
+ * Remote Hermes host folder browser (`ProjectFolderPickerSheet`) restyled with
+ * [ConduitSheetHeader], [ConduitSettingsCard], [ConduitAccentButton], and `Icons.Rounded.*`.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -304,7 +331,6 @@ fun ProjectFolderPickerSheet(
     var asksFolderName by remember { mutableStateOf(false) }
     var newFolderName by remember { mutableStateOf("") }
 
-    /** Whether the shown folder can be chosen or made a folder in (iOS `isSettledPickerFolder`). */
     val settled = currentPath.isNotEmpty() && currentPath != "~"
     val parent = parentWorkspacePath(currentPath)
     val homeListsEmpty = currentPath == "~" && !isLoading && errorMessage == null && entries.isEmpty()
@@ -332,115 +358,116 @@ fun ProjectFolderPickerSheet(
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = ConduitColors.Background,
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp)
-                .padding(bottom = 24.dp)
-                .navigationBarsPadding(),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            Text(
-                text = tr("Choose Folder"),
-                color = ConduitColors.TextPrimary,
-                fontSize = 22.sp,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.padding(bottom = 6.dp),
+        Column(modifier = Modifier.fillMaxWidth().navigationBarsPadding()) {
+            ConduitSheetHeader(
+                title = tr("Choose Folder"),
+                subtitle = currentPath.takeIf { it.isNotBlank() },
+                onDismiss = onDismiss,
+                dismissLabel = tr("Cancel"),
             )
-            Text(
-                text = currentPath,
-                color = ConduitColors.TextSecondary,
-                fontSize = 12.sp,
-                fontFamily = FontFamily.Monospace,
-            )
-
-            when {
-                isLoading -> Row(
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 120.dp),
-                    horizontalArrangement = Arrangement.Center,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(16.dp),
-                        color = ConduitColors.TextSecondary,
-                        strokeWidth = 1.5.dp,
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text(tr("Loading folders…"), color = ConduitColors.TextSecondary)
-                }
-                errorMessage != null -> {
-                    if (currentPath.isEmpty()) {
-                        Column(
-                            modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            Text(
-                                text = tr("Folder unavailable"),
-                                color = ConduitColors.TextPrimary,
-                                fontSize = 17.sp,
-                                fontWeight = FontWeight.SemiBold,
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = ConduitSpacing.ScreenHorizontal, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                when {
+                    isLoading -> Row(
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 120.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            color = ConduitColors.Accent,
+                            strokeWidth = 2.dp,
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Text(tr("Loading folders…"), color = ConduitColors.TextSecondary, style = MaterialTheme.typography.bodyMedium)
+                    }
+                    errorMessage != null -> {
+                        if (currentPath.isEmpty()) {
+                            ConduitEmptyState(
+                                icon = Icons.Rounded.FolderOff,
+                                title = tr("Folder unavailable"),
+                                description = errorMessage.orEmpty(),
                             )
+                        } else {
+                            SettingsNoticeBanner(message = errorMessage.orEmpty())
+                        }
+                    }
+                    else -> {
+                        val dirs = entries.filter { it.isDirectory }
+                        if (parent != null || dirs.isNotEmpty() || settled) {
+                            ConduitSettingsCard(modifier = Modifier.fillMaxWidth()) {
+                                Column(modifier = Modifier.fillMaxWidth()) {
+                                    var rowIndex = 0
+                                    parent?.let { enclosing ->
+                                        FolderPickerRow(
+                                            label = tr("Enclosing Folder"),
+                                            icon = Icons.AutoMirrored.Rounded.ArrowBack,
+                                            iconTint = ConduitColors.TextSecondary,
+                                            showChevron = false,
+                                            onClick = { open(enclosing) },
+                                        )
+                                        rowIndex++
+                                    }
+                                    dirs.forEach { entry ->
+                                        if (rowIndex > 0) ConduitHairlineDivider(insetStart = 44.dp, insetEnd = 14.dp)
+                                        FolderPickerRow(
+                                            label = entry.name,
+                                            icon = Icons.Rounded.Folder,
+                                            iconTint = ConduitColors.Accent,
+                                            showChevron = true,
+                                            onClick = { open(entry.path) },
+                                        )
+                                        rowIndex++
+                                    }
+                                    if (settled) {
+                                        if (rowIndex > 0) ConduitHairlineDivider(insetStart = 44.dp, insetEnd = 14.dp)
+                                        FolderPickerRow(
+                                            label = tr("New Folder"),
+                                            icon = Icons.Rounded.CreateNewFolder,
+                                            iconTint = ConduitColors.Accent,
+                                            showChevron = false,
+                                            onClick = {
+                                                newFolderName = ""
+                                                asksFolderName = true
+                                            },
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        if (homeListsEmpty) {
                             Text(
-                                text = errorMessage.orEmpty(),
+                                text = tr("Your Hermes host's home folder has no folders. Type a folder's path instead."),
                                 color = ConduitColors.TextSecondary,
-                                fontSize = 14.sp,
+                                style = MaterialTheme.typography.bodySmall,
                             )
                         }
-                    } else {
-                        Text(
-                            text = errorMessage.orEmpty(),
-                            color = ConduitColors.Attention,
-                            fontSize = 14.sp,
-                        )
                     }
                 }
-                else -> {
-                    parent?.let { enclosing ->
-                        FolderPickerRow(
-                            label = tr("Enclosing Folder"),
-                            icon = ConduitIcons.ChevronBack,
-                            onClick = { open(enclosing) },
-                        )
-                    }
-                    entries.filter { it.isDirectory }.forEach { entry ->
-                        FolderPickerRow(
-                            label = entry.name,
-                            icon = ConduitIcons.Folder,
-                            onClick = { open(entry.path) },
-                        )
-                    }
-                    if (settled) {
-                        FolderPickerRow(
-                            label = tr("New Folder"),
-                            icon = ConduitIcons.Add,
-                            onClick = {
-                                newFolderName = ""
-                                asksFolderName = true
-                            },
-                        )
-                    }
-                    if (homeListsEmpty) {
-                        Text(
-                            text = tr("Your Hermes host's home folder has no folders. Type a folder's path instead."),
-                            color = ConduitColors.TextSecondary,
-                            fontSize = 13.sp,
-                        )
-                    }
-                }
-            }
 
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                TextButton(onClick = onDismiss, modifier = Modifier.weight(1f)) { Text(tr("Cancel")) }
-                Button(
-                    onClick = { onChoose(currentPath) },
-                    enabled = settled && !isLoading,
-                    modifier = Modifier.weight(1f),
-                ) { Text(tr("Choose")) }
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    ConduitAccentButton(
+                        label = tr("Cancel"),
+                        style = AccentButtonStyle.TONAL,
+                        onClick = onDismiss,
+                        modifier = Modifier.weight(1f),
+                    )
+                    ConduitAccentButton(
+                        label = tr("Choose"),
+                        style = AccentButtonStyle.PRIMARY,
+                        enabled = settled && !isLoading,
+                        onClick = { onChoose(currentPath) },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
             }
         }
     }
@@ -448,7 +475,9 @@ fun ProjectFolderPickerSheet(
     if (asksFolderName) {
         AlertDialog(
             onDismissRequest = { asksFolderName = false },
-            title = { Text(tr("New Folder")) },
+            shape = RoundedCornerShape(24.dp),
+            containerColor = MaterialTheme.colorScheme.surface,
+            title = { Text(tr("New Folder"), style = MaterialTheme.typography.titleMedium) },
             text = {
                 OutlinedTextField(
                     value = newFolderName,
@@ -456,6 +485,7 @@ fun ProjectFolderPickerSheet(
                     placeholder = { Text(tr("Name")) },
                     singleLine = true,
                     colors = sheetFieldColors(),
+                    modifier = Modifier.fillMaxWidth(),
                 )
             },
             confirmButton = {
@@ -472,10 +502,18 @@ fun ProjectFolderPickerSheet(
                         }
                     },
                     enabled = newFolderName.trim().isNotEmpty(),
-                ) { Text(tr("Create")) }
+                ) {
+                    Text(
+                        text = tr("Create"),
+                        color = if (newFolderName.trim().isNotEmpty()) ConduitColors.Accent else ConduitColors.TextSecondary,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
             },
             dismissButton = {
-                TextButton(onClick = { asksFolderName = false }) { Text(tr("Cancel")) }
+                TextButton(onClick = { asksFolderName = false }) {
+                    Text(tr("Cancel"), color = ConduitColors.TextSecondary)
+                }
             },
         )
     }
@@ -484,26 +522,37 @@ fun ProjectFolderPickerSheet(
 @Composable
 private fun FolderPickerRow(
     label: String,
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    icon: ImageVector,
+    iconTint: Color,
+    showChevron: Boolean,
     onClick: () -> Unit,
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 44.dp)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 4.dp),
+            .heightIn(min = 48.dp)
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Icon(icon, contentDescription = null, tint = ConduitColors.TextSecondary, modifier = Modifier.size(16.dp))
+        Icon(icon, contentDescription = null, tint = iconTint, modifier = Modifier.size(18.dp))
         Text(
             text = tr(label),
             color = ConduitColors.TextPrimary,
-            fontSize = 16.sp,
+            style = MaterialTheme.typography.bodyLarge,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
         )
+        if (showChevron) {
+            Icon(
+                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                contentDescription = null,
+                tint = ConduitColors.TextTertiary,
+                modifier = Modifier.size(18.dp),
+            )
+        }
     }
 }
 

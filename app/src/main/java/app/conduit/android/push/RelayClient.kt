@@ -183,6 +183,74 @@ class RelayClient(
     }
 
     /**
+     * Registers a UnifiedPush [endpoint] at [relayUrl] (`POST /v1/installations`
+     * with `platform: "unifiedpush"`).
+     */
+    suspend fun registerEndpoint(
+        relayUrl: String,
+        endpoint: String,
+        preferences: NotificationPreferences,
+    ): Registration {
+        val body = buildJsonObject {
+            put("bundle_id", BUNDLE_ID)
+            put("platform", "unifiedpush")
+            put("endpoint", endpoint)
+            put("environment", "production")
+            put("preferences", preferences.toJson())
+        }
+        val answer = requireSuccess(request("POST", relayUrl, "/v1/installations", bearer = null, body = body))
+        val installation = answer["installation"] as? JsonObject ?: throw malformedAnswer()
+        val installationId = installation.string("id") ?: throw malformedAnswer()
+        val credential = answer.string("credential") ?: throw malformedAnswer()
+        return Registration(
+            installationId = installationId,
+            credential = credential,
+            relayUrl = answer.string("relay_url"),
+        )
+    }
+
+    /**
+     * Updates a UnifiedPush registration's [endpoint] or [preferences]
+     * (`PUT /v1/installations/{id}`). Returns false on 401 so the caller can
+     * register afresh.
+     */
+    suspend fun updateEndpoint(
+        relayUrl: String,
+        installationId: String,
+        credential: String,
+        endpoint: String,
+        preferences: NotificationPreferences,
+    ): Boolean {
+        val body = buildJsonObject {
+            put("platform", "unifiedpush")
+            put("endpoint", endpoint)
+            put("preferences", preferences.toJson())
+        }
+        val answer = request("PUT", relayUrl, "/v1/installations/$installationId", bearer = credential, body = body)
+        if (answer.status == 401) return false
+        requireSuccess(answer)
+        return true
+    }
+
+    /** Removes a single paired gateway from this installation on the relay (`DELETE /v1/installations/{id}/gateways/{gatewayId}`). */
+    suspend fun deleteGateway(
+        relayUrl: String,
+        installationId: String,
+        credential: String,
+        gatewayId: String,
+    ) {
+        val answer = request(
+            "DELETE",
+            relayUrl,
+            "/v1/installations/$installationId/gateways/$gatewayId",
+            bearer = credential,
+            body = null,
+        )
+        if (answer.status == 401 || answer.status == 404) return
+        requireSuccess(answer)
+    }
+
+    /**
      * A new one-time pairing code, bound to the saved dashboard this phone
      * names (`POST /v1/installations/{id}/pairings`, relay #148).
      */

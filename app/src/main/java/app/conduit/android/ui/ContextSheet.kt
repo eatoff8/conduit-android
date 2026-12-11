@@ -206,23 +206,24 @@ internal fun contextSegments(breakdown: ContextBreakdown?): List<ContextSegment>
     }
 }
 
-private val contextPalette = listOf(
-    ConduitColors.Accent,
-    ConduitColors.Aura,
-    Color(0xFF5AC8FA),   // teal
-    Color(0xFFFF6FA5),   // pink
-    Color(0xFF5E9BFF),   // blue
-    Color(0xFF61CD80),   // green
-    Color(0xFFF5A63D),   // orange
-    Color(0xFFBD87FA),   // purple
-)
+private val contextPalette: List<Color>
+    get() = listOf(
+        ConduitColors.Accent,
+        ConduitColors.Aura,
+        Color(0xFF5AC8FA),   // teal
+        Color(0xFFFF6FA5),   // pink
+        Color(0xFF5E9BFF),   // blue
+        ConduitColors.Success,
+        ConduitColors.Attention,
+        ConduitColors.Voice,
+    )
 
 private fun contextColor(name: String): Color? = when (name.trim().lowercase()) {
     "blue" -> Color(0xFF5E9BFF)
-    "green" -> Color(0xFF61CD80)
-    "orange" -> Color(0xFFF5A63D)
-    "red" -> Color(0xFFFF453A)
-    "purple" -> Color(0xFFBD87FA)
+    "green" -> ConduitColors.Success
+    "orange" -> ConduitColors.Attention
+    "red" -> ConduitColors.Destructive
+    "purple" -> ConduitColors.Voice
     "pink" -> Color(0xFFFF6FA5)
     "cyan" -> Color(0xFF5AC8FA)
     "amber", "yellow" -> ConduitColors.Accent

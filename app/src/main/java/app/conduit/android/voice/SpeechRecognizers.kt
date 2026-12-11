@@ -3,16 +3,144 @@ package app.conduit.android.voice
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.media.AudioManager
 import android.os.Build
 import android.speech.RecognitionService
+import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
+import java.util.Locale
 
 /** One way to make a [SpeechRecognizer], with a name for the log. */
 class RecognizerMaker(val name: String, val make: () -> SpeechRecognizer)
 
 /**
+ * Tuning for Android [RecognizerIntent.ACTION_RECOGNIZE_SPEECH] extras.
+ * Pure Kotlin so silence windows and partial-result rules unit-test on the JVM.
+ */
+enum class SpeechRecognizerProfile(
+    val partialResults: Boolean,
+    val completeSilenceMillis: Long,
+    val possiblyCompleteSilenceMillis: Long,
+    val minimumLengthMillis: Long,
+) {
+    /** Continuous composer dictation: generous silence windows so mid-sentence pauses don't clip words. */
+    Dictation(
+        partialResults = true,
+        completeSilenceMillis = 3_500L,
+        possiblyCompleteSilenceMillis = 2_500L,
+        minimumLengthMillis = 5_000L,
+    ),
+
+    /** Hands-free Classic live voice turn: responsive end-of-turn without clipping natural phrases. */
+    VoiceTurn(
+        partialResults = true,
+        completeSilenceMillis = 1_800L,
+        possiblyCompleteSilenceMillis = 1_500L,
+        minimumLengthMillis = 2_000L,
+    ),
+
+    /** Push-to-talk Classic live voice turn: stays open until the button is released. */
+    VoiceTurnManual(
+        partialResults = true,
+        completeSilenceMillis = 60_000L,
+        possiblyCompleteSilenceMillis = 60_000L,
+        minimumLengthMillis = 60_000L,
+    ),
+}
+
+/** Minimal seam over [AudioManager] stream mute controls so [SpeechCueSuppressor] unit-tests on the JVM. */
+interface AudioStreamController {
+    fun isStreamMuted(stream: Int): Boolean
+    fun streamVolume(stream: Int): Int
+    fun muteStream(stream: Int)
+    fun unmuteStream(stream: Int)
+}
+
+/** Production [AudioStreamController] backed by Android's [AudioManager] (flags = 0, no volume HUD). */
+class AndroidAudioStreamController(private val audioManager: AudioManager) : AudioStreamController {
+    override fun isStreamMuted(stream: Int): Boolean = audioManager.isStreamMute(stream)
+    override fun streamVolume(stream: Int): Int = audioManager.getStreamVolume(stream)
+    override fun muteStream(stream: Int) {
+        audioManager.adjustStreamVolume(stream, AudioManager.ADJUST_MUTE, 0)
+    }
+    override fun unmuteStream(stream: Int) {
+        audioManager.adjustStreamVolume(stream, AudioManager.ADJUST_UNMUTE, 0)
+    }
+}
+
+/**
+ * Suppresses Android [SpeechRecognizer] listening/stop earcons during composer
+ * dictation and half-duplex Classic voice turns, guaranteeing every muted stream
+ * is restored when listening ends, fails, or is cancelled.
+ *
+ * Android's system speech services (Google App / Speech Services / Samsung Voice Input)
+ * play start and stop chimes on `STREAM_MUSIC`, `STREAM_NOTIFICATION`, or `STREAM_SYSTEM`
+ * with no public API to disable them. `STREAM_VOICE_CALL` and `STREAM_RING` are never
+ * touched so active calls and ringer/vibrate state are never disrupted.
+ *
+ * Safety invariants:
+ * - Streams already muted or at volume 0 are skipped so a silent phone is never unmuted.
+ * - Per-stream `SecurityException` (e.g. Do Not Disturb blocking notification/system
+ *   stream adjustments) is caught individually so `STREAM_MUSIC` is still muted cleanly.
+ * - [suppress] and [restore] are strictly idempotent via [isSuppressed].
+ * - Only streams actually muted by this suppressor are unmuted on [restore].
+ */
+class SpeechCueSuppressor(
+    private val audio: AudioStreamController?,
+    private val streams: List<Int> = DEFAULT_STREAMS,
+) {
+    private val mutedStreams = LinkedHashSet<Int>()
+
+    var isSuppressed: Boolean = false
+        private set
+
+    fun suppress() {
+        val controller = audio ?: return
+        if (isSuppressed) return
+        isSuppressed = true
+        for (stream in streams) {
+            val alreadySilent = runCatching {
+                controller.isStreamMuted(stream) || controller.streamVolume(stream) <= 0
+            }.getOrDefault(true)
+            if (alreadySilent) continue
+            if (runCatching { controller.muteStream(stream) }.isSuccess) {
+                mutedStreams.add(stream)
+            }
+        }
+    }
+
+    fun restore() {
+        val controller = audio ?: run {
+            isSuppressed = false
+            mutedStreams.clear()
+            return
+        }
+        if (!isSuppressed && mutedStreams.isEmpty()) return
+        isSuppressed = false
+        val toRestore = mutedStreams.toList()
+        mutedStreams.clear()
+        for (stream in toRestore) {
+            runCatching { controller.unmuteStream(stream) }
+        }
+    }
+
+    companion object {
+        val DEFAULT_STREAMS: List<Int> = listOf(
+            AudioManager.STREAM_MUSIC,
+            AudioManager.STREAM_NOTIFICATION,
+            AudioManager.STREAM_SYSTEM,
+        )
+
+        fun forContext(context: Context): SpeechCueSuppressor {
+            val audioManager = context.applicationContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+            return SpeechCueSuppressor(audioManager?.let(::AndroidAudioStreamController))
+        }
+    }
+}
+
+/**
  * The speech recognizers this phone can offer, best first: the on-device one
- * (API 33+), the system's default service, then every other installed
+ * (API 31+), the system's default service, then every other installed
  * recognition service. A phone's default can point at a service that always
  * fails (this one's is Google's text-to-speech stub), so dictation tries the
  * next when one errors before any words.
@@ -34,20 +162,59 @@ object SpeechRecognizers {
 
     fun rememberAndroidUnusable() { unusable = true }
 
+    fun buildIntent(
+        context: Context,
+        profile: SpeechRecognizerProfile,
+        words: List<String>,
+        languageTag: String = Locale.getDefault().toLanguageTag(),
+    ): Intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+        putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+        putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, profile.partialResults)
+        // The phone's language: a recognizer can only answer in languages it has.
+        putExtra(RecognizerIntent.EXTRA_LANGUAGE, languageTag)
+        putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, languageTag)
+        putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, context.applicationContext.packageName)
+        putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, profile.completeSilenceMillis)
+        putExtra(
+            RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS,
+            profile.possiblyCompleteSilenceMillis,
+        )
+        putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, profile.minimumLengthMillis)
+        // The person's own words, as iOS' contextual strings (API 33+).
+        if (Build.VERSION.SDK_INT >= 33 && words.isNotEmpty()) {
+            putStringArrayListExtra(RecognizerIntent.EXTRA_BIASING_STRINGS, ArrayList(words))
+        }
+    }
+
     fun makers(context: Context): List<RecognizerMaker> {
         val app = context.applicationContext
         val list = mutableListOf<RecognizerMaker>()
-        if (Build.VERSION.SDK_INT >= 33 && SpeechRecognizer.isOnDeviceRecognitionAvailable(app)) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+            runCatching { SpeechRecognizer.isOnDeviceRecognitionAvailable(app) }.getOrDefault(false)
+        ) {
             list += RecognizerMaker("on-device") { SpeechRecognizer.createOnDeviceSpeechRecognizer(app) }
         }
-        list += RecognizerMaker("system default") { SpeechRecognizer.createSpeechRecognizer(app) }
-        val others = app.packageManager.queryIntentServices(Intent(RecognitionService.SERVICE_INTERFACE), 0)
-            .mapNotNull { it.serviceInfo }
-            // Google's text-to-speech stub last: it is where a broken default points.
-            .sortedBy { if (it.packageName == "com.google.android.tts") 1 else 0 }
-        for (info in others) {
-            val component = ComponentName(info.packageName, info.name)
-            list += RecognizerMaker(component.flattenToShortString()) { SpeechRecognizer.createSpeechRecognizer(app, component) }
+        if (runCatching { SpeechRecognizer.isRecognitionAvailable(app) }.getOrDefault(false)) {
+            list += RecognizerMaker("system default") { SpeechRecognizer.createSpeechRecognizer(app) }
+            val others = app.packageManager.queryIntentServices(Intent(RecognitionService.SERVICE_INTERFACE), 0)
+                .mapNotNull { it.serviceInfo }
+                .filter { it.packageName != app.packageName }
+                // Prefer Google App first; Android System Intelligence duplicates on-device
+                // (already tried above) and Google TTS is where a broken default often points.
+                .sortedBy {
+                    when (it.packageName) {
+                        "com.google.android.googlequicksearchbox" -> 0
+                        "com.google.android.as" -> 2
+                        "com.google.android.tts" -> 3
+                        else -> 1
+                    }
+                }
+            for (info in others) {
+                val component = ComponentName(info.packageName, info.name)
+                list += RecognizerMaker(component.flattenToShortString()) {
+                    SpeechRecognizer.createSpeechRecognizer(app, component)
+                }
+            }
         }
         return list
     }

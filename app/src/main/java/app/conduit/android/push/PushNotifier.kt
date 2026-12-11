@@ -15,7 +15,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.put
 
 /** Where a tap on a Conduit notification takes the app. */
 data class PushTap(
@@ -141,9 +143,12 @@ class PushNotifier(
     /** Rings the phone for a verified call from Hermes (Settings > Calls from Hermes). */
     private val incomingCalls by lazy { app.conduit.android.calls.IncomingCalls(context) }
 
-    /** One `data` push from FCM: `payload` is the APNs-shaped JSON, beside the relay's routing fields. */
+    /** One `data` push from FCM or UnifiedPush: `payload` is the APNs-shaped JSON, beside the relay's routing fields. */
     fun handle(payload: JsonObject, collapseId: String?) {
-        val preferences = store.registration?.preferences ?: NotificationPreferences()
+        val preferences = store.registration?.preferences ?: NotificationPreferences(
+            showPreviews = store.notificationDetail == NotificationDetail.Previews,
+            showChatNames = store.notificationDetail != NotificationDetail.Generic,
+        )
         if (!preferences.enabled) return
         val stub = NotificationE2E.routingStub(payload)
         val type = stub?.string("type")?.trim()?.takeIf { it.isNotEmpty() }
@@ -276,6 +281,71 @@ class PushNotifier(
                     payload = payload,
                 )
             }
+        }
+    }
+
+    /**
+     * Posts a local notification discovered via Direct Connection, honoring
+     * the user's [NotificationDetail] lock-screen privacy level and skipping
+     * notifications for the chat currently visible on screen.
+     */
+    fun postDirectNotification(alert: DirectAlert) {
+        val detail = store.notificationDetail
+        val formatted = formatDirectAlert(alert, detail)
+        val routing = buildJsonObject {
+            put("type", alert.type)
+            alert.sessionId?.let { put("session_id", it) }
+            alert.durableSessionId?.let { put("stored_session_id", it) }
+            alert.profile?.let { put("profile", it) }
+            alert.roomId?.let { put("room", it) }
+            alert.decision?.let { put("decision", it) }
+            alert.call?.let { put("call", it) }
+        }
+        deliver(
+            type = alert.type,
+            title = formatted.title.orEmpty(),
+            subtitle = formatted.subtitle,
+            body = formatted.body.orEmpty(),
+            routing = routing,
+            collapseId = alert.collapseId ?: alert.id,
+            threadId = alert.sessionId ?: alert.durableSessionId,
+        )
+    }
+
+    /**
+     * Posts a local test notification so the user can verify Android
+     * notification permissions, sound, and channels immediately without
+     * waiting on a remote push relay.
+     *
+     * @return `true` when posted; `false` if blocked by missing permission.
+     */
+    fun sendLocalTestNotification(): Boolean {
+        ensureChannels()
+        val intent = Intent(context, app.conduit.android.MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val pendingIntent = PendingIntent.getActivity(
+            context,
+            LOCAL_TEST_NOTIFICATION_ID,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val title = tr("Conduit notifications work")
+        val body = tr("This is a local test notification from Conduit.")
+        val builder = NotificationCompat.Builder(context, CHANNEL_REPLIES)
+            .setSmallIcon(app.conduit.android.R.drawable.ic_stat_conduit)
+            .setLargeIcon(largeIcon)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setAutoCancel(true)
+            .setContentIntent(pendingIntent)
+            .setWhen(System.currentTimeMillis())
+        return try {
+            NotificationManagerCompat.from(context).notify(LOCAL_TEST_NOTIFICATION_ID, builder.build())
+            true
+        } catch (_: SecurityException) {
+            false
         }
     }
 
@@ -546,5 +616,76 @@ class PushNotifier(
 
         private const val CHANNEL_APPROVALS = "approvals"
         private const val CHANNEL_REPLIES = "replies"
+        private const val LOCAL_TEST_NOTIFICATION_ID = 42199
+
+        /**
+         * Formats a [DirectAlert] for the given [NotificationDetail] lock-screen
+         * privacy level. Pure Kotlin so lock-screen privacy is JVM-testable.
+         */
+        fun formatDirectAlert(alert: DirectAlert, detail: NotificationDetail): NotificationCopy.Preview {
+            val content = buildJsonObject {
+                put("title_label", alert.type)
+                alert.title?.let { put("title", it) }
+                alert.body?.let { put("body", it) }
+                alert.sessionTitle?.let { put("session_title", it) }
+                alert.profile?.let { put("profile", it) }
+                if (alert.isPrivatePulse) put("private", true)
+                alert.call?.let { put("call", it) }
+            }
+            val isPulse = alert.type.startsWith("pulse.")
+            val botName = NotificationCopy.botName(content)
+            val generic = if (isPulse) {
+                NotificationCopy.Preview(
+                    title = tr("Pulse"),
+                    body = tr("Pulse has something for you."),
+                )
+            } else {
+                NotificationCopy.generic(alert.type, botName)
+            }
+
+            return when (detail) {
+                NotificationDetail.Generic -> NotificationCopy.Preview(
+                    title = generic.title.orEmpty(),
+                    subtitle = null,
+                    body = generic.body.orEmpty(),
+                )
+                NotificationDetail.ChatNames -> {
+                    if (isPulse) {
+                        val pulseTitle = tr("Pulse")
+                        NotificationCopy.Preview(
+                            title = pulseTitle,
+                            subtitle = NotificationCopy.profileLine(content, pulseTitle),
+                            body = tr("Pulse has something for you."),
+                        )
+                    } else {
+                        val names = NotificationCopy.chatNames(content)
+                        NotificationCopy.Preview(
+                            title = names.title ?: generic.title.orEmpty(),
+                            subtitle = names.subtitle,
+                            body = generic.body.orEmpty(),
+                        )
+                    }
+                }
+                NotificationDetail.Previews -> {
+                    if (alert.isPrivatePulse) {
+                        val pulseTitle = generic.title.orEmpty()
+                        NotificationCopy.Preview(
+                            title = pulseTitle,
+                            subtitle = NotificationCopy.profileLine(content, pulseTitle),
+                            body = tr("Pulse has something for you."),
+                        )
+                    } else {
+                        val preview = NotificationCopy.preview(content)
+                        val title = preview.title ?: alert.title ?: generic.title.orEmpty()
+                        val body = preview.body ?: alert.body ?: generic.body.orEmpty()
+                        NotificationCopy.Preview(
+                            title = title,
+                            subtitle = preview.subtitle,
+                            body = body,
+                        )
+                    }
+                }
+            }
+        }
     }
 }

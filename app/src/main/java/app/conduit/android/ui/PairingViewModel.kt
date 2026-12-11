@@ -1,13 +1,21 @@
 package app.conduit.android.ui
 
-import app.conduit.android.data.tr
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import app.conduit.android.data.PulseQuietReason
+import app.conduit.android.data.tr
+import app.conduit.android.data.trf
+import app.conduit.android.push.ActivePushTransport
+import app.conduit.android.push.E2EStatusSnapshot
 import app.conduit.android.push.NotificationDetail
 import app.conduit.android.push.PairedDevice
+import app.conduit.android.push.PairedGatewayInfo
 import app.conduit.android.push.ProfilePairing
 import app.conduit.android.push.PushException
 import app.conduit.android.push.PushPairingClient
+import app.conduit.android.push.PushTransportPreference
+import app.conduit.android.push.UnifiedPushDistributor
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -16,11 +24,30 @@ import kotlinx.coroutines.launch
 import java.net.URI
 import java.net.URISyntaxException
 
+/** Pulse quiet-mode snapshot displayed at the top of Settings > Notifications. */
+data class PulseQuietStatus(
+    val quietNow: PulseQuietReason? = null,
+    val quietEndsAt: Long? = null,
+)
+
+/** Narrow Pulse quiet-mode contract so [PairingViewModel] stays Android-free and unit-testable. */
+interface PulseQuietClient {
+    suspend fun loadQuietState(): PulseQuietStatus
+    suspend fun clearQuiet(): PulseQuietStatus
+}
+
+/** Inline banner feedback for action outcomes (test notification, E2EE rotation, gateway changes). */
+data class NoticeFeedback(
+    val message: String,
+    val isPositive: Boolean = false,
+    val isError: Boolean = false,
+)
+
 /**
- * What Settings > Notifications shows, ported from iOS
- * `NotificationsSettingsDetail` (AuxiliaryViews.swift:4436-4980): the
- * notifications switch, the one-tap Pair button, the devices a profile
- * notifies (read-only) and the push relay URL.
+ * Full Settings > Notifications state: master notifications switch, active push transport
+ * (`Auto` / `Direct` / `UnifiedPush` / `FCM`), UnifiedPush distributor picker, lock-screen
+ * privacy, E2EE key health & rotation, paired gateways, collapsible push relay URL, and
+ * Pulse quiet-mode banner.
  */
 data class PairingUiState(
     /** [PushPairingClient.isRegistered]: notifications are on. */
@@ -44,6 +71,38 @@ data class PairingUiState(
     /** A status read is in flight: Try Again waits for it. */
     val readingStatus: Boolean = false,
     val statusError: String? = null,
+    /** Preferred push delivery transport (`AUTO`, `DIRECT`, `UNIFIED_PUSH`, `FCM`). */
+    val transportPreference: PushTransportPreference = PushTransportPreference.AUTO,
+    /** Concrete transport currently resolved for this device. */
+    val activeTransport: ActivePushTransport = ActivePushTransport.DIRECT,
+    /** Whether Firebase Cloud Messaging is configured in this build/device. */
+    val fcmAvailable: Boolean = false,
+    /** Whether Direct Connection polling is currently armed. */
+    val directEnabled: Boolean = false,
+    /** Installed UnifiedPush distributors discovered on this device. */
+    val distributors: List<UnifiedPushDistributor> = emptyList(),
+    /** Selected UnifiedPush distributor package name, if any. */
+    val selectedDistributor: String? = null,
+    /** UnifiedPush endpoint URL delivered by the distributor, if any. */
+    val unifiedPushEndpoint: String? = null,
+    val distributorError: String? = null,
+    /** Local E2E encryption key status and rotation metadata. */
+    val e2eStatus: E2EStatusSnapshot = E2EStatusSnapshot(),
+    val rotatingKeys: Boolean = false,
+    val e2eFeedback: NoticeFeedback? = null,
+    /** Paired gateways reported by the active profile. */
+    val pairedGateways: List<PairedGatewayInfo> = emptyList(),
+    /** Gateway currently undergoing a Set Main or Remove request. */
+    val gatewayActionId: String? = null,
+    val gatewayFeedback: NoticeFeedback? = null,
+    /** Feedback from the local/server Send Test Notification action. */
+    val testNotificationFeedback: NoticeFeedback? = null,
+    /** Active Pulse quiet reason, or null when Pulse is not quieted. */
+    val pulseQuietNow: PulseQuietReason? = null,
+    /** Epoch ms when Pulse quiet time ends, if known. */
+    val pulseQuietEndsAt: Long? = null,
+    val resumingPulse: Boolean = false,
+    val pulseError: String? = null,
 ) {
     /** iOS holds the Pair button while pairing, while the service works, and with notifications off. */
     val pairDisabled: Boolean
@@ -60,20 +119,31 @@ data class PairingUiState(
 }
 
 /**
- * Settings > Notifications, against a [PushPairingClient]. No Android
- * Context: the screen asks for POST_NOTIFICATIONS and calls [enable] once
+ * Settings > Notifications, against a [PushPairingClient] and optional [PulseQuietClient].
+ * No Android Context: the screen asks for POST_NOTIFICATIONS and calls [enable] once
  * it is granted, or [onPermissionDenied].
  */
 class PairingViewModel(
     private val client: PushPairingClient,
     private val profile: String,
+    private val pulseQuietClient: PulseQuietClient? = null,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(
         PairingUiState(
             isRegistered = client.isRegistered.value,
+            detail = client.detail.value,
             relayUrl = client.relayUrl.value,
             relayDraft = client.relayUrl.value,
+            transportPreference = client.transportPreference.value,
+            activeTransport = client.activeTransport(),
+            fcmAvailable = client.isFirebaseAvailable(),
+            directEnabled = client.directEnabled.value,
+            distributors = client.availableUnifiedPushDistributors(),
+            selectedDistributor = client.unifiedPushDistributor.value,
+            unifiedPushEndpoint = client.unifiedPushEndpoint.value,
+            e2eStatus = client.e2eStatus(),
+            pairedGateways = client.pairedGatewaysSnapshot(),
         ),
     )
     val state: StateFlow<PairingUiState> = _state.asStateFlow()
@@ -87,7 +157,12 @@ class PairingViewModel(
         }
         viewModelScope.launch {
             client.isRegistered.collect { registered ->
-                _state.update { it.copy(isRegistered = registered) }
+                _state.update {
+                    it.copy(
+                        isRegistered = registered,
+                        activeTransport = client.activeTransport(),
+                    )
+                }
                 if (registered) {
                     loadStatus()
                 } else {
@@ -96,6 +171,7 @@ class PairingViewModel(
                         it.copy(
                             pairingStatus = ProfilePairing.Unpaired,
                             devices = emptyList(),
+                            pairedGateways = emptyList(),
                             readingStatus = false,
                             statusError = null,
                         )
@@ -104,7 +180,78 @@ class PairingViewModel(
             }
         }
         viewModelScope.launch {
-            client.relayUrl.collect { url -> _state.update { it.copy(relayUrl = url) } }
+            client.relayUrl.collect { url ->
+                _state.update {
+                    it.copy(
+                        relayUrl = url,
+                        activeTransport = client.activeTransport(),
+                    )
+                }
+            }
+        }
+        viewModelScope.launch {
+            client.transportPreference.collect { pref ->
+                _state.update {
+                    it.copy(
+                        transportPreference = pref,
+                        activeTransport = client.activeTransport(),
+                    )
+                }
+            }
+        }
+        viewModelScope.launch {
+            client.activeTransportState.collect { active ->
+                _state.update { it.copy(activeTransport = active) }
+            }
+        }
+        viewModelScope.launch {
+            client.directEnabled.collect { enabled ->
+                _state.update { it.copy(directEnabled = enabled) }
+            }
+        }
+        viewModelScope.launch {
+            client.unifiedPushDistributor.collect { distributor ->
+                _state.update {
+                    it.copy(
+                        selectedDistributor = distributor,
+                        activeTransport = client.activeTransport(),
+                    )
+                }
+            }
+        }
+        viewModelScope.launch {
+            client.unifiedPushEndpoint.collect { endpoint ->
+                _state.update { it.copy(unifiedPushEndpoint = endpoint) }
+            }
+        }
+        viewModelScope.launch {
+            client.e2eStatusState.collect { snapshot ->
+                _state.update { it.copy(e2eStatus = snapshot) }
+            }
+        }
+        viewModelScope.launch {
+            client.pairedGateways.collect { gateways ->
+                _state.update { it.copy(pairedGateways = gateways) }
+            }
+        }
+        if (pulseQuietClient != null) {
+            loadPulseQuiet()
+        }
+    }
+
+    /** Refreshes distributors, E2EE status, Pulse quiet mode, and (when enabled) pairing status. */
+    fun refreshAll() {
+        refreshDistributors()
+        _state.update {
+            it.copy(
+                e2eStatus = client.e2eStatus(),
+                fcmAvailable = client.isFirebaseAvailable(),
+                activeTransport = client.activeTransport(),
+            )
+        }
+        loadPulseQuiet()
+        if (_state.value.isRegistered) {
+            loadStatus()
         }
     }
 
@@ -125,6 +272,262 @@ class PairingViewModel(
         }
     }
 
+    /** Switches preferred push transport (`AUTO` / `DIRECT` / `UNIFIED_PUSH` / `FCM`). */
+    fun setTransportPreference(preference: PushTransportPreference) {
+        if (_state.value.working) return
+        client.setTransportPreference(preference)
+        _state.update {
+            it.copy(
+                transportPreference = preference,
+                activeTransport = client.activeTransport(),
+                fcmAvailable = client.isFirebaseAvailable(),
+                distributors = client.availableUnifiedPushDistributors(),
+                notificationsError = null,
+                distributorError = null,
+            )
+        }
+    }
+
+    /** Re-queries installed UnifiedPush distributors on this device. */
+    fun refreshDistributors() {
+        _state.update {
+            it.copy(
+                distributors = client.availableUnifiedPushDistributors(),
+                activeTransport = client.activeTransport(),
+                fcmAvailable = client.isFirebaseAvailable(),
+                distributorError = null,
+            )
+        }
+    }
+
+    /** Selects (or clears when null) a UnifiedPush distributor. */
+    fun selectUnifiedPushDistributor(packageName: String?) {
+        if (_state.value.working) return
+        val normalized = packageName?.trim()?.takeIf { it.isNotEmpty() }
+        val ok = client.selectUnifiedPushDistributor(normalized)
+        if (ok) {
+            _state.update {
+                it.copy(
+                    selectedDistributor = normalized,
+                    unifiedPushEndpoint = client.unifiedPushEndpoint.value,
+                    activeTransport = client.activeTransport(),
+                    distributorError = null,
+                    notificationsError = null,
+                )
+            }
+        } else {
+            _state.update {
+                it.copy(
+                    distributorError = tr("Couldn't register with that UnifiedPush distributor."),
+                )
+            }
+        }
+    }
+
+    /** Posts a test notification working across Direct, UnifiedPush, and FCM modes. */
+    fun sendTestNotification() {
+        val sent = client.sendLocalTestNotification()
+        _state.update {
+            it.copy(
+                testNotificationFeedback = if (sent) {
+                    NoticeFeedback(
+                        message = tr("Test notification sent. Check your notification shade."),
+                        isPositive = true,
+                    )
+                } else {
+                    NoticeFeedback(
+                        message = tr("Couldn't post a test notification. Check Android notification permissions."),
+                        isError = true,
+                    )
+                },
+            )
+        }
+    }
+
+    /** Rotates E2EE push keys for [profile], degrading gracefully when the host lacks `/e2e/rotate`. */
+    fun rotateE2EKeys() {
+        if (_state.value.rotatingKeys || _state.value.working) return
+        _state.update { it.copy(rotatingKeys = true, e2eFeedback = null) }
+        viewModelScope.launch {
+            try {
+                val rotated = client.rotateE2EKeys(profile)
+                _state.update {
+                    it.copy(
+                        rotatingKeys = false,
+                        e2eStatus = client.e2eStatus(),
+                        e2eFeedback = if (rotated) {
+                            NoticeFeedback(
+                                message = tr("Encryption keys rotated. New pushes will use the fresh key."),
+                                isPositive = true,
+                            )
+                        } else {
+                            NoticeFeedback(
+                                message = tr("This Hermes host plugin does not support /e2e/rotate yet. Your existing key remains active."),
+                            )
+                        },
+                    )
+                }
+            } catch (e: PushException) {
+                _state.update {
+                    it.copy(
+                        rotatingKeys = false,
+                        e2eStatus = client.e2eStatus(),
+                        e2eFeedback = NoticeFeedback(
+                            message = e.message ?: tr("Couldn't rotate encryption keys."),
+                            isError = true,
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
+    /** Promotes [gateway] to main gateway for incoming calls. */
+    fun setMainGateway(gateway: PairedGatewayInfo) {
+        if (_state.value.gatewayActionId != null || _state.value.working) return
+        _state.update { it.copy(gatewayActionId = gateway.gatewayId, gatewayFeedback = null) }
+        viewModelScope.launch {
+            try {
+                val updated = client.setMainGateway(profile, gateway.gatewayId, gateway.installationId)
+                _state.update { current ->
+                    current.copy(
+                        gatewayActionId = null,
+                        pairedGateways = if (updated) {
+                            current.pairedGateways.map { it.copy(isMain = it.gatewayId == gateway.gatewayId) }
+                        } else {
+                            current.pairedGateways
+                        },
+                        gatewayFeedback = if (updated) {
+                            NoticeFeedback(
+                                message = trf(
+                                    "%s is now the main gateway for incoming calls.",
+                                    gateway.deviceName ?: gateway.gatewayId.take(12),
+                                ),
+                                isPositive = true,
+                            )
+                        } else {
+                            NoticeFeedback(
+                                message = tr("This Hermes host plugin does not support switching the main gateway yet."),
+                            )
+                        },
+                    )
+                }
+                if (updated && _state.value.isRegistered) {
+                    loadStatus()
+                }
+            } catch (e: PushException) {
+                _state.update {
+                    it.copy(
+                        gatewayActionId = null,
+                        gatewayFeedback = NoticeFeedback(
+                            message = e.message ?: tr("Couldn't update the main gateway."),
+                            isError = true,
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
+    /** Removes [gateway] from this profile's paired gateways. */
+    fun removeGateway(gateway: PairedGatewayInfo) {
+        if (_state.value.gatewayActionId != null || _state.value.working) return
+        _state.update { it.copy(gatewayActionId = gateway.gatewayId, gatewayFeedback = null) }
+        viewModelScope.launch {
+            try {
+                val removed = client.removeGatewayPairing(profile, gateway.gatewayId, gateway.installationId)
+                _state.update { current ->
+                    current.copy(
+                        gatewayActionId = null,
+                        pairedGateways = if (removed) {
+                            current.pairedGateways.filterNot { it.gatewayId == gateway.gatewayId }
+                        } else {
+                            current.pairedGateways
+                        },
+                        e2eStatus = client.e2eStatus(),
+                        gatewayFeedback = if (removed) {
+                            NoticeFeedback(
+                                message = trf(
+                                    "Removed %s from paired gateways.",
+                                    gateway.deviceName ?: gateway.gatewayId.take(12),
+                                ),
+                                isPositive = true,
+                            )
+                        } else {
+                            NoticeFeedback(
+                                message = tr("This Hermes host plugin does not support removing pairings remotely yet."),
+                            )
+                        },
+                    )
+                }
+                if (removed && _state.value.isRegistered) {
+                    loadStatus()
+                }
+            } catch (e: PushException) {
+                _state.update {
+                    it.copy(
+                        gatewayActionId = null,
+                        gatewayFeedback = NoticeFeedback(
+                            message = e.message ?: tr("Couldn't remove paired gateway."),
+                            isError = true,
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
+    /** Checks whether Pulse is currently quieted; silently ignores unavailability. */
+    fun loadPulseQuiet() {
+        val pulse = pulseQuietClient ?: return
+        viewModelScope.launch {
+            try {
+                val status = pulse.loadQuietState()
+                _state.update {
+                    it.copy(
+                        pulseQuietNow = status.quietNow,
+                        pulseQuietEndsAt = status.quietEndsAt,
+                        pulseError = null,
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                // Pulse is optional; never fail the Notifications screen if Pulse is unavailable.
+            }
+        }
+    }
+
+    /** Clears Pulse's active quiet-until spell so Pulse notifications resume immediately. */
+    fun resumePulse() {
+        val pulse = pulseQuietClient ?: return
+        if (_state.value.resumingPulse) return
+        _state.update { it.copy(resumingPulse = true, pulseError = null) }
+        viewModelScope.launch {
+            try {
+                val updated = pulse.clearQuiet()
+                _state.update {
+                    it.copy(
+                        resumingPulse = false,
+                        pulseQuietNow = updated.quietNow,
+                        pulseQuietEndsAt = updated.quietEndsAt,
+                        pulseError = null,
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                _state.update {
+                    it.copy(
+                        resumingPulse = false,
+                        pulseError = e.message?.takeIf { msg -> msg.isNotBlank() }
+                            ?: tr("Couldn't resume Pulse notifications."),
+                    )
+                }
+            }
+        }
+    }
+
     /** The user refused POST_NOTIFICATIONS. */
     fun onPermissionDenied() {
         _state.update { it.copy(notificationsError = tr("Notifications denied")) }
@@ -136,7 +539,14 @@ class PairingViewModel(
         viewModelScope.launch {
             try {
                 run()
-                _state.update { it.copy(working = false) }
+                _state.update {
+                    it.copy(
+                        working = false,
+                        activeTransport = client.activeTransport(),
+                        e2eStatus = client.e2eStatus(),
+                        distributors = client.availableUnifiedPushDistributors(),
+                    )
+                }
             } catch (e: PushException) {
                 _state.update { it.copy(working = false, notificationsError = e.message) }
             }
@@ -150,7 +560,13 @@ class PairingViewModel(
         viewModelScope.launch {
             try {
                 client.pair(profile)
-                _state.update { it.copy(pairing = false) }
+                _state.update {
+                    it.copy(
+                        pairing = false,
+                        e2eStatus = client.e2eStatus(),
+                        activeTransport = client.activeTransport(),
+                    )
+                }
                 loadStatus()
             } catch (e: PushException) {
                 _state.update { it.copy(pairing = false, pairingError = e.message) }
@@ -172,6 +588,8 @@ class PairingViewModel(
                         readingStatus = false,
                         pairingStatus = status.pairing,
                         devices = status.devices,
+                        pairedGateways = client.pairedGatewaysSnapshot(),
+                        e2eStatus = client.e2eStatus(),
                         statusError = null,
                     )
                 }
@@ -196,6 +614,7 @@ class PairingViewModel(
         }
         _state.update { it.copy(relayDraft = value, relayDraftInvalid = false) }
         client.setRelayUrl(value)
+        _state.update { it.copy(activeTransport = client.activeTransport()) }
     }
 }
 

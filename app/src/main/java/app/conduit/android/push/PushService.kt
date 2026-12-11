@@ -36,14 +36,13 @@ fun interface DashboardRequest {
 }
 
 /**
- * The push pairing client: relay registration, the dashboard's pairing and
- * key-provisioning routes, and the state the settings screen shows.
+ * The push pairing and transport service: resolves Direct Connection,
+ * UnifiedPush, and FCM relay transports, manages pairing, gateway controls,
+ * and end-to-end encryption key provisioning & rotation.
  *
- * The flow is the one iOS `PushNotificationService` runs: the relay issues
- * this phone an installation id and a credential; the phone asks the relay
- * for a one-time pairing code bound to the saved dashboard, hands that code
- * to the plugin over the dashboard connection, and then gives the pairing an
- * end-to-end encryption key the relay never sees.
+ * Under [PushTransportPreference.AUTO] or [PushTransportPreference.DIRECT],
+ * enabling notifications works immediately via Direct Connection without
+ * demanding a Push Relay URL or Firebase.
  */
 class PushService(
     private val store: PushStore,
@@ -56,18 +55,138 @@ class PushService(
     private val now: () -> Long = System::currentTimeMillis,
     /** Runs after a successful pairing; the app reports its presented screens then. */
     private val onPaired: suspend () -> Unit = {},
+    /** UnifiedPush distributor discovery and REGISTER/UNREGISTER intent sender. */
+    private val unifiedPush: UnifiedPushController = NoOpUnifiedPushController,
+    /** Invoked whenever Direct Connection background/foreground polling should arm or disarm. */
+    private val onDirectStateChanged: (Boolean) -> Unit = {},
+    /** Invoked by [sendLocalTestNotification] to post a real local Android notification. */
+    private val onSendLocalTestNotification: () -> Boolean = { false },
 ) : PushPairingClient {
 
     private val _relayUrl = MutableStateFlow(store.relayUrl)
     override val relayUrl: StateFlow<String> = _relayUrl.asStateFlow()
 
-    private val _isRegistered = MutableStateFlow(store.registration != null)
+    private val _transportPreference = MutableStateFlow(store.transportPreference)
+    override val transportPreference: StateFlow<PushTransportPreference> = _transportPreference.asStateFlow()
+
+    private val _directEnabled = MutableStateFlow(store.directEnabled)
+    override val directEnabled: StateFlow<Boolean> = _directEnabled.asStateFlow()
+
+    private val _unifiedPushDistributor = MutableStateFlow(store.unifiedPushDistributor)
+    override val unifiedPushDistributor: StateFlow<String?> = _unifiedPushDistributor.asStateFlow()
+
+    private val _unifiedPushEndpoint = MutableStateFlow(store.unifiedPushEndpoint)
+    override val unifiedPushEndpoint: StateFlow<String?> = _unifiedPushEndpoint.asStateFlow()
+
+    private val _isRegistered = MutableStateFlow(computeIsRegistered())
     override val isRegistered: StateFlow<Boolean> = _isRegistered.asStateFlow()
 
-    private val _detail = MutableStateFlow(detailOf(store.registration?.preferences ?: NotificationPreferences()))
+    private val _activeTransportState = MutableStateFlow(resolveTransport())
+    override val activeTransportState: StateFlow<ActivePushTransport> = _activeTransportState.asStateFlow()
+
+    private val _detail = MutableStateFlow(initialDetail())
     override val detail: StateFlow<NotificationDetail> = _detail.asStateFlow()
 
+    private val _e2eStatusState = MutableStateFlow(buildE2EStatus(isRotating = false))
+    override val e2eStatusState: StateFlow<E2EStatusSnapshot> = _e2eStatusState.asStateFlow()
+
+    private val _pairedGateways = MutableStateFlow<List<PairedGatewayInfo>>(emptyList())
+    override val pairedGateways: StateFlow<List<PairedGatewayInfo>> = _pairedGateways.asStateFlow()
+
+    private fun initialDetail(): NotificationDetail {
+        val reg = store.registration
+        return if (reg != null) detailOf(reg.preferences) else store.notificationDetail
+    }
+
+    private fun computeIsRegistered(): Boolean =
+        store.registration != null ||
+            store.directEnabled ||
+            (resolveTransport() == ActivePushTransport.UNIFIED_PUSH && !store.unifiedPushEndpoint.isNullOrBlank())
+
+    private fun resolveTransport(): ActivePushTransport = PushTransportResolver.resolve(
+        preference = store.transportPreference,
+        fcmAvailable = tokens.isAvailable(),
+        hasRelayUrl = store.relayUrl.trim().isNotEmpty(),
+        unifiedPushDistributorSelected = !store.unifiedPushDistributor.isNullOrBlank(),
+    )
+
+    private fun refreshResolvedState() {
+        _activeTransportState.value = resolveTransport()
+        _isRegistered.value = computeIsRegistered()
+        _e2eStatusState.value = buildE2EStatus(isRotating = _e2eStatusState.value.isRotating)
+    }
+
+    override fun activeTransport(): ActivePushTransport = resolveTransport().also {
+        _activeTransportState.value = it
+    }
+
+    override fun isFirebaseAvailable(): Boolean = tokens.isAvailable()
+
+    /** Whether [DirectHostPushWatcher] and [DirectPushJobService] should actively poll the host. */
+    fun shouldRunDirectWatcher(): Boolean = store.directEnabled
+
+    override fun setTransportPreference(preference: PushTransportPreference) {
+        store.transportPreference = preference
+        _transportPreference.value = preference
+        val resolved = resolveTransport()
+        _activeTransportState.value = resolved
+        if (_isRegistered.value) {
+            if (resolved == ActivePushTransport.DIRECT && !store.directEnabled) {
+                store.directEnabled = true
+                _directEnabled.value = true
+                onDirectStateChanged(true)
+            } else if (resolved != ActivePushTransport.DIRECT && store.directEnabled && store.registration != null) {
+                store.directEnabled = false
+                _directEnabled.value = false
+                onDirectStateChanged(false)
+            }
+        }
+        _isRegistered.value = computeIsRegistered()
+    }
+
+    override fun setDirectEnabled(enabled: Boolean) {
+        store.directEnabled = enabled
+        _directEnabled.value = enabled
+        onDirectStateChanged(enabled)
+        refreshResolvedState()
+    }
+
+    override fun availableUnifiedPushDistributors(): List<UnifiedPushDistributor> =
+        unifiedPush.availableDistributors()
+
+    override fun selectUnifiedPushDistributor(packageName: String?): Boolean {
+        val trimmed = packageName?.trim()?.takeIf { it.isNotEmpty() }
+        if (trimmed == null) {
+            unifiedPush.unregister()
+            store.unifiedPushDistributor = null
+            store.unifiedPushEndpoint = null
+            store.unifiedPushToken = null
+            _unifiedPushDistributor.value = null
+            _unifiedPushEndpoint.value = null
+            refreshResolvedState()
+            return true
+        }
+        val ok = unifiedPush.register(trimmed)
+        if (ok) {
+            store.unifiedPushDistributor = trimmed
+            _unifiedPushDistributor.value = trimmed
+            _unifiedPushEndpoint.value = store.unifiedPushEndpoint
+            refreshResolvedState()
+        }
+        return ok
+    }
+
+    override fun sendLocalTestNotification(): Boolean = onSendLocalTestNotification()
+
+    override fun e2eStatus(): E2EStatusSnapshot = buildE2EStatus(isRotating = _e2eStatusState.value.isRotating).also {
+        _e2eStatusState.value = it
+    }
+
+    override fun pairedGatewaysSnapshot(): List<PairedGatewayInfo> = _pairedGateways.value
+
     override suspend fun setDetail(detail: NotificationDetail) {
+        store.notificationDetail = detail
+        _detail.value = detail
         val registration = store.registration ?: return
         val updated = registration.copy(
             preferences = registration.preferences.copy(
@@ -78,8 +197,13 @@ class PushService(
         // This phone draws the push, so the choice holds even if the relay can't be told now:
         // the next enable() sends it again.
         store.registration = updated
-        _detail.value = detail
-        updated.deviceToken?.let { update(updated, it) }
+        updated.deviceToken?.let { tokenOrEndpoint ->
+            if (activeTransport() == ActivePushTransport.UNIFIED_PUSH && store.unifiedPushEndpoint == tokenOrEndpoint) {
+                updateUnifiedPushRelay(updated, tokenOrEndpoint)
+            } else {
+                update(updated, tokenOrEndpoint)
+            }
+        }
     }
 
     private fun detailOf(preferences: NotificationPreferences) = when {
@@ -88,25 +212,53 @@ class PushService(
         else -> NotificationDetail.Generic
     }
 
+    private fun preferencesFor(detail: NotificationDetail, base: NotificationPreferences = NotificationPreferences()) =
+        base.copy(
+            showPreviews = detail == NotificationDetail.Previews,
+            showChatNames = detail != NotificationDetail.Generic,
+        )
+
     override fun setRelayUrl(url: String) {
         val trimmed = url.trim().trimEnd('/')
         store.relayUrl = trimmed
         _relayUrl.value = trimmed
+        refreshResolvedState()
     }
 
     /**
-     * Turns notifications on: gets this phone's push token and registers it
-     * with the configured relay. A registration already at that relay is
-     * updated (a new token, the current preferences) instead of remade.
+     * Turns notifications on using the resolved transport:
+     * - Under `DIRECT` (or `AUTO` without Firebase+relay / UnifiedPush): activates Direct Connection
+     *   immediately without requiring a Push Relay URL or Firebase.
+     * - Under `UNIFIED_PUSH`: registers with the selected distributor (and with the push relay if a
+     *   relay URL and endpoint are available).
+     * - Under `FCM`: gets this phone's FCM token and registers/updates at the configured push relay.
      */
     override suspend fun enable() {
+        when (activeTransport()) {
+            ActivePushTransport.DIRECT -> {
+                store.directEnabled = true
+                _directEnabled.value = true
+                onDirectStateChanged(true)
+                refreshResolvedState()
+            }
+            ActivePushTransport.UNIFIED_PUSH -> {
+                enableUnifiedPush()
+            }
+            ActivePushTransport.FCM -> {
+                enableFcmRelay()
+            }
+        }
+    }
+
+    private suspend fun enableFcmRelay() {
         val configured = store.relayUrl.trim().trimEnd('/')
-        if (configured.isEmpty()) throw PushException("Set the push relay's address first.")
+        if (configured.isEmpty()) throw PushException(tr("Set the push relay's address first."))
         val token = tokens.token()
         val existing = store.registration
         if (existing != null && existing.relayUrl == configured) {
             update(existing, token)
-            _isRegistered.value = true
+            disarmDirectIfActive()
+            refreshResolvedState()
             return
         }
         // Registering at another relay, or the first time: the previous
@@ -115,35 +267,128 @@ class PushService(
         if (existing != null) {
             try {
                 relay.delete(existing.relayUrl, existing.installationId, existing.credential)
-            } catch (e: PushException) {
+            } catch (_: PushException) {
                 // A relay that already forgot it (or can't be reached) has
                 // nothing left to remove that this phone needs.
             }
         }
-        val preferences = existing?.preferences ?: NotificationPreferences()
+        val preferences = preferencesFor(store.notificationDetail, existing?.preferences ?: NotificationPreferences())
         register(configured, token, preferences)
-        _isRegistered.value = true
+        disarmDirectIfActive()
+        refreshResolvedState()
     }
 
-    /** Turns notifications off: removes the relay registration and forgets the token. */
+    private suspend fun enableUnifiedPush() {
+        val distributor = store.unifiedPushDistributor?.takeIf { it.isNotBlank() }
+            ?: throw PushException(tr("Choose a UnifiedPush distributor first."))
+        val existingEndpoint = store.unifiedPushEndpoint?.takeIf { it.isNotBlank() }
+        if (existingEndpoint == null) {
+            val sent = unifiedPush.register(distributor)
+            if (!sent) throw PushException(tr("Couldn't register with the UnifiedPush distributor."))
+        }
+        val endpoint = store.unifiedPushEndpoint?.takeIf { it.isNotBlank() }
+        val configured = store.relayUrl.trim().trimEnd('/')
+        if (endpoint != null && configured.isNotEmpty()) {
+            registerOrUpdateUnifiedPushRelay(configured, endpoint)
+            disarmDirectIfActive()
+        } else if (endpoint != null) {
+            disarmDirectIfActive()
+        } else {
+            // Keep Direct Connection active until UnifiedPush endpoint arrives.
+            if (!store.directEnabled) {
+                store.directEnabled = true
+                _directEnabled.value = true
+                onDirectStateChanged(true)
+            }
+        }
+        refreshResolvedState()
+    }
+
+    private suspend fun registerOrUpdateUnifiedPushRelay(relayUrl: String, endpoint: String) {
+        val existing = store.registration
+        if (existing != null && existing.relayUrl == relayUrl) {
+            updateUnifiedPushRelay(existing, endpoint)
+            return
+        }
+        if (existing != null) {
+            try {
+                relay.delete(existing.relayUrl, existing.installationId, existing.credential)
+            } catch (_: PushException) {
+            }
+        }
+        val preferences = preferencesFor(store.notificationDetail, existing?.preferences ?: NotificationPreferences())
+        val created = relay.registerEndpoint(relayUrl, endpoint, preferences)
+        store.registration = RelayRegistration(
+            relayUrl = relayUrl,
+            installationId = created.installationId,
+            credential = created.credential,
+            deviceToken = endpoint,
+            preferences = preferences,
+        )
+    }
+
+    private suspend fun updateUnifiedPushRelay(registration: RelayRegistration, endpoint: String) {
+        if (relay.updateEndpoint(
+                registration.relayUrl,
+                registration.installationId,
+                registration.credential,
+                endpoint,
+                registration.preferences,
+            )
+        ) {
+            store.registration = registration.copy(deviceToken = endpoint)
+            return
+        }
+        store.registration = null
+        val created = relay.registerEndpoint(registration.relayUrl, endpoint, registration.preferences)
+        store.registration = RelayRegistration(
+            relayUrl = registration.relayUrl,
+            installationId = created.installationId,
+            credential = created.credential,
+            deviceToken = endpoint,
+            preferences = registration.preferences,
+        )
+    }
+
+    private fun disarmDirectIfActive() {
+        if (store.directEnabled) {
+            store.directEnabled = false
+            _directEnabled.value = false
+            onDirectStateChanged(false)
+        }
+    }
+
+    /** Turns notifications off: disarms Direct Connection, unregisters UnifiedPush, removes any relay registration and forgets the FCM token. */
     override suspend fun disable() {
         val existing = store.registration
         store.registration = null
+        val hadDirect = store.directEnabled
+        store.directEnabled = false
+        _directEnabled.value = false
+        if (hadDirect) {
+            onDirectStateChanged(false)
+        }
+        if (!store.unifiedPushEndpoint.isNullOrBlank()) {
+            unifiedPush.unregister()
+            store.unifiedPushEndpoint = null
+            _unifiedPushEndpoint.value = null
+        }
         _isRegistered.value = false
         if (existing != null) {
             try {
                 relay.delete(existing.relayUrl, existing.installationId, existing.credential)
-            } catch (e: PushException) {
+            } catch (_: PushException) {
                 // The token goes next, which makes the relay's registration
                 // inert either way; a failure here must not keep
                 // notifications on for the person who turned them off.
             }
+            try {
+                tokens.delete()
+            } catch (_: PushException) {
+                // Same.
+            }
         }
-        try {
-            tokens.delete()
-        } catch (e: PushException) {
-            // Same.
-        }
+        refreshResolvedState()
     }
 
     /**
@@ -153,14 +398,31 @@ class PushService(
      */
     override suspend fun status(profile: String): PairingStatus {
         val registration = store.registration
-        val status = readStatus(profile, registration)
-        if (!status.boolean("paired")) return PairingStatus(ProfilePairing.Unpaired)
+        val status = try {
+            readStatus(profile, registration)
+        } catch (e: PushException) {
+            // In Direct Connection mode without a relay registration, an older host without
+            // the conduit_push plugin degrades cleanly instead of failing the screen.
+            val httpCause = e.cause as? DashboardHttpException
+            if (registration == null && store.directEnabled && httpCause?.status in UNSUPPORTED_HTTP_STATUSES) {
+                _pairedGateways.value = emptyList()
+                return PairingStatus(ProfilePairing.Unpaired)
+            }
+            throw e
+        }
+        if (!status.boolean("paired")) {
+            _pairedGateways.value = emptyList()
+            store.isMainGateway = false
+            return PairingStatus(ProfilePairing.Unpaired)
+        }
         val ours = registration != null && status.string("installation_id") == registration.installationId
         val devices = devices(status)
+        updateGatewaySnapshot(status, devices, registration?.installationId)
         if (ours) {
             rememberListedGateways(status)
             provisionKeyIfNeeded(profile, registration, status)
         }
+        _e2eStatusState.value = buildE2EStatus(isRotating = false)
         return PairingStatus(
             pairing = if (ours) ProfilePairing.ThisDevice else ProfilePairing.OtherDevice,
             devices = devices,
@@ -169,13 +431,28 @@ class PushService(
 
     /**
      * Pairs [profile] with this phone and gives the pairing an encryption key.
-     * Needs [isRegistered] and a live dashboard connection.
+     *
+     * When using Direct Connection (no relay registration, under `AUTO` or
+     * `DIRECT`), activates Direct Connection immediately without requiring a
+     * Push Relay URL.
      */
     override suspend fun pair(profile: String) {
         val registration = store.registration
-            ?: throw PushException("Turn on notifications on this device before pairing.")
+        if (registration == null) {
+            if (activeTransport() == ActivePushTransport.DIRECT) {
+                baseUrl()?.takeIf { it.isNotBlank() }
+                    ?: throw PushException(tr("Sign in to your dashboard before pairing."))
+                store.directEnabled = true
+                _directEnabled.value = true
+                onDirectStateChanged(true)
+                refreshResolvedState()
+                onPaired()
+                return
+            }
+            throw PushException(tr("Turn on notifications on this device before pairing."))
+        }
         val base = baseUrl()?.takeIf { it.isNotBlank() }
-            ?: throw PushException("Sign in to your dashboard before pairing.")
+            ?: throw PushException(tr("Sign in to your dashboard before pairing."))
         val dashboardId = store.dashboardId(normalizedDashboard(base)) { UUID.randomUUID().toString() }
         val pairing = relay.createPairing(
             relayUrl = registration.relayUrl,
@@ -196,10 +473,16 @@ class PushService(
             throw PushException(tr("The plugin didn't confirm the pairing."))
         }
         val gatewayId = response.string("gateway_id")
-            ?: throw PushException("The plugin didn't say which pairing it made.")
+            ?: throw PushException(tr("The plugin didn't say which pairing it made."))
+        if (response["main"] is JsonPrimitive) {
+            store.isMainGateway = response.boolean("main")
+        }
         // The pairing is made; the key it seals with comes next, from the
         // pairing's own answer so it can't be another device's.
-        provisionKeyIfNeeded(profile, registration, readStatus(profile, registration), gatewayId)
+        val latestStatus = readStatus(profile, registration)
+        provisionKeyIfNeeded(profile, registration, latestStatus, gatewayId)
+        updateGatewaySnapshot(latestStatus, devices(latestStatus), registration.installationId)
+        _e2eStatusState.value = buildE2EStatus(isRotating = false)
         onPaired()
     }
 
@@ -211,11 +494,220 @@ class PushService(
     fun onTokenChallenge(nonce: String): Boolean = relay.onTokenChallenge(nonce)
 
     /**
+     * Rotates the E2E notification encryption key for [profile] via
+     * `POST /api/plugins/conduit_push/e2e/rotate`, degrading gracefully to the
+     * v1 `POST /api/plugins/conduit_push/e2e` handover or returning `false` if
+     * an older plugin returns 404/405/501.
+     */
+    override suspend fun rotateE2EKey(profile: String): Boolean {
+        val registration = store.registration
+        val records = pruneExpiredKeys()
+        val installationId = registration?.installationId
+            ?: records.firstOrNull { it.retiredAt == null }?.installationId
+            ?: throw PushException(tr("Pair this device before rotating encryption keys."))
+
+        val existingCurrent = records
+            .filter { it.installationId == installationId && it.retiredAt == null }
+            .maxByOrNull { it.createdAt }
+
+        val gatewayId = existingCurrent?.gatewayId
+            ?: _pairedGateways.value.firstOrNull { it.installationId == installationId }?.gatewayId
+            ?: try {
+                val st = readStatus(profile, registration)
+                st.string("gateway_id")
+            } catch (e: PushException) {
+                val httpCause = e.cause as? DashboardHttpException
+                if (httpCause?.status in UNSUPPORTED_HTTP_STATUSES) return false
+                throw e
+            }
+            ?: throw PushException(tr("No paired gateway found for this profile."))
+
+        _e2eStatusState.value = buildE2EStatus(isRotating = true)
+        return try {
+            val dashboardId = baseUrl()?.takeIf { it.isNotBlank() }?.let { base ->
+                store.dashboardId(normalizedDashboard(base)) { UUID.randomUUID().toString() }
+            }
+            val fresh = NotificationE2E.newRecord(
+                installationId = installationId,
+                gatewayId = gatewayId,
+                dashboardId = dashboardId,
+                profile = profile,
+                now = now(),
+            )
+            val rotateBody = buildJsonObject {
+                put("installation_id", fresh.installationId)
+                put("gateway_id", fresh.gatewayId)
+                put("kid", fresh.kid)
+                put("secret", NotificationE2E.base64Url(fresh.secret))
+                existingCurrent?.kid?.let { put("previous_kid", it) }
+            }
+            val rotated = try {
+                val response = dashboard.request("POST", E2E_ROTATE_PATH, profile, emptyList(), rotateBody)
+                response["ok"] != JsonPrimitive(false)
+            } catch (e: DashboardHttpException) {
+                if (e.status in UNSUPPORTED_HTTP_STATUSES) {
+                    fallbackRotateViaHandover(profile, fresh)
+                } else {
+                    throw PushException(e.userMessage, e)
+                }
+            }
+            if (rotated) {
+                commitNewKey(fresh)
+                store.e2eRotatedAtMs = now()
+            }
+            rotated
+        } finally {
+            _e2eStatusState.value = buildE2EStatus(isRotating = false)
+        }
+    }
+
+    private suspend fun fallbackRotateViaHandover(profile: String, fresh: NotificationE2E.KeyRecord): Boolean {
+        val body = buildJsonObject {
+            put("installation_id", fresh.installationId)
+            put("gateway_id", fresh.gatewayId)
+            put("kid", fresh.kid)
+            put("secret", NotificationE2E.base64Url(fresh.secret))
+        }
+        return try {
+            val response = dashboard.request("POST", E2E_PATH, profile, emptyList(), body)
+            response.boolean("ok") && response.string("kid") == fresh.kid
+        } catch (e: DashboardHttpException) {
+            if (e.status in UNSUPPORTED_HTTP_STATUSES) false else throw PushException(e.userMessage, e)
+        }
+    }
+
+    /**
+     * Marks [gatewayId] as the main gateway for [profile] via
+     * `POST /api/plugins/conduit_push/pair/main`. Degrades cleanly to `false`
+     * if an older plugin returns 404/405/501.
+     */
+    override suspend fun setMainGateway(profile: String, gatewayId: String, installationId: String?): Boolean {
+        val targetInstall = installationId
+            ?: _pairedGateways.value.firstOrNull { it.gatewayId == gatewayId }?.installationId
+            ?: store.registration?.installationId
+        val body = buildJsonObject {
+            put("gateway_id", gatewayId)
+            targetInstall?.let { put("installation_id", it) }
+        }
+        val response = try {
+            dashboard.request("POST", PAIR_MAIN_PATH, profile, emptyList(), body)
+        } catch (e: DashboardHttpException) {
+            if (e.status in UNSUPPORTED_HTTP_STATUSES) return false
+            throw PushException(e.userMessage, e)
+        }
+        if (response["ok"] == JsonPrimitive(false)) return false
+        val ownInstall = store.registration?.installationId
+        if (ownInstall != null && targetInstall != null) {
+            store.isMainGateway = (targetInstall == ownInstall)
+        } else {
+            store.isMainGateway = true
+        }
+        _pairedGateways.value = _pairedGateways.value.map { gw ->
+            gw.copy(isMain = gw.gatewayId == gatewayId)
+        }
+        return true
+    }
+
+    /**
+     * Removes [gatewayId] from [profile] via
+     * `POST /api/plugins/conduit_push/pair/remove`. Degrades cleanly to `false`
+     * if an older plugin returns 404/405/501.
+     */
+    override suspend fun removePairing(profile: String, gatewayId: String, installationId: String?): Boolean {
+        val targetInstall = installationId
+            ?: _pairedGateways.value.firstOrNull { it.gatewayId == gatewayId }?.installationId
+            ?: store.registration?.installationId
+        val body = buildJsonObject {
+            put("gateway_id", gatewayId)
+            targetInstall?.let { put("installation_id", it) }
+        }
+        val response = try {
+            dashboard.request("POST", PAIR_REMOVE_PATH, profile, emptyList(), body)
+        } catch (e: DashboardHttpException) {
+            if (e.status in UNSUPPORTED_HTTP_STATUSES) return false
+            throw PushException(e.userMessage, e)
+        }
+        if (response["ok"] == JsonPrimitive(false)) return false
+
+        val reg = store.registration
+        if (reg != null && (targetInstall == null || targetInstall == reg.installationId)) {
+            try {
+                relay.deleteGateway(reg.relayUrl, reg.installationId, reg.credential, gatewayId)
+            } catch (_: PushException) {
+                // Host already removed the pairing; best-effort relay cleanup must not fail removal.
+            }
+            for (record in store.keyRecords()) {
+                if (record.gatewayId == gatewayId) {
+                    store.removeKey(record.kid)
+                }
+            }
+            store.isMainGateway = false
+        }
+        _pairedGateways.value = _pairedGateways.value.filterNot { it.gatewayId == gatewayId }
+        _e2eStatusState.value = buildE2EStatus(isRotating = false)
+        return true
+    }
+
+    /**
+     * Queries `GET /api/plugins/conduit_push/waiting` for [profile], degrading
+     * cleanly to `WaitingSnapshot(0, 0, supported = false)` if an older plugin
+     * returns 404/405/501.
+     */
+    override suspend fun fetchWaiting(profile: String): WaitingSnapshot {
+        val response = try {
+            dashboard.request("GET", WAITING_PATH, profile, emptyList(), null)
+        } catch (e: DashboardHttpException) {
+            if (e.status in UNSUPPORTED_HTTP_STATUSES) {
+                return WaitingSnapshot(waitingCount = 0, questionsCount = 0, supported = false)
+            }
+            throw PushException(e.userMessage, e)
+        }
+        val waitingCount = (response["waiting"] as? JsonArray)?.size ?: 0
+        val questionsCount = (response["questions"] as? JsonArray)?.count { element ->
+            val obj = element as? JsonObject ?: return@count false
+            val status = obj.string("status")
+            status == null || status == "open"
+        } ?: 0
+        return WaitingSnapshot(
+            waitingCount = waitingCount,
+            questionsCount = questionsCount,
+            supported = true,
+            raw = response,
+        )
+    }
+
+    /**
+     * Called by [UnifiedPushReceiver] when the distributor delivers a new
+     * endpoint URL. Persists the endpoint and registers/updates it with the
+     * configured push relay when one is set.
+     */
+    suspend fun onUnifiedPushEndpoint(endpoint: String) {
+        val valid = UnifiedPushProtocol.validateEndpoint(endpoint) ?: return
+        store.unifiedPushEndpoint = valid
+        _unifiedPushEndpoint.value = valid
+        val configured = store.relayUrl.trim().trimEnd('/')
+        if (configured.isNotEmpty() && activeTransport() == ActivePushTransport.UNIFIED_PUSH) {
+            registerOrUpdateUnifiedPushRelay(configured, valid)
+            disarmDirectIfActive()
+        }
+        refreshResolvedState()
+    }
+
+    /** Called by [UnifiedPushReceiver] when the distributor unregisters this app. */
+    fun onUnifiedPushUnregistered() {
+        store.unifiedPushEndpoint = null
+        _unifiedPushEndpoint.value = null
+        refreshResolvedState()
+    }
+
+    /**
      * A push token that changed ([ConduitMessagingService.onNewToken]): the
      * relay is told, since its old one no longer reaches this phone.
      */
     suspend fun tokenRefreshed(token: String) {
+        if (activeTransport() != ActivePushTransport.FCM) return
         val registration = store.registration ?: return
+        if (store.unifiedPushEndpoint != null && registration.deviceToken == store.unifiedPushEndpoint) return
         if (registration.deviceToken == token) return
         if (relay.update(registration.relayUrl, registration.installationId, registration.credential, token, registration.preferences)) {
             store.registration = registration.copy(deviceToken = token)
@@ -223,7 +715,7 @@ class PushService(
             // The relay no longer knows this installation: nothing to update,
             // and turning notifications on again registers afresh.
             store.registration = null
-            _isRegistered.value = false
+            refreshResolvedState()
         }
     }
 
@@ -308,6 +800,7 @@ class PushService(
             // The host asks for a new key (its own rotation, or the key's age).
             if (status.boolean("rotate") && held != null) {
                 provisionKey(profile, registration, pairingId)
+                store.e2eRotatedAtMs = now()
             }
             return
         }
@@ -338,8 +831,12 @@ class PushService(
         }
         val response = dashboardCall("POST", E2E_PATH, profile, emptyList(), body)
         if (!response.boolean("ok") || response.string("kid") != record.kid) {
-            throw PushException("The dashboard didn't take this phone's encryption key.")
+            throw PushException(tr("The dashboard didn't take this phone's encryption key."))
         }
+        commitNewKey(record)
+    }
+
+    private fun commitNewKey(record: NotificationE2E.KeyRecord) {
         // The marker goes down before the key, so no stored key ever exists
         // without it: a key that can't be read then fails closed.
         store.keysProvisioned = true
@@ -359,6 +856,44 @@ class PushService(
         val expired = NotificationE2E.expiredRecords(records, now())
         for (record in expired) store.removeKey(record.kid)
         return records.filterNot { expired.any { stale -> stale.kid == it.kid } }
+    }
+
+    private fun buildE2EStatus(isRotating: Boolean): E2EStatusSnapshot {
+        val active = store.keyRecords().filter { it.retiredAt == null }
+        val newest = active.maxByOrNull { it.createdAt }
+        return E2EStatusSnapshot(
+            hasKeys = active.isNotEmpty(),
+            activeKeyCount = active.size,
+            currentKid = newest?.kid,
+            currentKeyCreatedAtMs = newest?.createdAt,
+            lastRotatedAtMs = store.e2eRotatedAtMs,
+            isRotating = isRotating,
+        )
+    }
+
+    private fun updateGatewaySnapshot(
+        status: JsonObject,
+        devices: List<PairedDevice>,
+        ownInstallationId: String?,
+    ) {
+        val fallbackGatewayId = status.string("gateway_id")
+        val list = devices.mapNotNull { device ->
+            val gwId = device.gatewayId
+                ?: fallbackGatewayId?.takeIf { device.installationId == ownInstallationId || devices.size == 1 }
+                ?: return@mapNotNull null
+            PairedGatewayInfo(
+                gatewayId = gwId,
+                installationId = device.installationId,
+                deviceName = device.name,
+                isMain = device.isMain,
+                relayRejected = device.relayRejected,
+                isThisDevice = ownInstallationId != null && device.installationId == ownInstallationId,
+            )
+        }
+        _pairedGateways.value = list
+        if (ownInstallationId != null) {
+            list.firstOrNull { it.isThisDevice }?.let { store.isMainGateway = it.isMain }
+        }
     }
 
     /**
@@ -393,12 +928,13 @@ class PushService(
                 name = device.string("device_name")?.takeIf { it.isNotEmpty() },
                 isMain = device.boolean("main"),
                 relayRejected = device.boolean("relay_rejected"),
+                gatewayId = device.string("gateway_id"),
             )
         }
 
     private fun normalizedDashboard(base: String): String = try {
         DashboardUrl.normalize(base)
-    } catch (e: IllegalArgumentException) {
+    } catch (_: IllegalArgumentException) {
         base.trim()
     }
 
@@ -410,6 +946,11 @@ class PushService(
 
     private companion object {
         const val E2E_PATH = "/api/plugins/conduit_push/e2e"
+        const val E2E_ROTATE_PATH = "/api/plugins/conduit_push/e2e/rotate"
         const val PAIR_PATH = "/api/plugins/conduit_push/pair"
+        const val PAIR_MAIN_PATH = "/api/plugins/conduit_push/pair/main"
+        const val PAIR_REMOVE_PATH = "/api/plugins/conduit_push/pair/remove"
+        const val WAITING_PATH = "/api/plugins/conduit_push/waiting"
+        val UNSUPPORTED_HTTP_STATUSES = setOf(404, 405, 501)
     }
 }
