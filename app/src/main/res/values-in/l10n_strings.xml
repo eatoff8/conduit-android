@@ -682,6 +682,7 @@
     <string name="l_59acfe5899da" formatted="false">"Nada dering"</string>
     <string name="l_5a000ad7bd1b" formatted="false">"Dilewati"</string>
     <string name="l_5a20763adfb0" formatted="false">"Minggu depan"</string>
+    <string name="l_5a2c286b5b47" formatted="false">"Respons masuk tidak valid."</string>
     <string name="l_5a723b0fa07d" formatted="false">"Tampilkan kecepatan balasan"</string>
     <string name="l_5a7834eab78f" formatted="false">"Hapus %s"</string>
     <string name="l_5aba73ef0c37" formatted="false">"Conduit menyimpan daftar obrolan, percakapan terbaru, dan apa yang terakhir ditampilkan setiap layar di perangkat ini agar langsung terbuka saat sedang menghubungkan. Setiap dasbor menyimpan miliknya sendiri sampai Anda keluar darinya atau menghapusnya."</string>
@@ -704,6 +705,7 @@
     <string name="l_5dc80069a64b" formatted="false">"Jika diaktifkan, Conduit otomatis mendengarkan lagi setelah setiap respons dan tetap mendengarkan selama jeda panjang sampai Anda menjeda mikrofon. Jika dinonaktifkan, sesi tetap terbuka dan Anda memulai giliran mendengarkan berikutnya secara manual. Ini tidak mengubah pengaturan Jeda Mikrofon, Interupsi, Tutup, atau kata pemicu."</string>
     <string name="l_5df275689fa6" formatted="false">"Versi Hermes ini tidak dapat mengganti nama atau menghapus proyek."</string>
     <string name="l_5e080b23571b" formatted="false">"%s memerlukan jawaban Anda sebelum dapat melanjutkan."</string>
+    <string name="l_5e5bbf1923ff" formatted="false">"Proses masuk tidak selesai. Anda dapat kembali ke Conduit."</string>
     <string name="l_5eb007611152" formatted="false">"Tidak dapat menduplikasi bot: %s"</string>
     <string name="l_5edc9ea7d3f7" formatted="false">"Seseorang mengundang Anda ke %s"</string>
     <string name="l_5ef41300d2c8" formatted="false">"Anda yang mengendalikan"</string>
@@ -777,6 +779,7 @@
     <string name="l_6a72085653e4" formatted="false">"Semua"</string>
     <string name="l_6a76cd5e945e" formatted="false">"Setiap jam"</string>
     <string name="l_6a978bb57a60" formatted="false">"Pekerjaan Anda berakhir."</string>
+    <string name="l_6ab595175cff" formatted="false">"Respons masuk tidak lolos pemeriksaan keamanan."</string>
     <string name="l_6ac28c223408" formatted="false">"Pratinjau lengkap"</string>
     <string name="l_6aea490895c1" formatted="false">"Tandai belum selesai"</string>
     <string name="l_6b068961c86c" formatted="false">"Minta Hermes memeriksa dasbor"</string>
@@ -1328,6 +1331,7 @@
     <string name="l_b27374eb4ab6" formatted="false">"Hermes ini tidak menyediakan tugas siap pakai."</string>
     <string name="l_b2ca916eebb9" formatted="false">"COBA LAGI"</string>
     <string name="l_b33472d106c5" formatted="false">"Lewati skill bawaan"</string>
+    <string name="l_b3631fc91291" formatted="false">"Penyedia identitas tidak menyelesaikan proses masuk."</string>
     <string name="l_b372456bec6c" formatted="false">"Panggilan model singkat memilih untuk siapa pesan itu. @sebutan tetap langsung ke anggota yang kamu sebut."</string>
     <string name="l_b372f8bdbbfa" formatted="false">"Hentikan layar?"</string>
     <string name="l_b37554f695b1" formatted="false">"Orang"</string>
@@ -1388,6 +1392,7 @@
     <string name="l_b9ef9a7dbdca" formatted="false">"Animasikan bola panggilan"</string>
     <string name="l_ba164282ffe9" formatted="false">"Tidak dapat menjangkau server suara Anda."</string>
     <string name="l_ba20f294bc39" formatted="false">"Beri reaksi pada respons ini"</string>
+    <string name="l_ba36b00ab3d0" formatted="false">"Hanya callback GET yang diterima."</string>
     <string name="l_ba9081f084ad" formatted="false">"Dipindahkan ke Selesai dan dibereskan. Pulse tidak belajar apa pun darinya."</string>
     <string name="l_bad3509736ea" formatted="false">"Hermes mengembalikan token Qwen Live yang tidak valid."</string>
     <string name="l_bae15ef895e9" formatted="false">"Kabut"</string>
@@ -1766,6 +1771,7 @@
     <string name="l_edbd591abc5d" formatted="false">"Terakhir dikirim %s"</string>
     <string name="l_edcc011cd673" formatted="false">"Seperti diatur di tempat lain (%s)"</string>
     <string name="l_edd0631c500b" formatted="false">"Pilihan skill, alat, atau MCP tidak disimpan."</string>
+    <string name="l_edd26a2c940a" formatted="false">"Respons tidak terduga"</string>
     <string name="l_eddc813f35b1" formatted="false">"Diarsipkan"</string>
     <string name="l_ede40d6d8adc" formatted="false">"Hapus tugas"</string>
     <string name="l_edf95fb10ed1" formatted="false">"Tolong periksa apakah aplikasi web Hermes sedang berjalan: aplikasi web gateway (webapp.enabled di config.yaml) atau `hermes dashboard` mandiri. Jika salah satunya berjalan, tetap gunakan itu dan beri tahu saya port yang digunakannya. Jika tidak ada yang berjalan, aktifkan aplikasi web di gateway alih-alih menjalankan `hermes dashboard` terpisah. Pastikan autentikasi dasbor tetap aktif."</string>

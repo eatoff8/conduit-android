@@ -721,6 +721,7 @@
     <string name="l_59acfe5899da" formatted="false">"Dzwonek"</string>
     <string name="l_5a000ad7bd1b" formatted="false">"Pominięto"</string>
     <string name="l_5a20763adfb0" formatted="false">"W przyszłym tygodniu"</string>
+    <string name="l_5a2c286b5b47" formatted="false">"Odpowiedź logowania była nieprawidłowa."</string>
     <string name="l_5a723b0fa07d" formatted="false">"Pokazuj szybkość odpowiedzi"</string>
     <string name="l_5a7834eab78f" formatted="false">"Usuń %s"</string>
     <string name="l_5aba73ef0c37" formatted="false">"Conduit przechowuje listy czatów, ostatnie rozmowy i to, co każdy ekran pokazał ostatnio, na tym urządzeniu, aby od razu je pokazać podczas łączenia. Każdy panel ma własne, dopóki się z niego nie wylogujesz lub go nie usuniesz."</string>
@@ -743,6 +744,7 @@
     <string name="l_5dc80069a64b" formatted="false">"Gdy ta opcja jest włączona, Conduit automatycznie zaczyna słuchać po każdej odpowiedzi i słucha dalej podczas długiej ciszy, dopóki nie wstrzymasz mikrofonu. Gdy jest wyłączona, sesja pozostaje otwarta, a kolejne słuchanie rozpoczynasz ręcznie. Nie zmienia to ustawień „Wstrzymaj mikrofon”, „Przerwij”, „Zamknij” ani słowa aktywującego."</string>
     <string name="l_5df275689fa6" formatted="false">"Ta wersja Hermesa nie umożliwia zmiany nazw ani usuwania projektów."</string>
     <string name="l_5e080b23571b" formatted="false">"%s potrzebuje Twojej odpowiedzi, żeby kontynuować."</string>
+    <string name="l_5e5bbf1923ff" formatted="false">"Logowanie nie zostało ukończone. Możesz wrócić do Conduit."</string>
     <string name="l_5eb007611152" formatted="false">"Nie udało się zduplikować bota: %s"</string>
     <string name="l_5edc9ea7d3f7" formatted="false">"Ktoś zaprosił Cię do pokoju %s"</string>
     <string name="l_5ef41300d2c8" formatted="false">"Masz kontrolę"</string>
@@ -816,6 +818,7 @@
     <string name="l_6a72085653e4" formatted="false">"Wszystkie"</string>
     <string name="l_6a76cd5e945e" formatted="false">"Co godzinę"</string>
     <string name="l_6a978bb57a60" formatted="false">"Twoje zlecenie dobiegło końca."</string>
+    <string name="l_6ab595175cff" formatted="false">"Odpowiedź logowania nie przeszła kontroli bezpieczeństwa."</string>
     <string name="l_6ac28c223408" formatted="false">"Pełne podglądy"</string>
     <string name="l_6aea490895c1" formatted="false">"Oznacz jako nieukończony"</string>
     <string name="l_6b068961c86c" formatted="false">"Poproś Hermesa o sprawdzenie panelu"</string>
@@ -1391,6 +1394,7 @@
     <string name="l_b27374eb4ab6" formatted="false">"Ten Hermes nie oferuje gotowych zadań."</string>
     <string name="l_b2ca916eebb9" formatted="false">"SPRÓBUJ PONOWNIE"</string>
     <string name="l_b33472d106c5" formatted="false">"Pomiń dołączone umiejętności"</string>
+    <string name="l_b3631fc91291" formatted="false">"Dostawca tożsamości nie ukończył logowania."</string>
     <string name="l_b372456bec6c" formatted="false">"Szybkie wywołanie modelu wybiera, do kogo jest wiadomość. @wzmianki nadal trafiają prosto do wskazanych członków."</string>
     <string name="l_b372f8bdbbfa" formatted="false">"Zatrzymać ekran?"</string>
     <string name="l_b37554f695b1" formatted="false">"Osoby"</string>
@@ -1451,6 +1455,7 @@
     <string name="l_b9ef9a7dbdca" formatted="false">"Animuj kulę połączenia"</string>
     <string name="l_ba164282ffe9" formatted="false">"Nie można połączyć się z Twoim serwerem mowy."</string>
     <string name="l_ba20f294bc39" formatted="false">"Zareaguj na tę odpowiedź"</string>
+    <string name="l_ba36b00ab3d0" formatted="false">"Akceptowane są tylko wywołania zwrotne GET."</string>
     <string name="l_ba9081f084ad" formatted="false">"Przeniesiono do „Gotowe i uprzątnięte”. Pulse niczego się z tego nie nauczył."</string>
     <string name="l_bad3509736ea" formatted="false">"Hermes zwrócił nieprawidłowy token Qwen Live."</string>
     <string name="l_bae15ef895e9" formatted="false">"Mgła"</string>
@@ -1841,6 +1846,7 @@
     <string name="l_edbd591abc5d" formatted="false">"Ostatnio wysłano %s"</string>
     <string name="l_edcc011cd673" formatted="false">"Jak ustawiono gdzie indziej (%s)"</string>
     <string name="l_edd0631c500b" formatted="false">"Wybór umiejętności, narzędzi lub MCP nie został zapisany."</string>
+    <string name="l_edd26a2c940a" formatted="false">"Nieoczekiwana odpowiedź"</string>
     <string name="l_eddc813f35b1" formatted="false">"Zarchiwizowane"</string>
     <string name="l_ede40d6d8adc" formatted="false">"Usuń zadanie"</string>
     <string name="l_edf95fb10ed1" formatted="false">"Sprawdź, czy aplikacja webowa Hermesa jest obecnie uruchomiona: aplikacja webowa bramy (webapp.enabled w config.yaml) albo samodzielny `hermes dashboard`. Jeśli jedna z nich działa, korzystaj z niej dalej i powiedz mi, jakiego portu używa. Jeśli żadna nie działa, włącz aplikację webową w bramie zamiast uruchamiać osobny `hermes dashboard`. Upewnij się, że uwierzytelnianie panelu pozostaje włączone."</string>

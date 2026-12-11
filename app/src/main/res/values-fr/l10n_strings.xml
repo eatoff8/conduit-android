@@ -708,6 +708,7 @@
     <string name="l_59acfe5899da" formatted="false">"Sonnerie"</string>
     <string name="l_5a000ad7bd1b" formatted="false">"Ignoré"</string>
     <string name="l_5a20763adfb0" formatted="false">"La semaine prochaine"</string>
+    <string name="l_5a2c286b5b47" formatted="false">"La réponse de connexion n'était pas valide."</string>
     <string name="l_5a723b0fa07d" formatted="false">"Afficher la vitesse des réponses"</string>
     <string name="l_5a7834eab78f" formatted="false">"Retirer %s"</string>
     <string name="l_5aba73ef0c37" formatted="false">"Conduit conserve vos listes de discussions, vos conversations récentes et ce que chaque écran affichait en dernier sur cet appareil pour les afficher aussitôt pendant la connexion. Chaque tableau de bord garde les siens jusqu'à ce que vous vous en déconnectiez ou le supprimiez."</string>
@@ -730,6 +731,7 @@
     <string name="l_5dc80069a64b" formatted="false">"Si l'option est activée, Conduit se remet automatiquement à écouter après chaque réponse et continue d'écouter pendant les longs silences jusqu'à ce que vous mettiez le micro en pause. Si elle est désactivée, la session reste ouverte et vous lancez vous-même le tour d'écoute suivant. Cela ne modifie pas les réglages Mettre le micro en pause, Interrompre, Fermer ni ceux du mot d'activation."</string>
     <string name="l_5df275689fa6" formatted="false">"Cette version d'Hermes ne peut ni renommer ni supprimer de projets."</string>
     <string name="l_5e080b23571b" formatted="false">"%s a besoin de votre réponse pour continuer."</string>
+    <string name="l_5e5bbf1923ff" formatted="false">"La connexion n'a pas abouti. Vous pouvez revenir à Conduit."</string>
     <string name="l_5eb007611152" formatted="false">"Impossible de dupliquer le bot : %s"</string>
     <string name="l_5edc9ea7d3f7" formatted="false">"Quelqu'un vous a invité à %s"</string>
     <string name="l_5ef41300d2c8" formatted="false">"Vous avez le contrôle"</string>
@@ -803,6 +805,7 @@
     <string name="l_6a72085653e4" formatted="false">"Tous"</string>
     <string name="l_6a76cd5e945e" formatted="false">"Toutes les heures"</string>
     <string name="l_6a978bb57a60" formatted="false">"Votre job a pris fin."</string>
+    <string name="l_6ab595175cff" formatted="false">"La réponse de connexion n'a pas passé son contrôle de sécurité."</string>
     <string name="l_6ac28c223408" formatted="false">"Aperçus complets"</string>
     <string name="l_6aea490895c1" formatted="false">"Marquer comme non terminé"</string>
     <string name="l_6b068961c86c" formatted="false">"Demander à Hermes de vérifier le tableau de bord"</string>
@@ -1370,6 +1373,7 @@
     <string name="l_b27374eb4ab6" formatted="false">"Ce Hermes ne propose aucune tâche toute prête."</string>
     <string name="l_b2ca916eebb9" formatted="false">"RÉESSAYER"</string>
     <string name="l_b33472d106c5" formatted="false">"Ignorer les compétences fournies"</string>
+    <string name="l_b3631fc91291" formatted="false">"Le fournisseur d'identité n'a pas terminé la connexion."</string>
     <string name="l_b372456bec6c" formatted="false">"Un appel rapide à un modèle choisit à qui s’adresse un message. Les @mentions vont toujours directement aux membres nommés."</string>
     <string name="l_b372f8bdbbfa" formatted="false">"Arrêter l’écran ?"</string>
     <string name="l_b37554f695b1" formatted="false">"Personnes"</string>
@@ -1430,6 +1434,7 @@
     <string name="l_b9ef9a7dbdca" formatted="false">"Animer l'orbe d'appel"</string>
     <string name="l_ba164282ffe9" formatted="false">"Impossible de joindre votre serveur vocal."</string>
     <string name="l_ba20f294bc39" formatted="false">"Réagir à cette réponse"</string>
+    <string name="l_ba36b00ab3d0" formatted="false">"Seuls les rappels GET sont acceptés."</string>
     <string name="l_ba9081f084ad" formatted="false">"Déplacé dans Terminé et rangé. Pulse n'en a rien appris."</string>
     <string name="l_bad3509736ea" formatted="false">"Hermes a renvoyé un jeton Qwen Live non valide."</string>
     <string name="l_bae15ef895e9" formatted="false">"Brouillard"</string>
@@ -1816,6 +1821,7 @@
     <string name="l_edbd591abc5d" formatted="false">"Dernier envoi %s"</string>
     <string name="l_edcc011cd673" formatted="false">"Comme défini ailleurs (%s)"</string>
     <string name="l_edd0631c500b" formatted="false">"Les choix de compétences, d’outils ou de MCP n’ont pas été enregistrés."</string>
+    <string name="l_edd26a2c940a" formatted="false">"Réponse inattendue"</string>
     <string name="l_eddc813f35b1" formatted="false">"Archivé"</string>
     <string name="l_ede40d6d8adc" formatted="false">"Supprimer le job"</string>
     <string name="l_edf95fb10ed1" formatted="false">"Veuillez vérifier si l’application web de Hermes est en cours d'exécution : celle de la passerelle (webapp.enabled dans config.yaml) ou un `hermes dashboard` autonome. Si l’une tourne, continuez à l’utiliser et indiquez-moi le port qu’elle utilise. Si aucune ne tourne, activez l’application web dans la passerelle plutôt que de démarrer un `hermes dashboard` séparé. Assurez-vous que l'authentification du tableau de bord reste activée."</string>

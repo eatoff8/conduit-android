@@ -682,6 +682,7 @@
     <string name="l_59acfe5899da" formatted="false">"着信音"</string>
     <string name="l_5a000ad7bd1b" formatted="false">"スキップ済み"</string>
     <string name="l_5a20763adfb0" formatted="false">"来週"</string>
+    <string name="l_5a2c286b5b47" formatted="false">"サインインの応答が無効でした。"</string>
     <string name="l_5a723b0fa07d" formatted="false">"返信の速度を表示"</string>
     <string name="l_5a7834eab78f" formatted="false">"%sを削除"</string>
     <string name="l_5aba73ef0c37" formatted="false">"Conduitはチャット一覧、最近の会話、各画面に最後に表示された内容をこのデバイスに保存し、接続中でもすぐに表示します。ダッシュボードごとに保存され、サインアウトするか削除するまで残ります。"</string>
@@ -704,6 +705,7 @@
     <string name="l_5dc80069a64b" formatted="false">"オンにすると、Conduitは応答のたびに自動的に再び聞き取りを開始し、マイクを一時停止するまで長い沈黙の間も聞き取りを続けます。オフにすると、セッションは開いたままになり、次の聞き取りは手動で開始します。この設定は「マイクを一時停止」「割り込み」「閉じる」やウェイクフレーズの設定には影響しません。"</string>
     <string name="l_5df275689fa6" formatted="false">"このバージョンのHermesでは、プロジェクトの名前変更や削除はできません。"</string>
     <string name="l_5e080b23571b" formatted="false">"%sが続行するには、あなたの回答が必要です。"</string>
+    <string name="l_5e5bbf1923ff" formatted="false">"サインインは完了しませんでした。Conduitに戻ってください。"</string>
     <string name="l_5eb007611152" formatted="false">"ボットを複製できませんでした: %s"</string>
     <string name="l_5edc9ea7d3f7" formatted="false">"「%s」に招待されました"</string>
     <string name="l_5ef41300d2c8" formatted="false">"あなたが操作中"</string>
@@ -777,6 +779,7 @@
     <string name="l_6a72085653e4" formatted="false">"すべて"</string>
     <string name="l_6a76cd5e945e" formatted="false">"毎時"</string>
     <string name="l_6a978bb57a60" formatted="false">"ジョブが終了しました。"</string>
+    <string name="l_6ab595175cff" formatted="false">"サインイン応答がセキュリティチェックに合格しませんでした。"</string>
     <string name="l_6ac28c223408" formatted="false">"完全なプレビュー"</string>
     <string name="l_6aea490895c1" formatted="false">"未完了にする"</string>
     <string name="l_6b068961c86c" formatted="false">"Hermesにダッシュボードの確認を依頼"</string>
@@ -1328,6 +1331,7 @@
     <string name="l_b27374eb4ab6" formatted="false">"この Hermes には既製のジョブがありません。"</string>
     <string name="l_b2ca916eebb9" formatted="false">"再試行"</string>
     <string name="l_b33472d106c5" formatted="false">"同梱スキルを省略"</string>
+    <string name="l_b3631fc91291" formatted="false">"IDプロバイダでサインインが完了しませんでした。"</string>
     <string name="l_b372456bec6c" formatted="false">"短いモデル呼び出しで、メッセージが誰宛てかを選びます。@メンションは引き続き指名したメンバーに直接届きます。"</string>
     <string name="l_b372f8bdbbfa" formatted="false">"画面を停止しますか？"</string>
     <string name="l_b37554f695b1" formatted="false">"人"</string>
@@ -1388,6 +1392,7 @@
     <string name="l_b9ef9a7dbdca" formatted="false">"通話中のオーブを動かす"</string>
     <string name="l_ba164282ffe9" formatted="false">"音声サーバーに接続できませんでした。"</string>
     <string name="l_ba20f294bc39" formatted="false">"この応答にリアクション"</string>
+    <string name="l_ba36b00ab3d0" formatted="false">"GETのコールバックのみ受け付けます。"</string>
     <string name="l_ba9081f084ad" formatted="false">"「完了・片付け済み」に移動しました。Pulseはここから何も学習していません。"</string>
     <string name="l_bad3509736ea" formatted="false">"Hermesから無効なQwen Liveトークンが返されました。"</string>
     <string name="l_bae15ef895e9" formatted="false">"霧"</string>
@@ -1766,6 +1771,7 @@
     <string name="l_edbd591abc5d" formatted="false">"最終送信：%s"</string>
     <string name="l_edcc011cd673" formatted="false">"他の場所での設定のまま（%s）"</string>
     <string name="l_edd0631c500b" formatted="false">"スキル、ツール、MCP の選択は保存されませんでした。"</string>
+    <string name="l_edd26a2c940a" formatted="false">"予期しない応答"</string>
     <string name="l_eddc813f35b1" formatted="false">"アーカイブ済み"</string>
     <string name="l_ede40d6d8adc" formatted="false">"ジョブを削除"</string>
     <string name="l_edf95fb10ed1" formatted="false">"Hermes の Web アプリが現在実行中かどうか確認してください。ゲートウェイの Web アプリ (config.yaml の webapp.enabled) か、単独の `hermes dashboard` です。どちらかが動いていれば、それを使い続けて、使用しているポートを教えてください。どちらも動いていなければ、別の `hermes dashboard` を起動するのではなく、ゲートウェイで Web アプリを有効にしてください。ダッシュボードの認証が有効なままであることを確認してください。"</string>

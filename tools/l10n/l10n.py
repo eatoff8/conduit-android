@@ -1003,6 +1003,22 @@ OVERRIDES = {
     "your Hermes host": {"zh-Hant": "你的 Hermes 主機", "zh-Hans": "你的 Hermes 主机"},
     # iOS's zh-Hans drops the leading separator space this fragment is appended with.
     " · board default": {"zh-Hant": " · 看板預設", "zh-Hans": " · 看板默认"},
+    "Sign in with browser": {"zh-Hant": "使用瀏覽器登入", "zh-Hans": "使用浏览器登录"},
+    "Browser sign-in": {"zh-Hant": "瀏覽器登入", "zh-Hans": "浏览器登录"},
+    "Conduit opens your browser to sign in. After you finish there, come back here and Conduit will connect.": {"zh-Hant": "Conduit 會開啟你的瀏覽器讓你登入。完成後回到這裡，Conduit 就會連線。", "zh-Hans": "Conduit 会打开你的浏览器让你登录。完成后回到这里，Conduit 就会连接。"},
+    "This dashboard's sign-in is from an older Hermes that Conduit cannot open in a browser yet. Update Hermes, then try again.": {"zh-Hant": "這個主控台的登入方式來自較舊的 Hermes，Conduit 目前還無法用瀏覽器開啟。請更新 Hermes 後再試一次。", "zh-Hans": "这个控制台的登录方式来自较旧的 Hermes，Conduit 目前还无法用浏览器打开。请更新 Hermes 后再试一次。"},
+    "Waiting for the browser…": {"zh-Hant": "正在等待瀏覽器…", "zh-Hans": "正在等待浏览器…"},
+    "Finishing sign-in…": {"zh-Hant": "正在完成登入…", "zh-Hans": "正在完成登录…"},
+    "Cancel browser sign-in": {"zh-Hant": "取消瀏覽器登入", "zh-Hans": "取消浏览器登录"},
+    "Browser sign-in was cancelled.": {"zh-Hant": "瀏覽器登入已取消。", "zh-Hans": "浏览器登录已取消。"},
+    "Browser sign-in timed out. Try again.": {"zh-Hant": "瀏覽器登入逾時，請再試一次。", "zh-Hans": "浏览器登录超时，请再试一次。"},
+    "Browser sign-in failed. Try again.": {"zh-Hant": "瀏覽器登入失敗，請再試一次。", "zh-Hans": "浏览器登录失败，请再试一次。"},
+    "The identity provider did not complete sign-in.": {"zh-Hant": "身分供應商沒有完成登入。", "zh-Hans": "身份提供方没有完成登录。"},
+    "No browser is available to sign in with.": {"zh-Hant": "沒有可用的瀏覽器可以登入。", "zh-Hans": "没有可用的浏览器可以登录。"},
+    "Your sign-in expired. Sign in again.": {"zh-Hant": "你的登入已過期，請重新登入。", "zh-Hans": "你的登录已过期，请重新登录。"},
+    "This dashboard offers no sign-in Conduit can use.": {"zh-Hant": "這個主控台沒有提供 Conduit 可以使用的登入方式。", "zh-Hans": "这个控制台没有提供 Conduit 可以使用的登录方式。"},
+    "The dashboard answered unexpectedly. Try again.": {"zh-Hant": "主控台的回應出乎預期，請再試一次。", "zh-Hans": "控制台的响应出乎意料，请再试一次。"},
+    "This dashboard asks for sign-in through its sign-in service, which Conduit cannot open yet.": {"zh-Hant": "這個主控台要求透過其登入服務登入，Conduit 目前還無法開啟。", "zh-Hans": "这个控制台要求通过其登录服务登录，Conduit 目前还无法打开。"},
 }
 
 def cmd_gen(cat):

@@ -2,6 +2,8 @@ package app.conduit.android.net
 
 import app.conduit.android.data.tr
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
@@ -11,6 +13,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
 import okhttp3.Cookie
 import okhttp3.HttpUrl
 import okhttp3.Interceptor
@@ -44,6 +47,15 @@ sealed class AuthError : Exception {
 
     /** Server answered with an unexpected status. */
     data class Server(val status: Int) : AuthError("Server error (HTTP $status)")
+
+    /** A native sign-in's refresh token was refused: sign in again. */
+    object SessionExpired : AuthError("Session expired")
+
+    /** Hermes answered recognizably but names no sign-in Conduit can use. */
+    object NoSignInMethod : AuthError("No sign-in method")
+
+    /** A 2xx answer whose shape is not the one the route promises. */
+    object UnexpectedResponse : AuthError("Unexpected response")
 }
 
 /** How the app authenticates to a dashboard. */
@@ -53,6 +65,28 @@ sealed interface AuthMode {
 
     /** Username + password → login cookies → ws-ticket. */
     data class Password(val user: String, val pass: String) : AuthMode
+
+    /**
+     * Hermes' native browser sign-in tokens (`native_pkce`): sent as
+     * `Authorization: Bearer` on REST and to mint a ws-ticket, refreshed at
+     * `/auth/native/refresh`. For a self-hosted OIDC provider the access
+     * token is the verified ID token Hermes brokered from the IdP.
+     * [expiresAt] is epoch seconds, as Hermes sends `expires_at`.
+     */
+    data class Bearer(
+        val accessToken: String,
+        val refreshToken: String,
+        val expiresAt: Long,
+        val provider: String = "",
+        val userId: String = "",
+    ) : AuthMode {
+        fun needsRefresh(nowEpochSeconds: Long = System.currentTimeMillis() / 1000): Boolean =
+            expiresAt <= 0 || nowEpochSeconds >= expiresAt - REFRESH_SKEW_SECONDS
+
+        companion object {
+            const val REFRESH_SKEW_SECONDS = 60L
+        }
+    }
 }
 
 /**
@@ -73,6 +107,19 @@ class DashboardAuth(
         .followSslRedirects(false)
         .addInterceptor(SameOriginRedirectInterceptor)
         .build()
+
+    /**
+     * Called with each rotated native token set BEFORE it is used anywhere
+     * else: a refresh retires the old refresh token server-side, so the
+     * replacement must be persisted (by the caller's store) before any
+     * other request can spend it again. Never logs the tokens.
+     */
+    var onTokensRotated: (suspend (AuthMode.Bearer) -> Unit)? = null
+
+    private val refreshMutex = Mutex()
+
+    /** The newest grant this instance rotated or exchanged, when ahead of [AuthMode.Bearer] inputs. */
+    @Volatile private var currentBearer: AuthMode.Bearer? = null
 
     /** `GET /api/status`. Public on Hermes. @throws AuthError */
     suspend fun status(): JsonObject = withContext(Dispatchers.IO) {
@@ -123,6 +170,11 @@ class DashboardAuth(
             val (ticket, _) = mintTicket(cookies)
             DashboardUrl.webSocket(baseUrl, ticket)
         }
+
+        is AuthMode.Bearer -> {
+            val fresh = freshBearer(mode)
+            DashboardUrl.webSocket(baseUrl, mintTicketWithBearer(fresh.accessToken))
+        }
     }
 
     /**
@@ -139,6 +191,10 @@ class DashboardAuth(
                 val provider = passwordProvider() ?: "basic"
                 val (ticket, _) = mintTicket(login(mode.user, mode.pass, provider))
                 builder.addQueryParameter("ticket", ticket)
+            }
+            is AuthMode.Bearer -> {
+                val fresh = freshBearer(mode)
+                builder.addQueryParameter("ticket", mintTicketWithBearer(fresh.accessToken))
             }
         }
         query.forEach { (key, value) -> builder.addQueryParameter(key, value) }
@@ -178,6 +234,239 @@ class DashboardAuth(
      * `providers` → [AuthError.NotHermes].
      */
     suspend fun needsPassword(): Boolean = passwordProvider() != null
+
+    /**
+     * How this dashboard signs in, from `GET /api/auth/providers` plus
+     * `/api/status`'s `auth_flows` when the provider answer did not itself
+     * advertise `native_pkce` (stock Hermes advertises flows only on
+     * status; an edge may put them on the provider answer). Mirrors iOS'
+     * `DashboardSignInResolver`: a failed or malformed capability answer
+     * is an error, never a silent downgrade to another sign-in.
+     *
+     * @throws AuthError on transport failure, a non-Hermes answer, or no
+     *   usable sign-in method ([AuthError.NoSignInMethod]).
+     */
+    suspend fun discovery(): DashboardSignInDecision = withContext(Dispatchers.IO) {
+        when (val answer = fetchProvidersAnswer()) {
+            is ProvidersAnswer.InteractiveRequired -> DashboardSignInDecision.InteractiveRequired
+            is ProvidersAnswer.Unavailable -> sessionTokenDecision()
+            is ProvidersAnswer.Found -> {
+                val providers = answer.providers
+                if (providers.isEmpty()) return@withContext sessionTokenDecision()
+                val supportsPassword = DashboardProviderCheck.supportsPassword(providers)
+                val nativeNames = DashboardProviderCheck.nativeProviderNames(providers)
+                val pinned = DashboardProviderCheck.pinnedNativeProvider(providers)
+                when {
+                    supportsPassword && nativeNames.isNotEmpty() ->
+                        DashboardSignInDecision.PasswordOrBrowser(pinned)
+                    supportsPassword -> DashboardSignInDecision.Password
+                    nativeNames.isNotEmpty() -> {
+                        val advertised = answer.advertisedFlows
+                        val native = (advertised != null &&
+                            DashboardProviderCheck.advertisesNativeSignIn(advertised)) ||
+                            DashboardProviderCheck.advertisesNativeSignIn(statusAuthFlows())
+                        if (native) {
+                            DashboardSignInDecision.Browser(pinned)
+                        } else {
+                            DashboardSignInDecision.LegacyBrowser
+                        }
+                    }
+                    DashboardProviderCheck.hasLegacySessionProvider(providers) ->
+                        DashboardSignInDecision.LegacyBrowser
+                    else -> throw AuthError.NoSignInMethod
+                }
+            }
+        }
+    }
+
+    /** The session-token decision for an empty/unavailable provider list. */
+    private suspend fun sessionTokenDecision(): DashboardSignInDecision {
+        val offered = try {
+            DashboardProviderCheck.advertisesSessionToken(statusAuthProviders())
+        } catch (e: AuthError) {
+            false
+        }
+        if (!offered) throw AuthError.NoSignInMethod
+        return DashboardSignInDecision.SessionTokenOnly
+    }
+
+    /** `/api/status`'s `auth_providers`, strictly: anything else is unexpected. */
+    private suspend fun statusAuthProviders(): List<String> {
+        val json = status()
+        val raw = json["auth_providers"] ?: return emptyList()
+        return DashboardProviderCheck.stringList(raw) ?: throw AuthError.UnexpectedResponse
+    }
+
+    /**
+     * `/api/status`'s `auth_flows`. Absent on an older server reads as no
+     * flows; present but malformed is an unexpected response, as on iOS.
+     */
+    private suspend fun statusAuthFlows(): List<String> {
+        val json = status()
+        val raw = json["auth_flows"] ?: return emptyList()
+        return DashboardProviderCheck.stringList(raw) ?: throw AuthError.UnexpectedResponse
+    }
+
+    private sealed interface ProvidersAnswer {
+        data class Found(
+            val providers: List<JsonObject>,
+            val advertisedFlows: List<String>?,
+        ) : ProvidersAnswer
+
+        /** 503 "no auth providers registered" (token-only deployments). */
+        object Unavailable : ProvidersAnswer
+
+        /** Answered by a redirect to a sign-in service; nothing past it is visible. */
+        object InteractiveRequired : ProvidersAnswer
+    }
+
+    private fun fetchProvidersAnswer(): ProvidersAnswer {
+        val endpoint = DashboardUrl.endpoint(baseUrl, "/api/auth/providers")
+        val response = call(Request.Builder().url(endpoint).get().build())
+        response.use {
+            if (it.isRedirect) {
+                if (it.header("Location") == null) throw AuthError.Server(it.code)
+                return ProvidersAnswer.InteractiveRequired
+            }
+            if (it.code == HTTP_SERVICE_UNAVAILABLE) return ProvidersAnswer.Unavailable
+            if (!it.isSuccessful) throw errorFor(it.code)
+            val wasRedirected = it.request.url != endpoint
+            val element = try {
+                Json.parseToJsonElement(it.body?.string().orEmpty())
+            } catch (e: SerializationException) {
+                null
+            }
+            val obj = element as? JsonObject
+            val array = when (element) {
+                is JsonArray -> element
+                is JsonObject -> element["providers"] as? JsonArray
+                else -> null
+            }
+            if (array == null) {
+                // Answered directly without Hermes provider structure: not
+                // Hermes. Reached through a (same-origin) redirect, it is a
+                // sign-in portal on this origin: interactive sign-in.
+                return if (wasRedirected) {
+                    ProvidersAnswer.InteractiveRequired
+                } else {
+                    throw AuthError.NotHermes
+                }
+            }
+            return ProvidersAnswer.Found(
+                providers = array.mapNotNull { it as? JsonObject },
+                advertisedFlows = obj?.let { DashboardProviderCheck.stringList(it["auth_flows"]) },
+            )
+        }
+    }
+
+    /**
+     * Exchange a native loopback code for Hermes' bearer tokens:
+     * `POST {base}/auth/native/token` `{"code","code_verifier"}`. The code
+     * is single-use; tokens arrive in the body and no cookie is set.
+     */
+    suspend fun exchangeCode(code: String, verifier: String): AuthMode.Bearer =
+        tokenRequest(
+            path = "/auth/native/token",
+            body = mapOf("code" to code, "code_verifier" to verifier),
+            isRefresh = false,
+            previousRefreshToken = "",
+        )
+
+    /** Rotate a native grant: `POST {base}/auth/native/refresh`. */
+    suspend fun refreshBearer(tokens: AuthMode.Bearer): AuthMode.Bearer =
+        tokenRequest(
+            path = "/auth/native/refresh",
+            body = mapOf("refresh_token" to tokens.refreshToken, "provider" to tokens.provider),
+            isRefresh = true,
+            previousRefreshToken = tokens.refreshToken,
+        )
+
+    private suspend fun tokenRequest(
+        path: String,
+        body: Map<String, String>,
+        isRefresh: Boolean,
+        previousRefreshToken: String,
+    ): AuthMode.Bearer = withContext(Dispatchers.IO) {
+        val url = DashboardUrl.endpoint(baseUrl, path)
+        val payload = JsonObject(body.mapValues { JsonPrimitive(it.value) }).toString()
+        val request = Request.Builder().url(url)
+            .post(payload.toRequestBody(JSON_MEDIA_TYPE)).build()
+        val response = call(request)
+        response.use {
+            if (isRefresh && it.code == HTTP_UNAUTHORIZED) throw AuthError.SessionExpired
+            if (!it.isSuccessful) throw AuthError.Server(it.code)
+            val obj = tryParseJsonObject(it.body?.string().orEmpty())
+                ?: throw AuthError.Server(it.code)
+            val tokens = parseTokenSet(obj, it.code, previousRefreshToken)
+            currentBearer = tokens
+            tokens
+        }
+    }
+
+    private fun parseTokenSet(
+        obj: JsonObject,
+        status: Int,
+        previousRefreshToken: String,
+    ): AuthMode.Bearer {
+        val access = obj["access_token"]?.jsonPrimitive?.contentOrNull
+        if (access.isNullOrBlank()) throw AuthError.Server(status)
+        return AuthMode.Bearer(
+            accessToken = access,
+            refreshToken = obj["refresh_token"]?.jsonPrimitive?.contentOrNull
+                ?.takeIf { it.isNotBlank() } ?: previousRefreshToken,
+            expiresAt = obj["expires_at"]?.jsonPrimitive?.longOrNull ?: 0L,
+            provider = obj["provider"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+            userId = obj["user_id"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+        )
+    }
+
+    /**
+     * The grant to send now: the newest rotated copy this instance holds,
+     * refreshed first when it is about to expire, or when [rejectedAccessToken]
+     * is the access token a request just sent and Hermes refused (a second
+     * caller whose grant another coroutine already rotated reuses it
+     * instead of spending the retired refresh token again).
+     */
+    suspend fun freshBearer(
+        mode: AuthMode.Bearer,
+        rejectedAccessToken: String? = null,
+    ): AuthMode.Bearer = refreshMutex.withLock {
+        val current = currentBearer ?: mode
+        if (rejectedAccessToken != null) {
+            if (current.accessToken != rejectedAccessToken && !current.needsRefresh()) {
+                currentBearer = current
+                return@withLock current
+            }
+        } else if (!current.needsRefresh()) {
+            currentBearer = current
+            return@withLock current
+        }
+        if (current.refreshToken.isBlank()) throw AuthError.SessionExpired
+        val refreshed = refreshBearer(current)
+        currentBearer = refreshed
+        onTokensRotated?.invoke(refreshed)
+        refreshed
+    }
+
+    /**
+     * `POST {base}/api/auth/ws-ticket` with a bearer [accessToken] (no
+     * cookies on the native path). Returns the single-use ticket.
+     */
+    suspend fun mintTicketWithBearer(accessToken: String): String = withContext(Dispatchers.IO) {
+        val url = DashboardUrl.endpoint(baseUrl, "/api/auth/ws-ticket")
+        val request = Request.Builder().url(url)
+            .header("Authorization", "Bearer $accessToken")
+            .post(EMPTY_BODY)
+            .build()
+        val response = call(request)
+        response.use {
+            if (!it.isSuccessful) throw errorFor(it.code)
+            val ticket = tryParseJsonObject(it.body?.string().orEmpty())
+                ?.get("ticket")?.jsonPrimitive?.contentOrNull
+            if (ticket.isNullOrBlank()) throw AuthError.Server(it.code)
+            ticket
+        }
+    }
 
     /**
      * `POST {base}/auth/password-login` JSON `{"provider","username","password"}`.

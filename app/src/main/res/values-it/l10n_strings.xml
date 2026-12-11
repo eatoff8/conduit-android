@@ -708,6 +708,7 @@
     <string name="l_59acfe5899da" formatted="false">"Suoneria"</string>
     <string name="l_5a000ad7bd1b" formatted="false">"Saltato"</string>
     <string name="l_5a20763adfb0" formatted="false">"La settimana prossima"</string>
+    <string name="l_5a2c286b5b47" formatted="false">"La risposta di accesso non era valida."</string>
     <string name="l_5a723b0fa07d" formatted="false">"Mostra la velocità delle risposte"</string>
     <string name="l_5a7834eab78f" formatted="false">"Rimuovi %s"</string>
     <string name="l_5aba73ef0c37" formatted="false">"Conduit conserva gli elenchi delle chat, le conversazioni recenti e ciò che ogni schermata mostrava per ultimo su questo dispositivo, così li mostra subito mentre si connette. Ogni dashboard conserva i propri finché non esci o non la rimuovi."</string>
@@ -730,6 +731,7 @@
     <string name="l_5dc80069a64b" formatted="false">"Se l'opzione è attiva, Conduit torna ad ascoltare automaticamente dopo ogni risposta e continua ad ascoltare anche durante i silenzi lunghi finché non metti in pausa il microfono. Se è disattivata, la sessione resta aperta e avvii tu manualmente il turno di ascolto successivo. Non modifica le impostazioni Pausa microfono, Interrompi, Chiudi o dell'attivazione vocale."</string>
     <string name="l_5df275689fa6" formatted="false">"Questa versione di Hermes non può rinominare o eliminare progetti."</string>
     <string name="l_5e080b23571b" formatted="false">"%s ha bisogno della tua risposta per continuare."</string>
+    <string name="l_5e5bbf1923ff" formatted="false">"L'accesso non è stato completato. Puoi tornare a Conduit."</string>
     <string name="l_5eb007611152" formatted="false">"Impossibile duplicare il bot: %s"</string>
     <string name="l_5edc9ea7d3f7" formatted="false">"Qualcuno ti ha invitato a %s"</string>
     <string name="l_5ef41300d2c8" formatted="false">"Hai il controllo"</string>
@@ -803,6 +805,7 @@
     <string name="l_6a72085653e4" formatted="false">"Tutti"</string>
     <string name="l_6a76cd5e945e" formatted="false">"Ogni ora"</string>
     <string name="l_6a978bb57a60" formatted="false">"Il tuo job è finito."</string>
+    <string name="l_6ab595175cff" formatted="false">"La risposta di accesso non ha superato il controllo di sicurezza."</string>
     <string name="l_6ac28c223408" formatted="false">"Anteprime complete"</string>
     <string name="l_6aea490895c1" formatted="false">"Segna come non completata"</string>
     <string name="l_6b068961c86c" formatted="false">"Chiedi a Hermes di controllare la dashboard"</string>
@@ -1370,6 +1373,7 @@
     <string name="l_b27374eb4ab6" formatted="false">"Questo Hermes non offre attività già pronte."</string>
     <string name="l_b2ca916eebb9" formatted="false">"RIPROVA"</string>
     <string name="l_b33472d106c5" formatted="false">"Salta le skill incluse"</string>
+    <string name="l_b3631fc91291" formatted="false">"Il provider di identità non ha completato l'accesso."</string>
     <string name="l_b372456bec6c" formatted="false">"Una rapida chiamata a un modello sceglie a chi è rivolto un messaggio. Le @menzioni vanno comunque direttamente ai membri che nomini."</string>
     <string name="l_b372f8bdbbfa" formatted="false">"Fermare lo schermo?"</string>
     <string name="l_b37554f695b1" formatted="false">"Persone"</string>
@@ -1430,6 +1434,7 @@
     <string name="l_b9ef9a7dbdca" formatted="false">"Anima la sfera della chiamata"</string>
     <string name="l_ba164282ffe9" formatted="false">"Impossibile raggiungere il tuo server vocale."</string>
     <string name="l_ba20f294bc39" formatted="false">"Reagisci a questa risposta"</string>
+    <string name="l_ba36b00ab3d0" formatted="false">"Sono accettati solo callback GET."</string>
     <string name="l_ba9081f084ad" formatted="false">"Spostato in Fatto e archiviato. Pulse non ne ha imparato nulla."</string>
     <string name="l_bad3509736ea" formatted="false">"Hermes ha restituito un token Qwen Live non valido."</string>
     <string name="l_bae15ef895e9" formatted="false">"Nebbia"</string>
@@ -1816,6 +1821,7 @@
     <string name="l_edbd591abc5d" formatted="false">"Ultimo invio %s"</string>
     <string name="l_edcc011cd673" formatted="false">"Come impostato altrove (%s)"</string>
     <string name="l_edd0631c500b" formatted="false">"Le scelte di skill, strumenti o MCP non sono state salvate."</string>
+    <string name="l_edd26a2c940a" formatted="false">"Risposta imprevista"</string>
     <string name="l_eddc813f35b1" formatted="false">"Archiviato"</string>
     <string name="l_ede40d6d8adc" formatted="false">"Elimina job"</string>
     <string name="l_edf95fb10ed1" formatted="false">"Controlla se la web app di Hermes è attualmente in esecuzione: quella del gateway (webapp.enabled in config.yaml) o un `hermes dashboard` autonomo. Se una lo è, continua a usarla e dimmi quale porta usa. Se nessuna lo è, attiva la web app nel gateway invece di avviare un `hermes dashboard` separato. Assicurati che l'autenticazione della dashboard resti attiva."</string>

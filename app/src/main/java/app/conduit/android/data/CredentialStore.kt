@@ -203,6 +203,10 @@ class EncryptedCredentialStore(context: Context) : CredentialStore {
                 remove(KEY_CF_CLIENT_SECRET)
             }
             // mode type + token or user/pass as separate keys
+            remove(KEY_OAUTH_ACCESS)
+            remove(KEY_OAUTH_REFRESH)
+            remove(KEY_OAUTH_PROVIDER)
+            remove(KEY_OAUTH_USER_ID)
             when (val m = c.mode) {
                 null -> {
                     remove(KEY_MODE_TYPE)
@@ -220,6 +224,16 @@ class EncryptedCredentialStore(context: Context) : CredentialStore {
                     putString(KEY_PASS, m.pass)
                     remove(KEY_TOKEN)
                 }
+                is AuthMode.Bearer -> {
+                    putString(KEY_MODE_TYPE, MODE_NATIVE_OAUTH)
+                    putString(KEY_OAUTH_ACCESS, m.accessToken)
+                    putString(KEY_OAUTH_REFRESH, m.refreshToken)
+                    putLong(KEY_OAUTH_EXPIRES_AT, m.expiresAt)
+                    putString(KEY_OAUTH_PROVIDER, m.provider)
+                    putString(KEY_OAUTH_USER_ID, m.userId)
+                    remove(KEY_TOKEN)
+                    remove(KEY_PASS)
+                }
             }
             apply()
         }
@@ -234,6 +248,13 @@ class EncryptedCredentialStore(context: Context) : CredentialStore {
             MODE_PASSWORD -> AuthMode.Password(
                 user = prefs.getString(KEY_USER, null) ?: return null,
                 pass = prefs.getString(KEY_PASS, null) ?: return null,
+            )
+            MODE_NATIVE_OAUTH -> AuthMode.Bearer(
+                accessToken = prefs.getString(KEY_OAUTH_ACCESS, null) ?: return null,
+                refreshToken = prefs.getString(KEY_OAUTH_REFRESH, null).orEmpty(),
+                expiresAt = prefs.getLong(KEY_OAUTH_EXPIRES_AT, 0L),
+                provider = prefs.getString(KEY_OAUTH_PROVIDER, null).orEmpty(),
+                userId = prefs.getString(KEY_OAUTH_USER_ID, null).orEmpty(),
             )
             else -> null // loopback: scrape token fresh each connect
         }
@@ -253,6 +274,11 @@ class EncryptedCredentialStore(context: Context) : CredentialStore {
             remove(KEY_MODE_TYPE)
             remove(KEY_TOKEN)
             remove(KEY_PASS)
+            remove(KEY_OAUTH_ACCESS)
+            remove(KEY_OAUTH_REFRESH)
+            remove(KEY_OAUTH_EXPIRES_AT)
+            remove(KEY_OAUTH_PROVIDER)
+            remove(KEY_OAUTH_USER_ID)
             // The secret goes with the sign-in; the Client ID stays like the
             // username (iOS clears the token, not its id).
             remove(KEY_CF_CLIENT_SECRET)
@@ -275,6 +301,11 @@ class EncryptedCredentialStore(context: Context) : CredentialStore {
             remove(KEY_MODE_TYPE)
             remove(KEY_TOKEN)
             remove(KEY_PASS)
+            remove(KEY_OAUTH_ACCESS)
+            remove(KEY_OAUTH_REFRESH)
+            remove(KEY_OAUTH_EXPIRES_AT)
+            remove(KEY_OAUTH_PROVIDER)
+            remove(KEY_OAUTH_USER_ID)
             putBoolean(KEY_SIGNED_IN, false)
             if (d == null || d.baseUrl.isBlank()) {
                 remove(KEY_BASE_URL)
@@ -319,5 +350,11 @@ class EncryptedCredentialStore(context: Context) : CredentialStore {
         private const val KEY_CF_CLIENT_SECRET = "cf_client_secret"
         private const val MODE_TOKEN = "token"
         private const val MODE_PASSWORD = "password"
+        private const val MODE_NATIVE_OAUTH = "native_oauth"
+        private const val KEY_OAUTH_ACCESS = "oauth_access"
+        private const val KEY_OAUTH_REFRESH = "oauth_refresh"
+        private const val KEY_OAUTH_EXPIRES_AT = "oauth_expires_at"
+        private const val KEY_OAUTH_PROVIDER = "oauth_provider"
+        private const val KEY_OAUTH_USER_ID = "oauth_user_id"
     }
 }

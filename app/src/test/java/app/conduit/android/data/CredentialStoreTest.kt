@@ -31,6 +31,14 @@ class CredentialStoreTest {
         store.save(password)
         assertEquals(password, store.load())
 
+        val bearer = Credentials(
+            baseUrl = "https://e.com/hermes",
+            mode = AuthMode.Bearer("at", "rt", 4_100_000_000L, "self-hosted", "dnny44"),
+            profile = "default",
+        )
+        store.save(bearer)
+        assertEquals(bearer, store.load())
+
         store.clear()
         assertNull(store.load())
     }
