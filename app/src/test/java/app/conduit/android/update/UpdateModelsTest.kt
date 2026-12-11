@@ -69,22 +69,39 @@ class UpdateModelsTest {
         val allowCellular = UpdateSettingsValues(autoUpdatePreference = true, wifiOnly = false)
         val disabled = UpdateSettingsValues(autoUpdatePreference = false, wifiOnly = false)
 
-        val wifi = UpdateNetworkState(isOnline = true, isWifi = true, isDataSaverEnabled = false)
-        val cellular = UpdateNetworkState(isOnline = true, isWifi = false, isDataSaverEnabled = false)
-        val dataSaver = UpdateNetworkState(isOnline = true, isWifi = false, isDataSaverEnabled = true)
-        val offline = UpdateNetworkState(isOnline = false, isWifi = false, isDataSaverEnabled = false)
+        val wifi = UpdateNetworkState(isOnline = true, isWifi = true, isUnmetered = true, isDataSaverEnabled = false)
+        val meteredWifi = UpdateNetworkState(isOnline = true, isWifi = true, isUnmetered = false, isDataSaverEnabled = false)
+        val cellular = UpdateNetworkState(isOnline = true, isWifi = false, isUnmetered = false, isDataSaverEnabled = false)
+        val unmeteredCellular = UpdateNetworkState(isOnline = true, isWifi = false, isUnmetered = true, isDataSaverEnabled = false)
+        val dataSaver = UpdateNetworkState(isOnline = true, isWifi = false, isUnmetered = false, isDataSaverEnabled = true)
+        val meteredWifiDataSaver = UpdateNetworkState(isOnline = true, isWifi = true, isUnmetered = false, isDataSaverEnabled = true)
+        val offline = UpdateNetworkState(isOnline = false, isWifi = false, isUnmetered = false, isDataSaverEnabled = false)
 
         assertEquals(AutoDownloadDecision.Allow, UpdatePolicy.autoDownloadDecision(defaultWifiOnly, wifi))
         assertEquals(
+            AutoDownloadDecision.Deferred(AutoDownloadDeferredReason.METERED_WIFI),
+            UpdatePolicy.autoDownloadDecision(defaultWifiOnly, meteredWifi),
+        )
+        assertEquals(AutoDownloadDecision.Allow, UpdatePolicy.autoDownloadDecision(allowCellular, meteredWifi))
+        assertEquals(
             AutoDownloadDecision.Deferred(AutoDownloadDeferredReason.WAITING_FOR_WIFI),
             UpdatePolicy.autoDownloadDecision(defaultWifiOnly, cellular),
+        )
+        assertEquals(
+            AutoDownloadDecision.Deferred(AutoDownloadDeferredReason.WAITING_FOR_WIFI),
+            UpdatePolicy.autoDownloadDecision(defaultWifiOnly, unmeteredCellular),
         )
         assertEquals(AutoDownloadDecision.Allow, UpdatePolicy.autoDownloadDecision(allowCellular, cellular))
         assertEquals(
             AutoDownloadDecision.Deferred(AutoDownloadDeferredReason.DATA_SAVER),
             UpdatePolicy.autoDownloadDecision(defaultWifiOnly, dataSaver),
         )
+        assertEquals(
+            AutoDownloadDecision.Deferred(AutoDownloadDeferredReason.DATA_SAVER),
+            UpdatePolicy.autoDownloadDecision(defaultWifiOnly, meteredWifiDataSaver),
+        )
         assertEquals(AutoDownloadDecision.Disabled, UpdatePolicy.autoDownloadDecision(disabled, wifi))
+        assertEquals(AutoDownloadDecision.Disabled, UpdatePolicy.autoDownloadDecision(disabled, meteredWifi))
         assertEquals(AutoDownloadDecision.Disabled, UpdatePolicy.autoDownloadDecision(disabled, dataSaver))
         assertEquals(AutoDownloadDecision.Disabled, UpdatePolicy.autoDownloadDecision(defaultWifiOnly, offline))
     }

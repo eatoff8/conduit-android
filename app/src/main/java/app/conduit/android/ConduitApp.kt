@@ -393,6 +393,7 @@ class ConduitApp : Application() {
             override fun onActivityStarted(activity: android.app.Activity) {
                 startedActivities += 1
                 if (startedActivities == 1) {
+                    appUpdater.setAppInForeground(true)
                     appUpdater.onAppOpened()
                 }
                 if (credentialStore.load() == null) return
@@ -409,6 +410,7 @@ class ConduitApp : Application() {
             override fun onActivityStopped(activity: android.app.Activity) {
                 startedActivities = (startedActivities - 1).coerceAtLeast(0)
                 if (startedActivities == 0) {
+                    appUpdater.setAppInForeground(false)
                     directPushWatcher.stop()
                 }
             }
