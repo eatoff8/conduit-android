@@ -1482,7 +1482,7 @@ private fun HiddenBotsDisclosureRow(
             )
             .padding(horizontal = ConduitSpacing.ScreenHorizontal, vertical = 8.dp)
             .semantics {
-                contentDescription = trf("Hidden bots: %d", count)
+                contentDescription = trf("Hidden bots: %s", count)
                 stateDescription = if (expanded) tr("Expanded") else tr("Collapsed")
             },
         verticalAlignment = Alignment.CenterVertically,
@@ -1861,7 +1861,7 @@ private fun GroupRoomPortraitTile(
     val accentColor = ConduitColors.Accent
     val idleRingColor = ConduitColors.TextPrimary.copy(alpha = 0.14f)
     val cornerRatio = AppearanceSettings.faceStyle.cornerRatio
-    val memberSummary = trf("%d members", room.members.size)
+    val memberSummary = trf("%s members", room.members.size)
 
     Column(
         modifier = Modifier
@@ -2093,7 +2093,7 @@ private fun GroupRoomListRow(
                     }
                 } else {
                     Text(
-                        text = trf("%d members", room.members.size),
+                        text = trf("%s members", room.members.size),
                         color = ConduitColors.TextSecondary,
                         style = MaterialTheme.typography.bodySmall,
                         maxLines = 1,
@@ -2951,7 +2951,7 @@ private fun BotStatusPillView(
         is BotPortraitStatus.NeedsYou -> Triple(
             ConduitColors.Attention,
             Icons.Rounded.NotificationsActive,
-            if (status.count > 1) trf("%d needs you", status.count) else tr("Needs you"),
+            if (status.count > 1) trf("%s needs you", status.count) else tr("Needs you"),
         )
 
         is BotPortraitStatus.Helping -> Triple(
@@ -2963,19 +2963,19 @@ private fun BotStatusPillView(
         is BotPortraitStatus.Working -> Triple(
             ConduitColors.AuraText,
             Icons.Rounded.Sync,
-            if (status.count > 1) trf("%d working", status.count) else tr("Working"),
+            if (status.count > 1) trf("%s working", status.count) else tr("Working"),
         )
 
         is BotPortraitStatus.Agents -> Triple(
             ConduitColors.Accent,
             Icons.Rounded.Hub,
-            trf("%d agents", status.count),
+            trf("%s agents", status.count),
         )
 
         is BotPortraitStatus.InRooms -> Triple(
             ConduitColors.Accent,
             Icons.Rounded.Forum,
-            if (status.rooms.size == 1) trf("In %s", status.rooms.first()) else trf("In %d rooms", status.rooms.size),
+            if (status.rooms.size == 1) trf("In %s", status.rooms.first()) else trf("In %s rooms", status.rooms.size),
         )
 
         is BotPortraitStatus.Replying -> Triple(
@@ -3613,13 +3613,13 @@ private fun BotRow(
 @Composable
 private fun botListStatusSummary(status: BotPortraitStatus): Pair<Color, String> = when (status) {
     is BotPortraitStatus.NeedsYou -> ConduitColors.Attention to
-        if (status.count > 1) trf("%d needs you", status.count) else tr("Needs you")
+        if (status.count > 1) trf("%s needs you", status.count) else tr("Needs you")
     is BotPortraitStatus.Helping -> ConduitColors.Accent to trf("Helping %s", status.name)
     is BotPortraitStatus.Working -> ConduitColors.AuraText to
-        if (status.count > 1) trf("%d working", status.count) else tr("Working")
-    is BotPortraitStatus.Agents -> ConduitColors.Accent to trf("%d agents", status.count)
+        if (status.count > 1) trf("%s working", status.count) else tr("Working")
+    is BotPortraitStatus.Agents -> ConduitColors.Accent to trf("%s agents", status.count)
     is BotPortraitStatus.InRooms -> ConduitColors.Accent to
-        if (status.rooms.size == 1) trf("In %s", status.rooms.first()) else trf("In %d rooms", status.rooms.size)
+        if (status.rooms.size == 1) trf("In %s", status.rooms.first()) else trf("In %s rooms", status.rooms.size)
     is BotPortraitStatus.Replying -> ConduitColors.AuraText to
         (status.step?.takeIf { it.isNotBlank() } ?: tr("Replying"))
     is BotPortraitStatus.WaitingOn -> ConduitColors.TextSecondary to trf("Waiting on %s", status.name)

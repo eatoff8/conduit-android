@@ -31,6 +31,14 @@ class CredentialStoreTest {
         store.save(password)
         assertEquals(password, store.load())
 
+        val bearer = Credentials(
+            baseUrl = "https://e.com/hermes",
+            mode = AuthMode.Bearer("at", "rt", 4_100_000_000L, "self-hosted", "dnny44"),
+            profile = "default",
+        )
+        store.save(bearer)
+        assertEquals(bearer, store.load())
+
         store.clear()
         assertNull(store.load())
     }
@@ -70,6 +78,44 @@ class CredentialStoreTest {
 
         assertEquals(c, store.load())
         assertEquals("cf-id", store.rememberedDashboard()?.cfClientId)
+    }
+
+    @Test
+    fun `the edge cookie round-trips through the in-memory store`() {
+        val store = InMemoryCredentialStore()
+        val c = Credentials(
+            "https://dash.example.com",
+            AuthMode.Password("owner", "pw"),
+            cfCookieHeader = "CF_Authorization=jwt; CF_Authorization_001=chunk",
+        )
+
+        store.save(c)
+
+        assertEquals(c, store.load())
+    }
+
+    @Test
+    fun `sign out wipes the edge cookie with the sign-in`() {
+        val store = InMemoryCredentialStore()
+        store.save(
+            Credentials(
+                "https://dash.example.com",
+                AuthMode.Password("owner", "pw"),
+                cfClientId = "cf-id",
+                cfClientSecret = "cf-secret",
+                cfCookieHeader = "CF_Authorization=jwt",
+            ),
+        )
+
+        store.clear()
+
+        // The sign-in is gone in full — cookie included — while the address,
+        // username and Client ID stay remembered for the next sign-in.
+        assertNull(store.load())
+        assertEquals("cf-id", store.rememberedDashboard()?.cfClientId)
+
+        store.save(Credentials("https://dash.example.com", AuthMode.Password("owner", "pw")))
+        assertEquals("", store.load()?.cfCookieHeader)
     }
 
     @Test

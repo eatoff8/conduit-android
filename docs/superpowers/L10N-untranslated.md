@@ -32,6 +32,13 @@ Shown in English in every language until iOS has a translation to copy (port, do
 ### `location/LocationFixProvider.kt`
 - MissingPermission
 
+### `net/DashboardAuth.kt`
+- Session expired
+- No sign-in method
+
+### `net/NativeOAuth.kt`
+- browser sign-in stopped
+
 ### `proto/Parse.kt`
 - Pulse report list.
 - Pulse look ahead.
@@ -137,6 +144,7 @@ reach them. Wrap them where they are drawn (`Text(tr(item.title))`) or turn the 
 - Link
 - Timer
 - Play
+- Expand
 - Desktop
 
 ### `ui/SessionsScreen.kt`

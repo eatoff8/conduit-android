@@ -1,7 +1,10 @@
 package app.conduit.android.data
 
+import app.conduit.android.proto.ChatMessage
+import app.conduit.android.proto.Role
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -128,6 +131,64 @@ class ChatDeviceSettingsTest {
         assertEquals(256, ChatAttachmentLimitPolicy.fromStored(1_000))
         assertTrue(ChatAttachmentLimitPolicy.isRisky(32))
         assertFalse(ChatAttachmentLimitPolicy.isRisky(16))
+    }
+
+    // --- scheduled-job (cron) reports ---
+
+    private fun row(id: String, kind: String?, role: Role = Role.System) = ChatMessage(
+        id = id,
+        role = role,
+        text = "row $id",
+        displayKind = kind,
+    )
+
+    @Test
+    fun `cron reports show when the setting is on and the default is on`() {
+        val cron = row("cron", "cron_job")
+        val reply = row("reply", null, role = Role.Assistant)
+        val rows = listOf(cron, reply)
+
+        // On: the list is the transcript exactly as it arrived.
+        assertSame(rows, ChatCronReports.visibleMessages(rows, showCronReports = true))
+        // No stored preference reads as on (see the defaults test above),
+        // so a fresh install shows cron reports too.
+        assertSame(
+            rows,
+            ChatCronReports.visibleMessages(rows, ChatDeviceSettingsValues.read().cronReports),
+        )
+    }
+
+    @Test
+    fun `cron reports are hidden when the setting is off`() {
+        val cron = row("cron", "cron_job")
+        val reply = row("reply", null, role = Role.Assistant)
+        val rows = listOf(row("before", null, role = Role.User), cron, reply)
+
+        assertEquals(
+            listOf(rows[0], reply),
+            ChatCronReports.visibleMessages(rows, showCronReports = false),
+        )
+        assertTrue(ChatCronReports.isCronReport(cron))
+        assertFalse(ChatCronReports.isCronReport(reply))
+    }
+
+    @Test
+    fun `hiding cron reports leaves every other kind untouched in both states`() {
+        val kinds = listOf(
+            "internal_notification", "hidden", "model_switch", "personality_switch",
+            "auto_continue", "async_delegation_complete", "process_complete",
+            "steer", "content_refused", null,
+        )
+        val rows = kinds.mapIndexed { index, kind -> row("row-$index", kind) } +
+            row("plain-user", null, role = Role.User)
+        val withCron = rows + row("cron", "cron_job")
+
+        assertEquals(withCron, ChatCronReports.visibleMessages(withCron, showCronReports = true))
+        assertEquals(rows, ChatCronReports.visibleMessages(withCron, showCronReports = false))
+        assertEquals(
+            emptyList<ChatMessage>(),
+            ChatCronReports.visibleMessages(listOf(row("cron", "cron_job")), showCronReports = false),
+        )
     }
 
     // --- reading saved preferences ---

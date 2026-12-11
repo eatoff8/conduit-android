@@ -2,6 +2,11 @@ package app.conduit.android.ui
 
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.Intent
+import android.net.Uri
+import androidx.browser.customtabs.CustomTabsIntent
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.expandVertically
@@ -42,6 +47,7 @@ import androidx.compose.material.icons.rounded.Fingerprint
 import androidx.compose.material.icons.rounded.Hub
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Person
@@ -83,6 +89,9 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.conduit.android.data.tr
 import app.conduit.android.data.trf
@@ -123,6 +132,41 @@ fun SignInScreen(
 
     LaunchedEffect(state.signedIn) {
         if (state.signedIn) onSignedIn()
+    }
+
+    // Browser sign-in (#125): the view model builds Hermes' native
+    // authorize URL (from the dashboard address and discovery alone); this
+    // screen only opens it — in a Custom Tab when one is available, else
+    // the default browser. Returning to the app with no loopback callback
+    // yet means the tab was closed: the view model cancels the wait.
+    val signInContext = LocalContext.current
+    val browserAuthorizeUrl = state.browserAuthorizeUrl
+    LaunchedEffect(browserAuthorizeUrl) {
+        if (browserAuthorizeUrl != null) {
+            val launched = runCatching {
+                CustomTabsIntent.Builder().build().launchUrl(signInContext, Uri.parse(browserAuthorizeUrl))
+                true
+            }.getOrDefault(false) || runCatching {
+                signInContext.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(browserAuthorizeUrl)))
+                true
+            }.getOrDefault(false)
+            if (launched) {
+                viewModel.onBrowserLaunched()
+            } else {
+                viewModel.onBrowserLaunchFailed()
+            }
+        }
+    }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val currentAuthorizeUrl by rememberUpdatedState(browserAuthorizeUrl)
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME && currentAuthorizeUrl != null) {
+                viewModel.onBrowserHostResumed()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     // First-run onboarding (iOS login screen's "Need help connecting?"): the
@@ -201,6 +245,17 @@ fun SignInScreen(
         )
     }
 
+    // The Cloudflare-edge WebView sign-in (#124): shown while the view
+    // model waits for the sheet to report the harvested Access cookie.
+    state.edgeBrowserUrl?.let { edgeUrl ->
+        CloudflareEdgeSignInSheet(
+            baseUrl = edgeUrl,
+            onFinished = viewModel::onEdgeBrowserFinished,
+            onCancel = viewModel::cancelEdgeBrowserSignIn,
+            onUnavailable = viewModel::onEdgeWebViewUnavailable,
+        )
+    }
+
     val isHttps = state.url.trim().startsWith("https://", ignoreCase = true)
 
     ConduitBackdrop(drifts = true) {
@@ -233,7 +288,7 @@ fun SignInScreen(
                                         modifier = Modifier.size(16.dp),
                                     )
                                     Text(
-                                        text = trf("Saved (%d)", 1),
+                                        text = trf("Saved (%s)", 1),
                                         style = MaterialTheme.typography.labelLarge,
                                         color = ConduitColors.TextPrimary,
                                         maxLines = 1,
@@ -333,6 +388,23 @@ fun SignInScreen(
                                     onToggleShowPassword = { showPassword = !showPassword },
                                     onUseBiometricsChange = viewModel::onUseBiometricsChange,
                                     onSubmit = viewModel::signInWithPassword,
+                                    onBack = viewModel::backToUrl,
+                                    onSignInWithBrowser = if (state.browserOffer) viewModel::signInWithBrowser else null,
+                                )
+                            }
+                            SignInStep.Browser -> {
+                                BrowserSignInCard(
+                                    busy = state.busy,
+                                    legacy = state.browserLegacy,
+                                    edge = state.browserEdge,
+                                    awaitingBrowser = state.browserAuthorizeUrl != null,
+                                    onSignInWithBrowser = viewModel::signInWithBrowser,
+                                    onSignInWithEdge = viewModel::signInWithEdgeBrowser,
+                                    onCancel = if (state.browserEdge) {
+                                        viewModel::cancelEdgeBrowserSignIn
+                                    } else {
+                                        viewModel::cancelBrowserSignIn
+                                    },
                                     onBack = viewModel::backToUrl,
                                 )
                             }
@@ -639,6 +711,7 @@ private fun PasswordFormCard(
     onUseBiometricsChange: (Boolean) -> Unit,
     onSubmit: () -> Unit,
     onBack: () -> Unit,
+    onSignInWithBrowser: (() -> Unit)? = null,
 ) {
     ConduitSettingsCard(modifier = Modifier.fillMaxWidth()) {
         Column(
@@ -721,6 +794,93 @@ private fun PasswordFormCard(
                         modifier = Modifier.size(20.dp),
                         strokeWidth = 2.dp,
                         color = ConduitColors.Accent,
+                    )
+                }
+            }
+            if (onSignInWithBrowser != null) {
+                ConduitAccentButton(
+                    label = tr("Sign in with browser"),
+                    icon = Icons.Rounded.Language,
+                    onClick = onSignInWithBrowser,
+                    enabled = !busy,
+                    style = AccentButtonStyle.TONAL,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            ConduitAccentButton(
+                label = tr("Back"),
+                icon = Icons.AutoMirrored.Rounded.ArrowBack,
+                onClick = onBack,
+                enabled = !busy,
+                style = AccentButtonStyle.TONAL,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+    }
+}
+
+@Composable
+private fun BrowserSignInCard(
+    busy: Boolean,
+    legacy: Boolean,
+    edge: Boolean,
+    awaitingBrowser: Boolean,
+    onSignInWithBrowser: () -> Unit,
+    onSignInWithEdge: () -> Unit,
+    onCancel: () -> Unit,
+    onBack: () -> Unit,
+) {
+    ConduitSettingsCard(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            AuthSectionCardTitle(icon = Icons.Rounded.Language, title = tr("Browser sign-in"))
+            Text(
+                text = when {
+                    legacy -> tr("This dashboard's sign-in is from an older Hermes that Conduit cannot open in a browser yet. Update Hermes, then try again.")
+                    edge -> tr("This dashboard sits behind Cloudflare Access. Sign in through its sign-in page here, and Conduit will keep the session on this device.")
+                    else -> tr("Conduit opens your browser to sign in. After you finish there, come back here and Conduit will connect.")
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = ConduitColors.TextSecondary,
+            )
+            if (!legacy) {
+                if (busy) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(20.dp),
+                            strokeWidth = 2.dp,
+                            color = ConduitColors.Accent,
+                        )
+                        Text(
+                            text = if (awaitingBrowser) {
+                                tr("Waiting for the browser…")
+                            } else {
+                                tr("Finishing sign-in…")
+                            },
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = ConduitColors.TextPrimary,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    ConduitAccentButton(
+                        label = tr("Cancel browser sign-in"),
+                        onClick = onCancel,
+                        style = AccentButtonStyle.TONAL,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                } else {
+                    ConduitAccentButton(
+                        label = if (edge) tr("Sign in through Cloudflare") else tr("Sign in with browser"),
+                        icon = Icons.Rounded.Language,
+                        onClick = if (edge) onSignInWithEdge else onSignInWithBrowser,
+                        style = AccentButtonStyle.PRIMARY,
+                        modifier = Modifier.fillMaxWidth(),
                     )
                 }
             }

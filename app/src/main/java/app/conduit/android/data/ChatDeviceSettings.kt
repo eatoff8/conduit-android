@@ -5,6 +5,7 @@ import android.content.SharedPreferences
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import app.conduit.android.proto.ChatMessage
 
 /**
  * Settings › Chat's device-only sections, kept on this phone rather than in
@@ -108,6 +109,30 @@ object ChatAttachmentLimitPolicy {
 
     /** Above the default the phone may run out of memory on a big file, as on Desktop. */
     fun isRisky(megabytes: Int): Boolean = AttachmentSizeLimit.isRisky(megabytes)
+}
+
+/**
+ * Whether a transcript row is a scheduled-job (cron) report, and which rows
+ * the "Show scheduled-job reports in chat" setting shows. Display only:
+ * the rows stay in the transcript the ViewModel and the offline cache hold,
+ * so toggling the setting back on brings them back. Only the `cron_job`
+ * kind [app.conduit.android.proto.Parse] stamps on a cron job's prompt is
+ * affected; every other kind (and kindless rows) always shows.
+ */
+object ChatCronReports {
+    /** The display kind of a scheduled job's prompt row (see `Parse`). */
+    const val DISPLAY_KIND = "cron_job"
+
+    /** Whether [message] is a scheduled-job report row. */
+    fun isCronReport(message: ChatMessage): Boolean = message.displayKind == DISPLAY_KIND
+
+    /**
+     * [messages] as the transcript shows them: unchanged when scheduled-job
+     * reports are shown (the default), without the `cron_job` rows when
+     * they are not.
+     */
+    fun visibleMessages(messages: List<ChatMessage>, showCronReports: Boolean): List<ChatMessage> =
+        if (showCronReports) messages else messages.filterNot { isCronReport(it) }
 }
 
 /** Every device-only chat setting at once, as the screens read it. */

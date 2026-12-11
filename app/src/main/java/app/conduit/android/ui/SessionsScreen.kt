@@ -955,7 +955,7 @@ fun SessionsScreen(
                 Column(modifier = Modifier.fillMaxWidth().padding(bottom = 24.dp)) {
                     ConduitSheetHeader(
                         title = tr("Needs you"),
-                        subtitle = if (totalNeedsYou > 0) trf("%d waiting", totalNeedsYou) else tr("All caught up"),
+                        subtitle = if (totalNeedsYou > 0) trf("%s waiting", totalNeedsYou) else tr("All caught up"),
                         onDismiss = { needsYouSheetOpen = false },
                     )
                     Spacer(Modifier.height(8.dp))
@@ -983,7 +983,7 @@ fun SessionsScreen(
                                             iconTint = ConduitColors.Attention,
                                             statusPill = {
                                                 SettingsStatusPill(
-                                                    label = trf("%d waiting", count),
+                                                    label = trf("%s waiting", count),
                                                     color = ConduitColors.Attention,
                                                 )
                                             },
@@ -1653,7 +1653,7 @@ private fun V2ChatsTopBar(
                         )
                         ConduitCapsuleIconButton(
                             icon = Icons.Rounded.NotificationsActive,
-                            contentDescription = if (needsYouCount > 0) trf("%d waiting", needsYouCount) else tr("Needs you"),
+                            contentDescription = if (needsYouCount > 0) trf("%s waiting", needsYouCount) else tr("Needs you"),
                             tint = if (needsYouCount > 0) ConduitColors.Attention else ConduitColors.TextPrimary,
                             dotColor = if (needsYouCount > 0) ConduitColors.Attention else null,
                             onClick = onOpenNeedsYou,
@@ -1793,7 +1793,7 @@ private fun V2ProfileStripRow(
                 val displayName = profileDisplayName(profile, botsByName)
                 val chipDescription = buildString {
                     append(displayName)
-                    if (waitingCount > 0) append(", ").append(trf("%d waiting", waitingCount))
+                    if (waitingCount > 0) append(", ").append(trf("%s waiting", waitingCount))
                     if (hasUnread) append(", ").append(tr("Unread"))
                 }
                 val avatarAlpha by animateFloatAsState(

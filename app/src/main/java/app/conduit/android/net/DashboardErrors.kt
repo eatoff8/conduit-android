@@ -38,6 +38,9 @@ fun AuthError.toDashboardHttpException(): DashboardHttpException = when (this) {
     AuthError.NotHermes -> DashboardHttpException(404, tr("That address isn't a Hermes dashboard."))
     is AuthError.Network -> DashboardHttpException(0, cause.message.orEmpty())
     is AuthError.Server -> DashboardHttpException(status, "")
+    AuthError.SessionExpired -> DashboardHttpException(401, "")
+    AuthError.NoSignInMethod -> DashboardHttpException(404, "")
+    AuthError.UnexpectedResponse -> DashboardHttpException(502, "")
 }
 
 /**
@@ -58,6 +61,9 @@ fun dashboardErrorMessage(error: Throwable): String = when (error) {
         AuthError.RateLimited -> DashboardHttpException(429, "").userMessage
         is AuthError.Network -> DashboardHttpException.NETWORK_MESSAGE
         AuthError.NotHermes -> tr("That address isn't a Hermes dashboard.")
+        AuthError.SessionExpired -> DashboardHttpException(401, "").userMessage
+        AuthError.NoSignInMethod -> tr("This dashboard offers no sign-in Conduit can use.")
+        AuthError.UnexpectedResponse -> tr("The dashboard answered unexpectedly. Try again.")
     }
     is IOException -> error.message?.takeIf { it.isNotBlank() } ?: DashboardHttpException.NETWORK_MESSAGE
     else -> error.message?.takeIf { it.isNotBlank() } ?: tr("Hermes didn't answer.")

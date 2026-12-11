@@ -472,7 +472,7 @@ internal fun OpenInMapsButton(place: CardPlace) {
     ) {
         Icon(ConduitIcons.Mappin, contentDescription = null, modifier = Modifier.size(14.dp), tint = ConduitColors.Accent)
         Spacer(Modifier.width(5.dp))
-        Text(text = "Open in Maps", color = ConduitColors.Accent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+        Text(text = tr("Open in Maps"), color = ConduitColors.Accent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
     }
 }
 

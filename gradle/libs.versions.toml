@@ -14,6 +14,7 @@ tink = "1.8.0"
 healthConnect = "1.1.0"
 markdownRenderer = "0.39.0"
 webkit = "1.12.1"
+browser = "1.8.0"
 coil = "3.3.0"
 firebaseBom = "35.2.0"
 cameraX = "1.4.2"
@@ -43,6 +44,7 @@ health-connect = { group = "androidx.health.connect", name = "connect-client", v
 tink-android = { group = "com.google.crypto.tink", name = "tink-android", version.ref = "tink" }
 multiplatform-markdown-renderer-m3 = { group = "com.mikepenz", name = "multiplatform-markdown-renderer-m3", version.ref = "markdownRenderer" }
 webkit = { group = "androidx.webkit", name = "webkit", version.ref = "webkit" }
+browser = { group = "androidx.browser", name = "browser", version.ref = "browser" }
 coil-compose = { group = "io.coil-kt.coil3", name = "coil-compose", version.ref = "coil" }
 coil-network-okhttp = { group = "io.coil-kt.coil3", name = "coil-network-okhttp", version.ref = "coil" }
 firebase-bom = { group = "com.google.firebase", name = "firebase-bom", version.ref = "firebaseBom" }

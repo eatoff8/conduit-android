@@ -118,6 +118,118 @@ class CloudflareAccessTest {
         assertNull(out.header("CF-Access-Client-Secret"))
     }
 
+    // --- the interactive edge cookie (#124) ---
+
+    private val cookieToken =
+        CloudflareAccessToken.forCookie("https://dash.example.com", "CF_Authorization=edge-jwt")!!
+
+    @Test
+    fun `a cookie-only token makes no service token`() {
+        assertEquals("", cookieToken.clientId)
+        assertEquals("", cookieToken.clientSecret)
+        assertEquals("CF_Authorization=edge-jwt", cookieToken.cfCookieHeader)
+        assertNull(CloudflareAccessToken.forCookie("https://dash.example.com", "session=abc"))
+        assertNull(CloudflareAccessToken.forCookie("https://dash.example.com", ""))
+        assertNull(CloudflareAccessToken.forCookie("", "CF_Authorization=x"))
+    }
+
+    @Test
+    fun `the cookie rides a request to its origin without service headers`() {
+        val request = Request.Builder().url("https://dash.example.com/api/status").build()
+
+        val out = sent(request, cookieToken)
+
+        assertEquals("CF_Authorization=edge-jwt", out.header("Cookie"))
+        assertNull(out.header("CF-Access-Client-Id"))
+        assertNull(out.header("CF-Access-Client-Secret"))
+    }
+
+    @Test
+    fun `the cookie merges into a caller's own Cookie header`() {
+        val request = Request.Builder()
+            .url("https://dash.example.com/api/auth/ws-ticket")
+            .header("Cookie", "hermes_session=abc; theme=dark")
+            .build()
+
+        val out = sent(request, cookieToken)
+
+        assertEquals(
+            "hermes_session=abc; theme=dark; CF_Authorization=edge-jwt",
+            out.header("Cookie"),
+        )
+    }
+
+    @Test
+    fun `a stale authorization cookie already on the request is replaced, not duplicated`() {
+        val request = Request.Builder()
+            .url("https://dash.example.com/api/status")
+            .header("Cookie", "hermes_session=abc; CF_Authorization=stale")
+            .build()
+
+        val out = sent(request, cookieToken)
+
+        assertEquals("hermes_session=abc; CF_Authorization=edge-jwt", out.header("Cookie"))
+    }
+
+    @Test
+    fun `the cookie never rides another origin`() {
+        val request = Request.Builder()
+            .url("https://other.example.com/api/status")
+            .header("Cookie", "hermes_session=abc")
+            .build()
+
+        val out = sent(request, cookieToken)
+
+        assertEquals("hermes_session=abc", out.header("Cookie"))
+    }
+
+    @Test
+    fun `service token and cookie coexist on the same request`() {
+        val both = CloudflareAccessToken.of(
+            "https://dash.example.com", "id-123", "secret-456", "CF_Authorization=edge-jwt",
+        )!!
+        val request = Request.Builder()
+            .url("https://dash.example.com/api/status")
+            .header("Cookie", "hermes_session=abc")
+            .build()
+
+        val out = sent(request, both)
+
+        assertEquals("id-123", out.header("CF-Access-Client-Id"))
+        assertEquals("secret-456", out.header("CF-Access-Client-Secret"))
+        assertEquals("hermes_session=abc; CF_Authorization=edge-jwt", out.header("Cookie"))
+    }
+
+    @Test
+    fun `ofAny prefers the service token and falls back to the cookie alone`() {
+        val service = CloudflareAccessToken.ofAny("https://dash.example.com", "id", "secret", "")
+        assertEquals("id", service?.clientId)
+        assertEquals("", service?.cfCookieHeader)
+
+        val cookieOnly = CloudflareAccessToken.ofAny(
+            "https://dash.example.com", "", "", "CF_Authorization=edge-jwt; session=junk",
+        )
+        assertEquals("CF_Authorization=edge-jwt", cookieOnly?.cfCookieHeader)
+
+        assertNull(CloudflareAccessToken.ofAny("https://dash.example.com", "", "", ""))
+        assertNull(CloudflareAccessToken.ofAny("https://dash.example.com", "id", "", "session=junk"))
+    }
+
+    @Test
+    fun `a poisoned stored cookie is sanitized before it is sent`() {
+        val poisoned = CloudflareAccessToken(
+            origin = "https://dash.example.com:443",
+            clientId = "",
+            clientSecret = "",
+            cfCookieHeader = "session=evil; CF_Authorization=good",
+        )
+        val request = Request.Builder().url("https://dash.example.com/api/status").build()
+
+        val out = sent(request, poisoned)
+
+        assertEquals("CF_Authorization=good", out.header("Cookie"))
+    }
+
     /** The minimum [Interceptor.Chain] the interceptor needs: remember what proceed() sees. */
     private class RecordingChain(private val request: Request) : Interceptor.Chain {
         var proceeded: Request? = null

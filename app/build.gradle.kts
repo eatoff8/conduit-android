@@ -126,6 +126,7 @@ dependencies {
     implementation(libs.health.connect)
     implementation(libs.multiplatform.markdown.renderer.m3)
     implementation(libs.webkit)
+    implementation(libs.browser)
     implementation(libs.coil.compose)
     implementation(libs.coil.network.okhttp)
     implementation(platform(libs.firebase.bom))

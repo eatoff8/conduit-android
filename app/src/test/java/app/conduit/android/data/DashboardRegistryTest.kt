@@ -49,6 +49,24 @@ class DashboardRegistryTest {
     }
 
     @Test
+    fun aBearerSignInSurvivesStorageAndSignOutClearsItsGrant() {
+        val r = registry()
+        val bearer = Credentials(
+            "https://oidc.example.com",
+            AuthMode.Bearer("at", "rt", 4_100_000_000L, "self-hosted", "dnny44"),
+        )
+        r.upsert(bearer)
+        assertEquals(bearer, r.active()?.credentials())
+
+        r.signOutActive()
+        val entry = r.entry("id1")!!
+        assertEquals("", entry.token)
+        assertEquals("", entry.oauthRefresh)
+        assertEquals(0L, entry.oauthExpiresAt)
+        assertNull(entry.credentials())
+    }
+
+    @Test
     fun signOutKeepsTheEntryWithoutItsSecrets() {
         val r = registry()
         r.upsert(home)
@@ -154,6 +172,67 @@ class DashboardRegistryTest {
         assertEquals("cf-id", r.active()?.cfClientId)
         assertEquals("", r.active()?.cfClientSecret)
         assertNull(r.active()?.credentials())
+    }
+
+    // --- interactive edge cookie (#124) ---
+
+    @Test
+    fun edgeCookieSurvivesJsonStorageAndComesBackInItsCredentials() {
+        val storage = InMemoryRegistryStorage()
+        val guarded = home.copy(cfCookieHeader = "CF_Authorization=jwt; CF_Authorization_001=chunk")
+        registry(storage).upsert(guarded)
+
+        val again = registry(storage)
+
+        assertEquals(
+            "CF_Authorization=jwt; CF_Authorization_001=chunk",
+            again.active()?.cfCookieHeader,
+        )
+        assertEquals(
+            "CF_Authorization=jwt; CF_Authorization_001=chunk",
+            again.active()?.credentials()?.cfCookieHeader,
+        )
+        assertEquals(guarded, again.active()?.credentials())
+    }
+
+    @Test
+    fun signOutClearsTheEdgeCookieButKeepsItsClientId() {
+        val r = registry()
+        r.upsert(
+            home.copy(
+                cfClientId = "cf-id",
+                cfClientSecret = "cf-secret",
+                cfCookieHeader = "CF_Authorization=jwt",
+            ),
+        )
+
+        r.signOutActive()
+
+        assertEquals("cf-id", r.active()?.cfClientId)
+        assertEquals("", r.active()?.cfClientSecret)
+        assertEquals("", r.active()?.cfCookieHeader)
+        assertNull(r.active()?.credentials())
+    }
+
+    @Test
+    fun eachDashboardKeepsItsOwnEdgeCookie() {
+        val r = registry()
+        r.upsert(home.copy(cfCookieHeader = "CF_Authorization=home-jwt"))
+        r.upsert(work.copy(cfCookieHeader = "CF_Authorization=work-jwt"))
+
+        assertEquals("CF_Authorization=work-jwt", r.entry("id2")?.credentials()?.cfCookieHeader)
+        r.setActive("id1")
+        assertEquals("CF_Authorization=home-jwt", r.entry("id1")?.credentials()?.cfCookieHeader)
+    }
+
+    @Test
+    fun storageFromBeforeTheEdgeCookieLoadsWithAnEmptyField() {
+        val storage = InMemoryRegistryStorage()
+        storage.write(
+            """{"schemaVersion":1,"activeId":"id1","dashboards":[{"id":"id1","baseUrl":"https://old.example.com","username":"own"}]}""",
+        )
+
+        assertEquals("", registry(storage).active()?.cfCookieHeader)
     }
 
     @Test

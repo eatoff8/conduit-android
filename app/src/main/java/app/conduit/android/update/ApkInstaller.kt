@@ -8,6 +8,7 @@ import android.os.Build
 import android.provider.Settings
 import androidx.core.content.FileProvider
 import androidx.core.net.toUri
+import app.conduit.android.data.tr
 import java.io.File
 
 /** Outcome of inspecting a downloaded APK with [PackageManager.getPackageArchiveInfo]. */
@@ -46,38 +47,42 @@ object ApkInstaller {
      */
     fun verifyApkArchive(context: Context, apkFile: File): ApkValidationResult {
         if (!apkFile.isFile || apkFile.length() <= 0L) {
-            return ApkValidationResult.Invalid("Downloaded update file is missing or empty.")
+            return ApkValidationResult.Invalid(tr("Downloaded update file is missing or empty."))
         }
         val pm = context.packageManager
         val archiveInfo = readArchiveInfo(pm, apkFile)
-            ?: return ApkValidationResult.Invalid("Downloaded file is not a valid Android package.")
+            ?: return ApkValidationResult.Invalid(tr("Downloaded file is not a valid Android package."))
 
         if (archiveInfo.packageName != context.packageName) {
-            return ApkValidationResult.Invalid("Update package ID does not match Conduit.")
+            return ApkValidationResult.Invalid(tr("Update package ID does not match Conduit."))
         }
 
         val installedVersionCode = installedVersionCode(context)
         val candidateVersionCode = versionCodeOf(archiveInfo)
         if (installedVersionCode > 0L && candidateVersionCode > 0L && candidateVersionCode < installedVersionCode) {
-            return ApkValidationResult.Invalid("Downloaded APK has an older version code than the installed app.")
+            return ApkValidationResult.Invalid(tr("Downloaded APK has an older version code than the installed app."))
         }
 
         return ApkValidationResult.Valid
     }
 
-    /** Hands [apkFile] to Android's package installer via [FileProvider]. */
-    fun launchInstall(context: Context, apkFile: File): Boolean = runCatching {
+    /** Builds the `ACTION_VIEW` intent to hand [apkFile] to Android's package installer via [FileProvider]. */
+    fun createInstallIntent(context: Context, apkFile: File): Intent {
         val uri = FileProvider.getUriForFile(
             context,
             "${context.packageName}.fileprovider",
             apkFile,
         )
-        val intent = Intent(Intent.ACTION_VIEW).apply {
+        return Intent(Intent.ACTION_VIEW).apply {
             setDataAndType(uri, APK_MIME_TYPE)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-        context.startActivity(intent)
+    }
+
+    /** Hands [apkFile] to Android's package installer via [FileProvider]. */
+    fun launchInstall(context: Context, apkFile: File): Boolean = runCatching {
+        context.startActivity(createInstallIntent(context, apkFile))
         true
     }.getOrDefault(false)
 

@@ -8,20 +8,30 @@ import app.conduit.android.data.CredentialStore
 import app.conduit.android.data.Credentials
 import app.conduit.android.net.AuthError
 import app.conduit.android.net.AuthMode
+import app.conduit.android.net.BrowserSignInRejectedException
+import app.conduit.android.net.CloudflareAccessCookies
 import app.conduit.android.net.CloudflareAccessHolder
 import app.conduit.android.net.CloudflareAccessToken
+import app.conduit.android.net.DashboardSignInDecision
 import app.conduit.android.net.DashboardUrl
+import app.conduit.android.net.LoopbackCallbackServer
+import app.conduit.android.net.NativeOAuthFlow
+import app.conduit.android.net.originOf
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 /** One sign-in screen step. */
-enum class SignInStep { Url, Password, Token }
+enum class SignInStep { Url, Password, Token, Browser }
 
 /** UI state for [SignInViewModel]. */
 data class SignInUiState(
@@ -48,6 +58,26 @@ data class SignInUiState(
     /** Cloudflare Access service token Client ID for this dashboard (iOS `LoginFlowModel.typedCloudflare`). */
     val cfClientId: String = "",
     val cfClientSecret: String = "",
+    /** The password step also offers browser sign-in (discovery advertised a native provider). */
+    val browserOffer: Boolean = false,
+    /** The native provider discovery pinned (exactly one), or null for Hermes' own choice. */
+    val browserProvider: String? = null,
+    /** The dashboard's interactive provider predates native sign-in advertising. */
+    val browserLegacy: Boolean = false,
+    /** Set while the browser is open: the authorize URL the UI launches (and only launches). */
+    val browserAuthorizeUrl: String? = null,
+    /** The Browser step is the Cloudflare-edge WebView sign-in (#124), not Hermes' native browser. */
+    val browserEdge: Boolean = false,
+    /** Set while the edge WebView sheet is open: the dashboard URL it loads. */
+    val edgeBrowserUrl: String? = null,
+    /**
+     * The harvested `CF_Authorization` cookie header for [cfCookieOrigin]
+     * (#124). A credential like the Access secret: held here for the attempt,
+     * persisted only inside the saved [Credentials], never shown or logged.
+     */
+    val cfCookieHeader: String = "",
+    /** The origin [cfCookieHeader] was harvested for; the cookie never applies elsewhere. */
+    val cfCookieOrigin: String = "",
 )
 
 /**
@@ -76,6 +106,19 @@ class SignInViewModel(
     /** The connect action withheld behind the public-http confirmation (issue #104). */
     private var pendingInsecureAction: (() -> Unit)? = null
 
+    /** The in-flight browser sign-in's loopback listener and bookkeeping. */
+    private var browserServer: LoopbackCallbackServer? = null
+    private var browserJob: Job? = null
+    private var browserCallbackReceived = false
+    private var browserLaunched = false
+    private var browserCancelled = false
+
+    /** The in-flight edge WebView sign-in's timeout watch (#124). */
+    private var edgeJob: Job? = null
+
+    /** True between an edge harvest and the discovery re-run it triggers. */
+    private var edgeJustHarvested = false
+
     /**
      * The dashboard Sign Out kept (iOS `SavedDashboard`): its address, the
      * username that signed in here and the non-secret half of its Cloudflare
@@ -97,6 +140,10 @@ class SignInViewModel(
                     insecureWarning = insecureWarning(remembered.baseUrl),
                     cfClientId = remembered.cfClientId.ifBlank { saved?.cfClientId.orEmpty() },
                     cfClientSecret = saved?.cfClientSecret.orEmpty(),
+                    // A still-saved Access cookie rides along for its own
+                    // origin only; discovery refusing it clears it (#124).
+                    cfCookieHeader = saved?.cfCookieHeader.orEmpty(),
+                    cfCookieOrigin = saved?.let { originOf(it.baseUrl) }.orEmpty(),
                 )
             }
         }
@@ -106,7 +153,20 @@ class SignInViewModel(
 
     fun onUrlChange(url: String) {
         clearPendingInsecure()
-        _state.update { it.copy(url = url, insecureWarning = insecureWarning(url), error = null) }
+        // An Access cookie harvested for another dashboard never applies to
+        // the address now typed (#124): drop it the moment the origin moves.
+        val keepCookie = _state.value.cfCookieHeader.isNotBlank() &&
+            _state.value.cfCookieOrigin.isNotBlank() &&
+            originOf(url) == _state.value.cfCookieOrigin
+        _state.update {
+            it.copy(
+                url = url,
+                insecureWarning = insecureWarning(url),
+                error = null,
+                cfCookieHeader = if (keepCookie) it.cfCookieHeader else "",
+                cfCookieOrigin = if (keepCookie) it.cfCookieOrigin else "",
+            )
+        }
     }
 
     fun onUsernameChange(username: String) = _state.update { it.copy(username = username, error = null) }
@@ -203,10 +263,50 @@ class SignInViewModel(
                     connect(baseUrl, mode = null, s.cfClientId, s.cfClientSecret)
                 } else if (s.token.isNotBlank()) {
                     connect(baseUrl, AuthMode.Token(s.token), s.cfClientId, s.cfClientSecret)
-                } else if (authSource.needsPassword(baseUrl)) {
-                    connect(baseUrl, AuthMode.Password(user = s.username, pass = s.password), s.cfClientId, s.cfClientSecret)
                 } else {
-                    connect(baseUrl, AuthMode.Token(s.token), s.cfClientId, s.cfClientSecret)
+                    val harvested = edgeJustHarvested
+                    edgeJustHarvested = false
+                    when (val decision = authSource.discovery(baseUrl)) {
+                        DashboardSignInDecision.Password ->
+                            connect(baseUrl, AuthMode.Password(user = s.username, pass = s.password), s.cfClientId, s.cfClientSecret)
+                        is DashboardSignInDecision.PasswordOrBrowser -> {
+                            if (s.username.isNotBlank() && s.password.isNotBlank()) {
+                                connect(baseUrl, AuthMode.Password(user = s.username, pass = s.password), s.cfClientId, s.cfClientSecret)
+                            } else {
+                                _state.update {
+                                    it.copy(
+                                        step = SignInStep.Password, busy = false,
+                                        browserOffer = true, browserProvider = decision.provider,
+                                        browserLegacy = false, browserEdge = false, edgeBrowserUrl = null,
+                                    )
+                                }
+                            }
+                        }
+                        is DashboardSignInDecision.Browser -> _state.update {
+                            it.copy(
+                                step = SignInStep.Browser, busy = false,
+                                browserProvider = decision.provider, browserLegacy = false,
+                                browserEdge = false, edgeBrowserUrl = null,
+                            )
+                        }
+                        DashboardSignInDecision.LegacyBrowser -> _state.update {
+                            it.copy(
+                                step = SignInStep.Browser, busy = false,
+                                browserProvider = null, browserLegacy = true,
+                                browserEdge = false, edgeBrowserUrl = null,
+                            )
+                        }
+                        DashboardSignInDecision.SessionTokenOnly -> _state.update {
+                            it.copy(
+                                step = SignInStep.Token, busy = false, browserOffer = false,
+                                browserEdge = false, edgeBrowserUrl = null,
+                            )
+                        }
+                        DashboardSignInDecision.InteractiveRequired -> routeToEdgeBrowser(
+                            baseUrl, s.cfClientId, s.cfClientSecret, harvested,
+                        )
+                        DashboardSignInDecision.NoSignInMethod -> throw AuthError.NoSignInMethod
+                    }
                 }
             } catch (e: AuthError) {
                 restoreCloudflareAccess()
@@ -255,10 +355,48 @@ class SignInViewModel(
                 if (!authRequired) {
                     // loopback token scraped fresh on connect; mode = null
                     connect(baseUrl, mode = null, s.cfClientId, s.cfClientSecret)
-                } else if (authSource.needsPassword(baseUrl)) {
-                    _state.update { it.copy(step = SignInStep.Password, busy = false) }
                 } else {
-                    _state.update { it.copy(step = SignInStep.Token, busy = false) }
+                    val harvested = edgeJustHarvested
+                    edgeJustHarvested = false
+                    when (val decision = authSource.discovery(baseUrl)) {
+                        DashboardSignInDecision.Password -> _state.update {
+                            it.copy(
+                                step = SignInStep.Password, busy = false, browserOffer = false,
+                                browserEdge = false, edgeBrowserUrl = null,
+                            )
+                        }
+                        is DashboardSignInDecision.PasswordOrBrowser -> _state.update {
+                            it.copy(
+                                step = SignInStep.Password, busy = false,
+                                browserOffer = true, browserProvider = decision.provider,
+                                browserLegacy = false, browserEdge = false, edgeBrowserUrl = null,
+                            )
+                        }
+                        is DashboardSignInDecision.Browser -> _state.update {
+                            it.copy(
+                                step = SignInStep.Browser, busy = false,
+                                browserProvider = decision.provider, browserLegacy = false,
+                                browserEdge = false, edgeBrowserUrl = null,
+                            )
+                        }
+                        DashboardSignInDecision.LegacyBrowser -> _state.update {
+                            it.copy(
+                                step = SignInStep.Browser, busy = false,
+                                browserProvider = null, browserLegacy = true,
+                                browserEdge = false, edgeBrowserUrl = null,
+                            )
+                        }
+                        DashboardSignInDecision.SessionTokenOnly -> _state.update {
+                            it.copy(
+                                step = SignInStep.Token, busy = false, browserOffer = false,
+                                browserEdge = false, edgeBrowserUrl = null,
+                            )
+                        }
+                        DashboardSignInDecision.InteractiveRequired -> routeToEdgeBrowser(
+                            baseUrl, s.cfClientId, s.cfClientSecret, harvested,
+                        )
+                        DashboardSignInDecision.NoSignInMethod -> throw AuthError.NoSignInMethod
+                    }
                 }
             } catch (e: AuthError) {
                 restoreCloudflareAccess()
@@ -304,10 +442,306 @@ class SignInViewModel(
         }
     }
 
+    /** Browser mode → Hermes' native sign-in in the system browser (#125). */
+    fun signInWithBrowser() {
+        val s = _state.value
+        if (gateInsecureConnection(s.url) { doSignInWithBrowser(s) }) return
+        doSignInWithBrowser(s)
+    }
+
+    private fun doSignInWithBrowser(s: SignInUiState) {
+        val baseUrl = normalizeOrNull(s.url) ?: run {
+            _state.update { it.copy(error = tr("Enter a valid dashboard URL.")) }; return
+        }
+        abortBrowserSignIn(error = null)
+        browserJob = viewModelScope.launch {
+            applyCloudflareAccess(baseUrl, s.cfClientId, s.cfClientSecret)
+            _state.update {
+                it.copy(url = baseUrl, busy = true, error = null, browserEdge = false, edgeBrowserUrl = null)
+            }
+            try {
+                val pkce = NativeOAuthFlow.generatePkce()
+                val state = NativeOAuthFlow.randomState()
+                val server = LoopbackCallbackServer(expectedState = state)
+                browserServer = server
+                browserCallbackReceived = false
+                browserLaunched = false
+                browserCancelled = false
+                val port = server.start()
+                val authorizeUrl = NativeOAuthFlow.authorizeUrl(
+                    baseUrl = baseUrl,
+                    challenge = pkce.challenge,
+                    redirectUri = NativeOAuthFlow.redirectUri(port),
+                    state = state,
+                    provider = s.browserProvider,
+                )
+                _state.update { it.copy(browserAuthorizeUrl = authorizeUrl) }
+                val code = try {
+                    withTimeoutOrNull(BROWSER_SIGN_IN_TIMEOUT_MS) { server.awaitCode() }
+                } catch (e: CancellationException) {
+                    if (browserCancelled) {
+                        null
+                    } else {
+                        throw e
+                    }
+                }
+                server.stop()
+                if (code == null) {
+                    browserServer = null
+                    _state.update {
+                        it.copy(
+                            busy = false,
+                            browserAuthorizeUrl = null,
+                            error = if (browserCancelled) {
+                                tr("Browser sign-in was cancelled.")
+                            } else {
+                                tr("Browser sign-in timed out. Try again.")
+                            },
+                        )
+                    }
+                    return@launch
+                }
+                // The loopback page told the person to come back; closing the
+                // tab from here is expected and must not read as a cancel.
+                browserCallbackReceived = true
+                _state.update { it.copy(browserAuthorizeUrl = null) }
+                val tokens = authSource.exchangeCode(baseUrl, code, pkce.verifier)
+                browserServer = null
+                connect(baseUrl, tokens, s.cfClientId, s.cfClientSecret)
+            } catch (e: BrowserSignInRejectedException) {
+                restoreCloudflareAccess()
+                _state.update {
+                    it.copy(
+                        busy = false,
+                        browserAuthorizeUrl = null,
+                        error = tr("The identity provider did not complete sign-in."),
+                    )
+                }
+            } catch (e: AuthError) {
+                restoreCloudflareAccess()
+                _state.update { it.copy(busy = false, browserAuthorizeUrl = null, error = messageFor(e)) }
+            } catch (e: CancellationException) {
+                if (browserCancelled) {
+                    _state.update {
+                        it.copy(
+                            busy = false,
+                            browserAuthorizeUrl = null,
+                            error = tr("Browser sign-in was cancelled."),
+                        )
+                    }
+                } else {
+                    throw e
+                }
+            } catch (t: Throwable) {
+                restoreCloudflareAccess()
+                _state.update {
+                    it.copy(
+                        busy = false,
+                        browserAuthorizeUrl = null,
+                        error = tr("Browser sign-in failed. Try again."),
+                    )
+                }
+            } finally {
+                browserServer?.stop()
+                browserServer = null
+            }
+        }
+    }
+
+    /** The UI opened the browser tab (Custom Tab or a plain browser intent). */
+    fun onBrowserLaunched() {
+        browserLaunched = true
+    }
+
+    /** Neither a Custom Tab nor a browser could open the authorize URL. */
+    fun onBrowserLaunchFailed() {
+        cancelBrowserSignIn()
+        _state.update {
+            it.copy(
+                busy = false,
+                browserAuthorizeUrl = null,
+                error = tr("No browser is available to sign in with."),
+            )
+        }
+    }
+
+    /**
+     * The app came back to the foreground while the browser was open and no
+     * callback has arrived: the person closed the tab (or switched away),
+     * which Android cannot distinguish — the pending sign-in is cancelled
+     * and can be retried. Once the loopback callback landed, returning is
+     * the expected path and never cancels the exchange.
+     */
+    fun onBrowserHostResumed() {
+        if (browserLaunched && !browserCallbackReceived && browserServer != null) {
+            cancelBrowserSignIn()
+        }
+    }
+
+    /** Cancel the pending browser sign-in, if any. */
+    fun cancelBrowserSignIn() {
+        abortBrowserSignIn(error = tr("Browser sign-in was cancelled."))
+    }
+
+    private fun abortBrowserSignIn(error: String?) {
+        browserCancelled = true
+        browserServer?.stop()
+        browserServer = null
+        browserLaunched = false
+        if (!browserCallbackReceived) {
+            browserJob?.cancel()
+        }
+        browserJob = null
+        edgeJob?.cancel()
+        edgeJob = null
+        _state.update {
+            it.copy(
+                busy = false,
+                browserAuthorizeUrl = null,
+                edgeBrowserUrl = null,
+                error = error ?: it.error,
+            )
+        }
+    }
+
+    /**
+     * Discovery answered InteractiveRequired: the dashboard sits behind an
+     * auth proxy (Cloudflare Access, #124). Route to the Browser step in its
+     * edge mode. Any cookie discovery just refused is stale and dropped, so
+     * the probe that follows a fresh harvest starts clean.
+     */
+    private fun routeToEdgeBrowser(
+        baseUrl: String,
+        cfClientId: String,
+        cfClientSecret: String,
+        justHarvested: Boolean,
+    ) {
+        // The cookie discovery just refused is stale (#124): clear the
+        // persisted copy for this origin too, so the next launch starts
+        // from the browser step rather than a dead session.
+        val store = credentialStore
+        val saved = store?.load()
+        if (store != null && saved != null && saved.cfCookieHeader.isNotBlank() &&
+            originOf(saved.baseUrl) == originOf(baseUrl)
+        ) {
+            store.save(saved.copy(cfCookieHeader = ""))
+        }
+        applyCloudflareAccess(baseUrl, cfClientId, cfClientSecret, cookieHeader = "")
+        _state.update {
+            it.copy(
+                step = SignInStep.Browser, busy = false,
+                browserOffer = false, browserProvider = null, browserLegacy = false,
+                browserEdge = true, edgeBrowserUrl = null,
+                cfCookieHeader = "", cfCookieOrigin = "",
+                error = if (justHarvested) {
+                    tr("Cloudflare sign-in did not complete. Try again.")
+                } else {
+                    null
+                },
+            )
+        }
+    }
+
+    /** Edge mode → open the embedded WebView sign-in sheet (#124). Withheld over public http first (issue #104). */
+    fun signInWithEdgeBrowser() {
+        val s = _state.value
+        if (gateInsecureConnection(s.url) { doSignInWithEdgeBrowser(s) }) return
+        doSignInWithEdgeBrowser(s)
+    }
+
+    private fun doSignInWithEdgeBrowser(s: SignInUiState) {
+        val baseUrl = normalizeOrNull(s.url) ?: run {
+            _state.update { it.copy(error = tr("Enter a valid dashboard URL.")) }; return
+        }
+        abortBrowserSignIn(error = null)
+        _state.update {
+            it.copy(
+                url = baseUrl, step = SignInStep.Browser, busy = false, error = null,
+                browserOffer = false, browserProvider = null, browserLegacy = false,
+                browserEdge = true, edgeBrowserUrl = baseUrl,
+            )
+        }
+        applyCloudflareAccess(baseUrl, s.cfClientId, s.cfClientSecret)
+        edgeJob?.cancel()
+        edgeJob = viewModelScope.launch {
+            delay(BROWSER_SIGN_IN_TIMEOUT_MS)
+            if (_state.value.edgeBrowserUrl != null) {
+                _state.update {
+                    it.copy(
+                        edgeBrowserUrl = null, busy = false,
+                        error = tr("Browser sign-in timed out. Try again."),
+                    )
+                }
+            }
+        }
+    }
+
+    /**
+     * The edge WebView reported its sign-in finished (a navigation back on
+     * the dashboard host, or the person's manual "I've finished" tap):
+     * [rawCookieHeader] is the CookieManager value for the dashboard host.
+     * Only its `CF_Authorization` pairs are kept; discovery then re-runs
+     * past the edge with the cookie in force.
+     */
+    fun onEdgeBrowserFinished(rawCookieHeader: String?) {
+        val baseUrl = _state.value.edgeBrowserUrl ?: return
+        edgeJob?.cancel()
+        edgeJob = null
+        val harvested = CloudflareAccessCookies.sanitize(rawCookieHeader)
+        if (harvested.isEmpty()) {
+            _state.update {
+                it.copy(
+                    edgeBrowserUrl = null, busy = false,
+                    error = tr("Cloudflare sign-in did not complete. Try again."),
+                )
+            }
+            return
+        }
+        edgeJustHarvested = true
+        _state.update {
+            it.copy(
+                edgeBrowserUrl = null, busy = true, error = null,
+                cfCookieHeader = harvested, cfCookieOrigin = originOf(baseUrl).orEmpty(),
+            )
+        }
+        applyCloudflareAccess(baseUrl, _state.value.cfClientId, _state.value.cfClientSecret)
+        doCheckUrl(_state.value)
+    }
+
+    /** The edge WebView sheet was dismissed before sign-in finished. */
+    fun cancelEdgeBrowserSignIn() {
+        edgeJob?.cancel()
+        edgeJob = null
+        _state.update {
+            it.copy(
+                edgeBrowserUrl = null, busy = false,
+                error = tr("Browser sign-in was cancelled."),
+            )
+        }
+    }
+
+    /**
+     * No WebView can load the edge sign-in on this device: the one place the
+     * old "cannot open yet" explanation is still the honest answer (#124).
+     */
+    fun onEdgeWebViewUnavailable() {
+        edgeJob?.cancel()
+        edgeJob = null
+        _state.update {
+            it.copy(
+                edgeBrowserUrl = null, busy = false,
+                error = tr("This dashboard asks for sign-in through its sign-in service, which Conduit cannot open yet."),
+            )
+        }
+    }
+
     /** Back to URL entry. */
     fun backToUrl() {
         clearPendingInsecure()
-        _state.update { it.copy(step = SignInStep.Url, error = null, busy = false) }
+        abortBrowserSignIn(error = null)
+        _state.update {
+            it.copy(step = SignInStep.Url, error = null, busy = false, browserEdge = false, edgeBrowserUrl = null)
+        }
     }
 
     /**
@@ -326,12 +760,21 @@ class SignInViewModel(
             .forEach { cache?.wipeDashboard(it) }
         credentialStore?.forgetDashboard()
         pendingInsecureAction = null
+        abortBrowserSignIn(error = null)
         _state.update {
             it.copy(
                 url = "",
                 username = "",
                 password = "",
                 token = "",
+                browserOffer = false,
+                browserProvider = null,
+                browserLegacy = false,
+                browserEdge = false,
+                edgeBrowserUrl = null,
+                cfCookieHeader = "",
+                cfCookieOrigin = "",
+                browserAuthorizeUrl = null,
                 confirmHost = null,
                 pendingInsecureHost = null,
                 error = null,
@@ -363,6 +806,9 @@ class SignInViewModel(
                     requireBiometric = guarded,
                     cfClientId = cfClientId.trim(),
                     cfClientSecret = cfClientSecret,
+                    // The edge cookie that carried this attempt past the
+                    // proxy is persisted with the sign-in (#124).
+                    cfCookieHeader = cfCookieHeaderFor(baseUrl),
                 ),
             )
             _state.update { it.copy(busy = false, error = null, signedIn = true, hasRememberedDashboard = true) }
@@ -375,15 +821,41 @@ class SignInViewModel(
         }
     }
 
-    /** The Access token these fields name for [baseUrl], or none (the client then sends none). */
-    private fun applyCloudflareAccess(baseUrl: String, clientId: String, clientSecret: String) {
-        CloudflareAccessHolder.current = CloudflareAccessToken.of(baseUrl, clientId, clientSecret)
+    /**
+     * The Access credentials these fields name for [baseUrl], or none (the
+     * client then sends none): the service token when typed, the harvested
+     * edge cookie for its own origin (#124), or both. [cookieHeader]
+     * overrides the held cookie when given ("" clears it at the edge).
+     */
+    private fun applyCloudflareAccess(
+        baseUrl: String,
+        clientId: String,
+        clientSecret: String,
+        cookieHeader: String? = null,
+    ) {
+        CloudflareAccessHolder.current = CloudflareAccessToken.ofAny(
+            baseUrl, clientId, clientSecret, cookieHeader ?: cfCookieHeaderFor(baseUrl),
+        )
+    }
+
+    /** The held edge cookie when it was harvested for [baseUrl]'s origin, else "". */
+    private fun cfCookieHeaderFor(baseUrl: String): String {
+        val s = _state.value
+        return if (s.cfCookieHeader.isNotBlank() && s.cfCookieOrigin.isNotBlank() &&
+            originOf(baseUrl) == s.cfCookieOrigin
+        ) {
+            s.cfCookieHeader
+        } else {
+            ""
+        }
     }
 
     /** After a failed attempt the saved dashboard's own token is the one in force again (iOS restores it). */
     private fun restoreCloudflareAccess() {
         CloudflareAccessHolder.current = credentialStore?.load()?.let {
-            CloudflareAccessToken.of(it.baseUrl, it.cfClientId, it.cfClientSecret)
+            CloudflareAccessToken.ofAny(
+                it.baseUrl, it.cfClientId, it.cfClientSecret, it.cfCookieHeader,
+            )
         }
     }
 
@@ -404,7 +876,13 @@ class SignInViewModel(
             AuthError.NotHermes -> "That address isn't a Hermes dashboard."
             is AuthError.Network -> "Couldn't reach that address. Check the URL and your network."
             is AuthError.Server -> "The dashboard returned an error (HTTP ${e.status})."
+            AuthError.SessionExpired -> tr("Your sign-in expired. Sign in again.")
+            AuthError.NoSignInMethod -> tr("This dashboard offers no sign-in Conduit can use.")
+            AuthError.UnexpectedResponse -> tr("The dashboard answered unexpectedly. Try again.")
         }
+
+        /** How long the browser sign-in waits for Hermes' loopback redirect (iOS: five minutes). */
+        const val BROWSER_SIGN_IN_TIMEOUT_MS = 5 * 60 * 1000L
 
         /**
          * Insecure-transport warning: `http://` AND host not private. No warning

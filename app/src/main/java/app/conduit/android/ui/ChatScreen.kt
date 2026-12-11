@@ -109,6 +109,8 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.conduit.android.calls.ConduitCallManager
 import app.conduit.android.data.AttachmentKind
+import app.conduit.android.data.ChatCronReports
+import app.conduit.android.data.ChatDeviceSettings
 import app.conduit.android.data.ChatReducer
 import app.conduit.android.data.ConnectionStatus
 import app.conduit.android.data.PinnedReplies
@@ -209,6 +211,16 @@ fun ChatScreen(
     val attachments by viewModel.attachments.collectAsStateWithLifecycle()
     val contextMeter by viewModel.contextMeter.collectAsStateWithLifecycle()
     val chatFolder by viewModel.folder.collectAsStateWithLifecycle()
+    val deviceSettings by ChatDeviceSettings.values.collectAsStateWithLifecycle()
+
+    // The rows the transcript draws: the ViewModel's state keeps every row
+    // (and the offline copy is saved from it), so hiding scheduled-job
+    // reports here is display only and toggling back shows them again.
+    // Filtering the list itself, not the row renderer, leaves no empty
+    // LazyColumn slot (and its spacedBy gap) behind a hidden report.
+    val displayMessages = remember(state.messages, deviceSettings.cronReports) {
+        ChatCronReports.visibleMessages(state.messages, deviceSettings.cronReports)
+    }
 
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
@@ -398,8 +410,8 @@ fun ChatScreen(
         }
     }
 
-    val pendingClarifyIndex = remember(state.messages) {
-        state.messages.indexOfLast { it.role == Role.Clarify && it.clarify?.needsAnswer == true }
+    val pendingClarifyIndex = remember(displayMessages) {
+        displayMessages.indexOfLast { it.role == Role.Clarify && it.clarify?.needsAnswer == true }
     }
     val waitingClarifyVisible by remember(pendingClarifyIndex) {
         derivedStateOf {
@@ -462,10 +474,6 @@ fun ChatScreen(
 
     ConduitBackdrop(drifts = true, glowTint = backdropGlowTint) {
         Box(modifier = Modifier.fillMaxSize()) {
-            // EXPERIMENT for twbluenaxela/conduit-android#128: imePadding on
-            // the chat root, matching the pattern SignInScreen/BotScreenView/
-            // GroupChatsScreen already use. One variable at a time — remove
-            // if it double-compensates with adjustResize on-device.
             Column(modifier = Modifier.fillMaxSize().imePadding()) {
                 // 1. ConduitTopBar with ConduitControlCapsule
                 ConduitTopBar(
@@ -687,7 +695,7 @@ fun ChatScreen(
                         total = pinnedMessages.size,
                         onJump = {
                             Haptics.tap(view)
-                            val rowIdx = state.messages.indexOfFirst { it.id == activePinned.id }
+                            val rowIdx = displayMessages.indexOfFirst { it.id == activePinned.id }
                             if (rowIdx >= 0) {
                                 follow = TranscriptFollow(followsNewest = false)
                                 scope.launch { listState.animateScrollToItem(rowIdx) }
@@ -762,7 +770,7 @@ fun ChatScreen(
                         maxWidth = ConduitReadableWidth.CHAT_MAX,
                         modifier = Modifier.fillMaxSize(),
                     ) {
-                        if (state.messages.isEmpty() && !state.busy) {
+                        if (displayMessages.isEmpty() && !state.busy) {
                             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                                 EmptyConversationView(
                                     agentName = agentName,
@@ -779,10 +787,6 @@ fun ChatScreen(
                         } else {
                             LazyColumn(
                                 state = listState,
-                                // imeNestedScroll dropped (experiment 2, #128):
-                                // with the keyboard open, reaching the bottom
-                                // chained the scroll into the IME and pulled
-                                // the keyboard up. imePadding on the root stays.
                                 modifier = Modifier
                                     .fillMaxSize()
                                     .conduitSoftEdgeFade(top = 14.dp, bottom = 16.dp),
@@ -792,7 +796,7 @@ fun ChatScreen(
                                 ),
                                 verticalArrangement = Arrangement.spacedBy(ConduitSpacing.TranscriptRowGap),
                             ) {
-                                items(items = state.messages, key = { it.id }) { msg ->
+                                items(items = displayMessages, key = { it.id }) { msg ->
                                     if (msg.role == Role.Clarify) {
                                         msg.clarify?.let { clarify ->
                                             ClarifyCard(
@@ -857,7 +861,7 @@ fun ChatScreen(
 
                     // Floating Jump-to-Waiting or Jump-to-Bottom glass pill
                     val showWaitingJump = pendingClarifyIndex >= 0 && !waitingClarifyVisible
-                    val showBottomJump = !showWaitingJump && !isNearBottom && state.messages.isNotEmpty()
+                    val showBottomJump = !showWaitingJump && !isNearBottom && displayMessages.isNotEmpty()
 
                     androidx.compose.animation.AnimatedVisibility(
                         visible = showWaitingJump || showBottomJump,
@@ -873,7 +877,7 @@ fun ChatScreen(
                                 tint = ConduitColors.Attention.copy(alpha = 0.18f),
                                 onClick = {
                                     Haptics.tap(view)
-                                    if (pendingClarifyIndex in state.messages.indices) {
+                                    if (pendingClarifyIndex in displayMessages.indices) {
                                         follow = TranscriptFollow(followsNewest = false)
                                         scope.launch { listState.animateScrollToItem(pendingClarifyIndex) }
                                     }
@@ -1045,6 +1049,13 @@ fun ChatScreen(
                 profile = profileName,
                 initialPath = chatFolder,
                 onBack = { workspaceOpen = false },
+                onOpenArtifacts = {
+                    workspaceOpen = false
+                    onOpenArtifacts(
+                        listOfNotNull(viewModel.ids.live, viewModel.ids.stored).filter { it.isNotBlank() },
+                        chatFolder,
+                    )
+                },
             )
         }
     }

@@ -56,6 +56,7 @@ no account, nobody else's servers.
   <tr>
     <td align="center"><img src="docs/play/assets/screenshots/09-bots.png" alt="Bots" width="270"><br><sub>Bots</sub></td>
     <td align="center"><img src="docs/play/assets/screenshots/01-signin.png" alt="Sign-in" width="270"><br><sub>Sign-in</sub></td>
+    <td align="center"><img src="docs/play/assets/screenshots/10-settings.png" alt="Settings" width="270"><br><sub>Settings</sub></td>
   </tr>
 </table>
 

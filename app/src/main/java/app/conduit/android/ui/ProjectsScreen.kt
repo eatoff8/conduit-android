@@ -343,7 +343,7 @@ private fun ProjectsHeader(
 
     ConduitTopBar(
         title = tr("Projects"),
-        subtitle = if (count > 0) trf("%d projects", count) else null,
+        subtitle = if (count > 0) trf("%s projects", count) else null,
         onBack = onBack,
         actions = {
             ConduitControlCapsule {
