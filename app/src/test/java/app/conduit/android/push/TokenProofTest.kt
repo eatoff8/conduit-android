@@ -1,6 +1,5 @@
 package app.conduit.android.push
 
-import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
@@ -58,7 +57,7 @@ class TokenProofTest {
     @Test
     fun `a delivered nonce reaches the registration waiting on it`() = runBlocking {
         val challenges = TokenProofChallenges()
-        val waiting = async { challenges.begin().await() }
+        val waiting = challenges.begin()
 
         assertTrue(challenges.deliver(nonce))
         assertEquals(nonce, waiting.await())
