@@ -321,6 +321,9 @@ private fun PreviewWebView(
                 )
                 setBackgroundColor(AndroidColor.TRANSPARENT)
                 settings.javaScriptEnabled = true
+                // #103: agent HTML must never fetch remote subresources
+                // (images/scripts/fonts); bundled assets are not network loads.
+                settings.blockNetworkLoads = true
                 settings.allowFileAccess = false
                 settings.allowContentAccess = false
                 // The page keeps nothing (iOS `.nonPersistent()` data store,
