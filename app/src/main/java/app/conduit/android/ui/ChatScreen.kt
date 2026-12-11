@@ -1038,6 +1038,13 @@ fun ChatScreen(
                 profile = profileName,
                 initialPath = chatFolder,
                 onBack = { workspaceOpen = false },
+                onOpenArtifacts = {
+                    workspaceOpen = false
+                    onOpenArtifacts(
+                        listOfNotNull(viewModel.ids.live, viewModel.ids.stored).filter { it.isNotBlank() },
+                        chatFolder,
+                    )
+                },
             )
         }
     }

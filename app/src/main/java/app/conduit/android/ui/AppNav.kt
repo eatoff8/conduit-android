@@ -313,6 +313,7 @@ fun AppNav(
                 profile = folderProfile ?: profile.orEmpty(),
                 initialPath = path,
                 onBack = { nav.popBackStack() },
+                onOpenArtifacts = { nav.navigate(artifactsRoute(emptyList(), path, folderProfile ?: profile.orEmpty())) },
             )
         }
 
