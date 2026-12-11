@@ -6,7 +6,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
-import okhttp3.mockwebserver.Dispatcher
+import okhttp3.mockwebserver.QueueDispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.RecordedRequest
@@ -163,7 +163,7 @@ class RelayClientTest {
      * waiter slot before sending the challenge request.
      */
     private fun deliveringChallenges() {
-        server.dispatcher = object : Dispatcher() {
+        server.dispatcher = object : QueueDispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse =
                 if (request.path == "/v1/token-challenges") {
                     client.onTokenChallenge(proofNonce)
