@@ -5,6 +5,7 @@ import android.content.SharedPreferences
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 import app.conduit.android.net.AuthMode
+import app.conduit.android.net.originOf
 import java.io.IOException
 import java.security.GeneralSecurityException
 import java.security.KeyStore
@@ -22,16 +23,23 @@ data class Credentials(
     val profile: String = "default",
     /** Biometric / device credential unlocks this saved sign-in at launch (iOS `requiresFaceID`). */
     val requireBiometric: Boolean = false,
+    /** Cloudflare Access service token Client ID for this dashboard, if any (iOS `cloudflareAccess`). */
+    val cfClientId: String = "",
+    /** That token's secret; blank when no token is saved. Never logged. */
+    val cfClientSecret: String = "",
 )
 
 /**
- * The dashboard a sign-out keeps (iOS `SavedDashboard`): its address and the
- * username that last signed in here, shown prefilled on the next sign-in and
- * forgotten only by Remove Dashboard.
+ * The dashboard a sign-out keeps (iOS `SavedDashboard`): its address, the
+ * username that last signed in here and the non-secret half of a Cloudflare
+ * Access token, shown prefilled on the next sign-in and forgotten only by
+ * Remove Dashboard.
  */
 data class RememberedDashboard(
     val baseUrl: String,
     val username: String = "",
+    /** The Access Client ID kept for this address; the secret never is. */
+    val cfClientId: String = "",
 )
 
 /** The username a saved password signs in with; empty for token/loopback sign-ins. */
@@ -72,9 +80,13 @@ class InMemoryCredentialStore : CredentialStore {
     override fun save(c: Credentials) {
         val previous = remembered?.takeIf { it.baseUrl == c.baseUrl }
         creds = c
-        // The username belongs to the address it signed in to, as the
-        // encrypted store keeps it.
-        remembered = RememberedDashboard(c.baseUrl, c.username.ifBlank { previous?.username.orEmpty() })
+        // The username and Access Client ID belong to the address they signed
+        // in to, as the encrypted store keeps them.
+        remembered = RememberedDashboard(
+            c.baseUrl,
+            c.username.ifBlank { previous?.username.orEmpty() },
+            c.cfClientId.ifBlank { previous?.cfClientId.orEmpty() },
+        )
     }
 
     override fun load(): Credentials? = creds
@@ -115,11 +127,13 @@ internal fun <T> openOrReset(open: () -> T, reset: () -> Unit): T {
 
 /**
  * [CredentialStore] backed by `androidx.security.crypto` EncryptedSharedPreferences.
- * Mode type, token, user and pass are stored as separate keys; no plaintext on disk.
+ * Mode type, token, user, pass and the Cloudflare Access token are stored as
+ * separate keys; no plaintext on disk.
  *
- * The address, profile and username are the saved dashboard's metadata (iOS
- * `SavedDashboard`), not its secrets: [clear] ends the sign-in but keeps them
- * so the next one starts filled in, and only [forgetDashboard] deletes them.
+ * The address, profile, username and Access Client ID are the saved
+ * dashboard's metadata (iOS `SavedDashboard`), not its secrets: [clear] ends
+ * the sign-in but keeps them so the next one starts filled in, and only
+ * [forgetDashboard] deletes them.
  */
 class EncryptedCredentialStore(context: Context) : CredentialStore {
 
@@ -167,7 +181,9 @@ class EncryptedCredentialStore(context: Context) : CredentialStore {
     }
 
     override fun save(c: Credentials) {
-        val sameDashboard = prefs.getString(KEY_BASE_URL, null) == c.baseUrl
+        val stored = prefs.getString(KEY_BASE_URL, null)
+        val sameDashboard = stored == c.baseUrl
+        val sameOrigin = originOf(stored.orEmpty())?.let { it == originOf(c.baseUrl) } == true
         prefs.edit().apply {
             putString(KEY_BASE_URL, c.baseUrl)
             putString(KEY_PROFILE, c.profile)
@@ -176,6 +192,16 @@ class EncryptedCredentialStore(context: Context) : CredentialStore {
             // The username belongs to the address it signed in to; another
             // dashboard starts without one.
             if (!sameDashboard) remove(KEY_USER)
+            // The Access token belongs to its dashboard's address too (iOS
+            // stores the origin with it): another host starts from what this
+            // save carries, never the previous host's token.
+            if (sameOrigin || c.cfClientId.isNotBlank() || c.cfClientSecret.isNotBlank()) {
+                putString(KEY_CF_CLIENT_ID, c.cfClientId)
+                putString(KEY_CF_CLIENT_SECRET, c.cfClientSecret)
+            } else {
+                remove(KEY_CF_CLIENT_ID)
+                remove(KEY_CF_CLIENT_SECRET)
+            }
             // mode type + token or user/pass as separate keys
             when (val m = c.mode) {
                 null -> {
@@ -216,15 +242,20 @@ class EncryptedCredentialStore(context: Context) : CredentialStore {
             mode = mode,
             profile = profile,
             requireBiometric = prefs.getBoolean(KEY_BIOMETRIC, false),
+            cfClientId = prefs.getString(KEY_CF_CLIENT_ID, null).orEmpty(),
+            cfClientSecret = prefs.getString(KEY_CF_CLIENT_SECRET, null).orEmpty(),
         )
     }
 
-    /** Sign Out: delete the reusable auth, keep the dashboard's address and username. */
+    /** Sign Out: delete the reusable auth, keep the dashboard's address, username and Access Client ID. */
     override fun clear() {
         prefs.edit().apply {
             remove(KEY_MODE_TYPE)
             remove(KEY_TOKEN)
             remove(KEY_PASS)
+            // The secret goes with the sign-in; the Client ID stays like the
+            // username (iOS clears the token, not its id).
+            remove(KEY_CF_CLIENT_SECRET)
             putBoolean(KEY_SIGNED_IN, false)
             apply()
         }
@@ -232,7 +263,11 @@ class EncryptedCredentialStore(context: Context) : CredentialStore {
 
     override fun rememberedDashboard(): RememberedDashboard? {
         val baseUrl = prefs.getString(KEY_BASE_URL, null) ?: return null
-        return RememberedDashboard(baseUrl, prefs.getString(KEY_USER, null).orEmpty())
+        return RememberedDashboard(
+            baseUrl,
+            prefs.getString(KEY_USER, null).orEmpty(),
+            prefs.getString(KEY_CF_CLIENT_ID, null).orEmpty(),
+        )
     }
 
     override fun remember(d: RememberedDashboard?) {
@@ -244,7 +279,14 @@ class EncryptedCredentialStore(context: Context) : CredentialStore {
             if (d == null || d.baseUrl.isBlank()) {
                 remove(KEY_BASE_URL)
                 remove(KEY_USER)
+                remove(KEY_CF_CLIENT_ID)
+                remove(KEY_CF_CLIENT_SECRET)
             } else {
+                // A token belongs to its address: another one starts without it.
+                if (originOf(prefs.getString(KEY_BASE_URL, null).orEmpty()) != originOf(d.baseUrl)) {
+                    remove(KEY_CF_CLIENT_ID)
+                    remove(KEY_CF_CLIENT_SECRET)
+                }
                 putString(KEY_BASE_URL, d.baseUrl)
                 putString(KEY_USER, d.username)
             }
@@ -252,7 +294,7 @@ class EncryptedCredentialStore(context: Context) : CredentialStore {
         }
     }
 
-    /** Remove Dashboard: delete the address and username too. */
+    /** Remove Dashboard: delete the address, username and Access token too. */
     override fun forgetDashboard() {
         prefs.edit().clear().apply()
     }
@@ -273,6 +315,8 @@ class EncryptedCredentialStore(context: Context) : CredentialStore {
         private const val KEY_USER = "user"
         private const val KEY_PASS = "pass"
         private const val KEY_BIOMETRIC = "require_biometric"
+        private const val KEY_CF_CLIENT_ID = "cf_client_id"
+        private const val KEY_CF_CLIENT_SECRET = "cf_client_secret"
         private const val MODE_TOKEN = "token"
         private const val MODE_PASSWORD = "password"
     }

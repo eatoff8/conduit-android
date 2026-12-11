@@ -533,6 +533,7 @@
     <string name="l_45ddf4aabf44_many" formatted="false">"Altri %s file sono stati esclusi."</string>
     <string name="l_45ddf4aabf44_one" formatted="false">"%s altro file è stato escluso."</string>
     <string name="l_45ddf4aabf44_other" formatted="false">"Altri %s file sono stati esclusi."</string>
+    <string name="l_45dfa907c938" formatted="false">"ID client Cloudflare"</string>
     <string name="l_45e118d0563e" formatted="false">"Normale"</string>
     <string name="l_45e36dd93e0f" formatted="false">"Disponibile"</string>
     <string name="l_468011883f77" formatted="false">"Rimosso dal tuo calendario"</string>
@@ -1660,6 +1661,7 @@
     <string name="l_dd12f30b1d90" formatted="false">"Elenca o ripristina i checkpoint dei file"</string>
     <string name="l_dd1966fadfe0" formatted="false">"Nuova chat di gruppo"</string>
     <string name="l_dd396f235460" formatted="false">"Comprimi il contesto meno recente quando la finestra si riempie."</string>
+    <string name="l_dd4e998b70e8" formatted="false">"Segreto client Cloudflare"</string>
     <string name="l_dd8a4502f45d" formatted="false">"Quando le schede “%s” ti avvisano"</string>
     <string name="l_ddb64ed3b1df" formatted="false">"Come la dettatura"</string>
     <string name="l_de00d27f4bc5" formatted="false">"Credenziali Qwen Live non valide."</string>

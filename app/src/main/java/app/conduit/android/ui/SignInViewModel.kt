@@ -8,6 +8,8 @@ import app.conduit.android.data.CredentialStore
 import app.conduit.android.data.Credentials
 import app.conduit.android.net.AuthError
 import app.conduit.android.net.AuthMode
+import app.conduit.android.net.CloudflareAccessHolder
+import app.conduit.android.net.CloudflareAccessToken
 import app.conduit.android.net.DashboardUrl
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -37,6 +39,9 @@ data class SignInUiState(
     val hasRememberedDashboard: Boolean = false,
     /** Biometric unlock guards the saved sign-in at launch (iOS "Use Face ID"). */
     val useBiometrics: Boolean = false,
+    /** Cloudflare Access service token Client ID for this dashboard (iOS `LoginFlowModel.typedCloudflare`). */
+    val cfClientId: String = "",
+    val cfClientSecret: String = "",
 )
 
 /**
@@ -63,10 +68,11 @@ class SignInViewModel(
     val state: StateFlow<SignInUiState> = _state.asStateFlow()
 
     /**
-     * The dashboard Sign Out kept (iOS `SavedDashboard`): its address and the
-     * username that signed in here fill the screen so neither is retyped. A
-     * sign-in still saved (sent back here, not signed out) fills its
-     * password or token too; Sign Out deleted those.
+     * The dashboard Sign Out kept (iOS `SavedDashboard`): its address, the
+     * username that signed in here and the non-secret half of its Cloudflare
+     * Access token fill the screen so none is retyped. A sign-in still saved
+     * (sent back here, not signed out) fills its password, token and Access
+     * secret too; Sign Out deleted those.
      */
     init {
         val remembered = credentialStore?.rememberedDashboard()
@@ -80,6 +86,8 @@ class SignInViewModel(
                     token = (saved?.mode as? AuthMode.Token)?.token.orEmpty(),
                     hasRememberedDashboard = true,
                     insecureWarning = insecureWarning(remembered.baseUrl),
+                    cfClientId = remembered.cfClientId.ifBlank { saved?.cfClientId.orEmpty() },
+                    cfClientSecret = saved?.cfClientSecret.orEmpty(),
                 )
             }
         }
@@ -94,6 +102,8 @@ class SignInViewModel(
     fun onUsernameChange(username: String) = _state.update { it.copy(username = username, error = null) }
     fun onPasswordChange(password: String) = _state.update { it.copy(password = password, error = null) }
     fun onTokenChange(token: String) = _state.update { it.copy(token = token, error = null) }
+    fun onCfClientIdChange(id: String) = _state.update { it.copy(cfClientId = id, error = null) }
+    fun onCfClientSecretChange(secret: String) = _state.update { it.copy(cfClientSecret = secret, error = null) }
     fun onUseBiometricsChange(on: Boolean) = _state.update { it.copy(useBiometrics = on && biometricsAvailable) }
     val canUseBiometrics: Boolean get() = biometricsAvailable
 
@@ -129,20 +139,23 @@ class SignInViewModel(
         _state.update { it.copy(url = baseUrl, busy = true, error = null) }
         viewModelScope.launch {
             try {
+                applyCloudflareAccess(baseUrl, s.cfClientId, s.cfClientSecret)
                 val status = authSource.status(baseUrl)
                 val authRequired = (status["auth_required"] as? JsonPrimitive)?.booleanOrNull == true
                 if (!authRequired) {
-                    connect(baseUrl, mode = null)
+                    connect(baseUrl, mode = null, s.cfClientId, s.cfClientSecret)
                 } else if (s.token.isNotBlank()) {
-                    connect(baseUrl, AuthMode.Token(s.token))
+                    connect(baseUrl, AuthMode.Token(s.token), s.cfClientId, s.cfClientSecret)
                 } else if (authSource.needsPassword(baseUrl)) {
-                    connect(baseUrl, AuthMode.Password(user = s.username, pass = s.password))
+                    connect(baseUrl, AuthMode.Password(user = s.username, pass = s.password), s.cfClientId, s.cfClientSecret)
                 } else {
-                    connect(baseUrl, AuthMode.Token(s.token))
+                    connect(baseUrl, AuthMode.Token(s.token), s.cfClientId, s.cfClientSecret)
                 }
             } catch (e: AuthError) {
+                restoreCloudflareAccess()
                 _state.update { it.copy(busy = false, error = messageFor(e), signedIn = false) }
             } catch (t: Throwable) {
+                restoreCloudflareAccess()
                 _state.update { it.copy(busy = false, error = messageFor(AuthError.NotHermes), signedIn = false) }
             }
         }
@@ -161,27 +174,33 @@ class SignInViewModel(
      * Loopback (`auth_required == false`) connects immediately.
      */
     fun checkUrl() {
-        val baseUrl = normalizeOrNull(_state.value.url)
+        val s = _state.value
+        val baseUrl = normalizeOrNull(s.url)
         if (baseUrl == null) {
-            _state.update { it.copy(error = tr("Enter a valid dashboard URL."), insecureWarning = insecureWarning(_state.value.url)) }
+            _state.update { it.copy(error = tr("Enter a valid dashboard URL."), insecureWarning = insecureWarning(s.url)) }
             return
         }
         _state.update { it.copy(url = baseUrl, insecureWarning = insecureWarning(baseUrl), busy = true, error = null) }
         viewModelScope.launch {
             try {
+                // The probe of a dashboard behind Cloudflare Access needs the
+                // token too; a wrong one is corrected on the next attempt.
+                applyCloudflareAccess(baseUrl, s.cfClientId, s.cfClientSecret)
                 val status = authSource.status(baseUrl)
                 val authRequired = (status["auth_required"] as? JsonPrimitive)?.booleanOrNull == true
                 if (!authRequired) {
                     // loopback token scraped fresh on connect; mode = null
-                    connect(baseUrl, mode = null)
+                    connect(baseUrl, mode = null, s.cfClientId, s.cfClientSecret)
                 } else if (authSource.needsPassword(baseUrl)) {
                     _state.update { it.copy(step = SignInStep.Password, busy = false) }
                 } else {
                     _state.update { it.copy(step = SignInStep.Token, busy = false) }
                 }
             } catch (e: AuthError) {
+                restoreCloudflareAccess()
                 _state.update { it.copy(busy = false, error = messageFor(e)) }
             } catch (t: Throwable) {
+                restoreCloudflareAccess()
                 _state.update { it.copy(busy = false, error = messageFor(AuthError.NotHermes)) }
             }
         }
@@ -195,7 +214,7 @@ class SignInViewModel(
         }
         _state.update { it.copy(busy = true, error = null) }
         viewModelScope.launch {
-            connect(baseUrl, AuthMode.Password(user = s.username, pass = s.password))
+            connect(baseUrl, AuthMode.Password(user = s.username, pass = s.password), s.cfClientId, s.cfClientSecret)
         }
     }
 
@@ -207,7 +226,7 @@ class SignInViewModel(
         }
         _state.update { it.copy(busy = true, error = null) }
         viewModelScope.launch {
-            connect(baseUrl, AuthMode.Token(s.token))
+            connect(baseUrl, AuthMode.Token(s.token), s.cfClientId, s.cfClientSecret)
         }
     }
 
@@ -239,20 +258,53 @@ class SignInViewModel(
                 error = null,
                 insecureWarning = false,
                 hasRememberedDashboard = false,
+                cfClientId = "",
+                cfClientSecret = "",
             )
         }
     }
 
-    private suspend fun connect(baseUrl: String, mode: AuthMode?) {
+    private suspend fun connect(
+        baseUrl: String,
+        mode: AuthMode?,
+        cfClientId: String,
+        cfClientSecret: String,
+    ) {
+        // This attempt's own token, before its probe/login/ticket (a dashboard
+        // behind Cloudflare Access refuses them without it).
+        applyCloudflareAccess(baseUrl, cfClientId, cfClientSecret)
         try {
             // Loopback sign-ins keep no secret, so there is nothing to guard.
             val guarded = mode != null && biometricsAvailable && _state.value.useBiometrics
-            connection.signIn(Credentials(baseUrl = baseUrl, mode = mode, profile = "default", requireBiometric = guarded))
+            connection.signIn(
+                Credentials(
+                    baseUrl = baseUrl,
+                    mode = mode,
+                    profile = "default",
+                    requireBiometric = guarded,
+                    cfClientId = cfClientId.trim(),
+                    cfClientSecret = cfClientSecret,
+                ),
+            )
             _state.update { it.copy(busy = false, error = null, signedIn = true, hasRememberedDashboard = true) }
         } catch (e: AuthError) {
+            restoreCloudflareAccess()
             _state.update { it.copy(busy = false, error = messageFor(e), signedIn = false) }
         } catch (t: Throwable) {
+            restoreCloudflareAccess()
             _state.update { it.copy(busy = false, error = messageFor(AuthError.NotHermes), signedIn = false) }
+        }
+    }
+
+    /** The Access token these fields name for [baseUrl], or none (the client then sends none). */
+    private fun applyCloudflareAccess(baseUrl: String, clientId: String, clientSecret: String) {
+        CloudflareAccessHolder.current = CloudflareAccessToken.of(baseUrl, clientId, clientSecret)
+    }
+
+    /** After a failed attempt the saved dashboard's own token is the one in force again (iOS restores it). */
+    private fun restoreCloudflareAccess() {
+        CloudflareAccessHolder.current = credentialStore?.load()?.let {
+            CloudflareAccessToken.of(it.baseUrl, it.cfClientId, it.cfClientSecret)
         }
     }
 

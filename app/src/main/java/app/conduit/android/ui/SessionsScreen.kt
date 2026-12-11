@@ -249,6 +249,10 @@ fun SessionsScreen(
                     onBack = { openInfoPage = null },
                     useBiometrics = if (BiometricAuth.isAvailable(botContext)) biometricOn else null,
                     onUseBiometrics = { biometricOn = it; viewModel.setRequireBiometric(it) },
+                    cfClientId = connection.savedCredentials()?.cfClientId.orEmpty(),
+                    cfHasSecret = connection.savedCredentials()?.cfClientSecret.orEmpty().isNotEmpty(),
+                    onSaveCloudflareAccess = { id, secret -> viewModel.setCloudflareAccess(id, secret) },
+                    onClearCloudflareAccess = { viewModel.clearCloudflareAccess() },
                 )
             } else if (openInfoPage == "calls") {
                 CallsSettingsScreen(connection = connection, onBack = { openInfoPage = null })

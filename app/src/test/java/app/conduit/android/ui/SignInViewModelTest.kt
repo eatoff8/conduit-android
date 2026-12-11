@@ -6,6 +6,8 @@ import app.conduit.android.data.InMemoryCredentialStore
 import app.conduit.android.data.Resumed
 import app.conduit.android.net.AuthMode
 import app.conduit.android.net.AuthError
+import app.conduit.android.net.CloudflareAccessHolder
+import app.conduit.android.net.CloudflareAccessToken
 import app.conduit.android.net.SocketState
 import app.conduit.android.proto.Approval
 import app.conduit.android.proto.SessionSummary
@@ -35,8 +37,15 @@ class SignInViewModelTest {
 
     private val dispatcher = StandardTestDispatcher()
 
-    @Before fun setUp() { Dispatchers.setMain(dispatcher) }
-    @After fun tearDown() { Dispatchers.resetMain() }
+    @Before fun setUp() {
+        Dispatchers.setMain(dispatcher)
+        CloudflareAccessHolder.current = null
+    }
+
+    @After fun tearDown() {
+        Dispatchers.resetMain()
+        CloudflareAccessHolder.current = null
+    }
 
     // --- insecure warning rule ---
 
@@ -251,6 +260,61 @@ class SignInViewModelTest {
     // --- helpers ---
 
     private fun newVm() = SignInViewModel(FakeConnection(), FakeAuthSource())
+
+    // --- Cloudflare Access service token ---
+
+    @Test
+    fun `the probe sends the typed cloudflare access token`() = runTest {
+        val conn = FakeConnection()
+        val vm = SignInViewModel(conn, FakeAuthSource(authRequired = true, password = true))
+        vm.onUrlChange("https://dash.example")
+        vm.onCfClientIdChange("cf-id"); vm.onCfClientSecretChange("cf-secret")
+
+        vm.checkUrl(); advanceUntilIdle()
+
+        assertEquals(
+            CloudflareAccessToken.of("https://dash.example", "cf-id", "cf-secret"),
+            CloudflareAccessHolder.current,
+        )
+    }
+
+    @Test
+    fun `connect passes the token into credentials`() = runTest {
+        val conn = FakeConnection()
+        val vm = SignInViewModel(conn, FakeAuthSource(authRequired = false))
+        vm.onUrlChange("https://dash.example")
+        vm.onCfClientIdChange(" cf-id "); vm.onCfClientSecretChange("cf-secret")
+
+        vm.checkUrl(); advanceUntilIdle()
+
+        assertTrue(vm.state.value.signedIn)
+        assertEquals("cf-id", conn.lastCredentials?.cfClientId)
+        assertEquals("cf-secret", conn.lastCredentials?.cfClientSecret)
+    }
+
+    @Test
+    fun `a failed sign-in puts the saved dashboard's token back`() = runTest {
+        val store = InMemoryCredentialStore().apply {
+            save(
+                Credentials(
+                    "https://dash.example",
+                    AuthMode.Password("owner", "pw"),
+                    cfClientId = "saved-id",
+                    cfClientSecret = "saved-secret",
+                ),
+            )
+        }
+        val conn = FakeConnection(signInError = AuthError.BadCredentials)
+        val vm = SignInViewModel(conn, FakeAuthSource(authRequired = true, password = true), store)
+        vm.onCfClientIdChange("typed-id"); vm.onCfClientSecretChange("typed-secret")
+
+        vm.signInWithPassword(); advanceUntilIdle()
+
+        assertEquals(
+            CloudflareAccessToken.of("https://dash.example", "saved-id", "saved-secret"),
+            CloudflareAccessHolder.current,
+        )
+    }
 
     class FakeAuthSource(
         val authRequired: Boolean = false,

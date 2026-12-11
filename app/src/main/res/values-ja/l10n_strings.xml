@@ -519,6 +519,7 @@
     <string name="l_4591f52ed735" formatted="false">"ダッシュボードは古いPulseを実行しています。アップデートを使うには再起動してください。"</string>
     <string name="l_45c956871393" formatted="false">"共有をオンにする"</string>
     <string name="l_45ddf4aabf44_other" formatted="false">"ほかに %s 個のファイルが含まれませんでした。"</string>
+    <string name="l_45dfa907c938" formatted="false">"CloudflareクライアントID"</string>
     <string name="l_45e118d0563e" formatted="false">"通常"</string>
     <string name="l_45e36dd93e0f" formatted="false">"親切"</string>
     <string name="l_468011883f77" formatted="false">"カレンダーから削除しました"</string>
@@ -1618,6 +1619,7 @@
     <string name="l_dd12f30b1d90" formatted="false">"ファイルのチェックポイントを一覧・復元"</string>
     <string name="l_dd1966fadfe0" formatted="false">"新規グループチャット"</string>
     <string name="l_dd396f235460" formatted="false">"コンテキストウィンドウが逼迫したら、古いコンテキストを圧縮します。"</string>
+    <string name="l_dd4e998b70e8" formatted="false">"Cloudflareクライアントシークレット"</string>
     <string name="l_dd8a4502f45d" formatted="false">"「%s」カードを通知するタイミング"</string>
     <string name="l_ddb64ed3b1df" formatted="false">"音声入力と同じ"</string>
     <string name="l_de00d27f4bc5" formatted="false">"Qwen Live の認証情報が無効です。"</string>

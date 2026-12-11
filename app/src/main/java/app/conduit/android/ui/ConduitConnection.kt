@@ -60,6 +60,12 @@ interface ConduitConnection {
     fun signOut()
     fun savedCredentials(): Credentials?
 
+    /** Settings > Connection > Cloudflare Access: saves the token without reconnecting (blank id clears it). */
+    fun updateCloudflareAccess(clientId: String, clientSecret: String) {}
+
+    /** Settings > Connection > Cloudflare Access > Clear. */
+    fun clearCloudflareAccess() {}
+
     /**
      * A message waits for the connection: the quiet return window ends, so
      * the status explains the wait (iOS `endQuietReturn`,
@@ -358,6 +364,9 @@ class ConnectionAdapter(val inner: Connection) : ConduitConnection {
     override suspend fun signIn(c: Credentials) = inner.signIn(c)
     override fun signOut() = inner.signOut()
     override fun savedCredentials(): Credentials? = inner.savedCredentials()
+    override fun updateCloudflareAccess(clientId: String, clientSecret: String) =
+        inner.updateCloudflareAccess(clientId, clientSecret)
+    override fun clearCloudflareAccess() = inner.clearCloudflareAccess()
 
     override suspend fun sessions(): List<SessionSummary> = inner.sessions()
     override suspend fun profiles(): List<String> = inner.profiles()

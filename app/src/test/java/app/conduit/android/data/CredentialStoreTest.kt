@@ -55,6 +55,42 @@ class CredentialStoreTest {
         val c = Credentials(baseUrl = "http://127.0.0.1:9119", mode = null)
         assertEquals("default", c.profile)
     }
+
+    @Test
+    fun `cloudflare access fields round-trip through the in-memory store`() {
+        val store = InMemoryCredentialStore()
+        val c = Credentials(
+            "https://dash.example.com",
+            AuthMode.Password("owner", "pw"),
+            cfClientId = "cf-id",
+            cfClientSecret = "cf-secret",
+        )
+
+        store.save(c)
+
+        assertEquals(c, store.load())
+        assertEquals("cf-id", store.rememberedDashboard()?.cfClientId)
+    }
+
+    @Test
+    fun `clear keeps the remembered client id and forget drops it`() {
+        val store = InMemoryCredentialStore()
+        store.save(
+            Credentials(
+                "https://dash.example.com",
+                AuthMode.Password("owner", "pw"),
+                cfClientId = "cf-id",
+                cfClientSecret = "cf-secret",
+            ),
+        )
+
+        store.clear()
+        assertNull(store.load())
+        assertEquals("cf-id", store.rememberedDashboard()?.cfClientId)
+
+        store.forgetDashboard()
+        assertNull(store.rememberedDashboard())
+    }
 }
 
 /** The unreadable-store retry, without Android: opening is a lambda. */

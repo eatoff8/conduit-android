@@ -37,7 +37,9 @@ import app.conduit.android.ui.theme.ConduitColors
  * reach it), the checklist for the chosen way with a copyable "Ask Hermes"
  * prompt, then the hand-off to the sign-in screen where the address is typed.
  * Strictly opt-in and stores nothing. Not built: iOS's address form, staged
- * connection test, review, repair mode, Cloudflare Access and TLS pages.
+ * connection test, review, repair mode and TLS pages; a Cloudflare Access
+ * service token is entered on the sign-in screen or under Settings >
+ * Connection.
  */
 @Composable
 fun ConnectionSetupAssistant(onChangeConnection: () -> Unit, onClose: () -> Unit, fromSignIn: Boolean = false) {
@@ -121,7 +123,9 @@ fun ConnectionSetupAssistant(onChangeConnection: () -> Unit, onClose: () -> Unit
                     tr("Hermes starts a quick tunnel for the dashboard (cloudflared tunnel --url http://localhost:9119, with your dashboard port), or a named tunnel on your own domain."),
                     tr("Hermes tells you the address to enter into Conduit."),
                 ),
-                note = tr("A quick tunnel's address changes when it restarts, and anyone who finds it can try to sign in — keep your dashboard password strong. A named tunnel on your own domain (optionally behind Cloudflare Access) is steadier. Conduit itself never exposes your machine; the tunnel runs on the Hermes machine."),
+                note = tr("A quick tunnel's address changes when it restarts, and anyone who finds it can try to sign in — keep your dashboard password strong. A named tunnel on your own domain (optionally behind Cloudflare Access) is steadier. Conduit itself never exposes your machine; the tunnel runs on the Hermes machine.") +
+                    " " +
+                    tr("If the tunnel sits behind Cloudflare Access, create a service token there and paste its Client ID and secret on the sign-in screen."),
                 onReady = { flow = flow.confirmDetailsReady() },
             )
             SetupStep.REVERSE_PROXY -> Branch(
