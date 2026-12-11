@@ -24,7 +24,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imeNestedScroll
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -462,7 +462,11 @@ fun ChatScreen(
 
     ConduitBackdrop(drifts = true, glowTint = backdropGlowTint) {
         Box(modifier = Modifier.fillMaxSize()) {
-            Column(modifier = Modifier.fillMaxSize()) {
+            // The IME-padding convention the app's other input screens use
+            // (SignInScreen, BotScreenView, GroupChatsScreen): under enforced
+            // edge-to-edge, the legacy adjustResize alone leaves scroll
+            // gestures dragging the keyboard down with them (#128).
+            Column(modifier = Modifier.fillMaxSize().imePadding()) {
                 // 1. ConduitTopBar with ConduitControlCapsule
                 ConduitTopBar(
                     title = tr(shownTitle),
@@ -775,9 +779,12 @@ fun ChatScreen(
                         } else {
                             LazyColumn(
                                 state = listState,
+                                // imeNestedScroll is deliberately absent: at
+                                // the transcript's bottom the follow-snap
+                                // overlaps the user's fling, and the chained
+                                // scroll pulled the keyboard up (#128).
                                 modifier = Modifier
                                     .fillMaxSize()
-                                    .imeNestedScroll()
                                     .conduitSoftEdgeFade(top = 14.dp, bottom = 16.dp),
                                 contentPadding = PaddingValues(
                                     horizontal = ConduitSpacing.TranscriptHorizontal,
