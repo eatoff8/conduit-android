@@ -1002,7 +1002,13 @@ class Connection(
         try {
             socket.call(METHOD_PROMPT_SUBMIT, params)
         } catch (error: RpcError) {
-            if (!isSubmissionIdRefusal(error)) throw error
+            // The id is the app's own to mint, so any 4000 refusal of the
+            // first call retries once without it: a gateway whose contract
+            // lacks the field refuses it as extra input — and not every
+            // gateway's refusal message names the field (#136). The legacy
+            // shape is what such a gateway expects; a second failure
+            // propagates unchanged.
+            if (error.code != 4000) throw error
             socket.call(METHOD_PROMPT_SUBMIT, JsonObject(params.filterKeys { it != SUBMISSION_ID }))
         }
     }
