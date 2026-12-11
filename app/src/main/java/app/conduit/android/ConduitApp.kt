@@ -422,7 +422,7 @@ class ConduitApp : Application() {
             override fun onActivityStopped(activity: android.app.Activity) {
                 startedActivities = (startedActivities - 1).coerceAtLeast(0)
                 if (startedActivities == 0) {
-                    appUpdater.setAppInForeground(false)
+                    appUpdater?.setAppInForeground(false)
                     directPushWatcher.stop()
                 }
             }
