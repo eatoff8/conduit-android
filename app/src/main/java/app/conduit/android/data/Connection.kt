@@ -61,6 +61,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.mapNotNull
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.shareIn
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonArray
@@ -115,6 +116,12 @@ data class Resumed(
     val promptCacheWarmUntil: Double? = null,
     /** The folder this chat works in, when the snapshot names one (iOS `runtime.cwd`). */
     val cwd: String? = null,
+    /**
+     * The snapshot's `execution_generation`, when it carries one (a canonical
+     * `CanonicalSnapshot` does; an older gateway's resume may not): the fence
+     * a steer/interrupt of the running turn must echo (#136).
+     */
+    val executionGeneration: Long? = null,
 )
 
 class Connection(
@@ -159,9 +166,14 @@ class Connection(
         onBufferOverflow = BufferOverflow.DROP_OLDEST,
     )
 
-    /** Parsed events; raw socket events mapped through [Parse.event], nulls dropped. */
+    /**
+     * Parsed events; raw socket events mapped through [Parse.event], nulls
+     * dropped. A frame carrying an `execution_generation` notes it for its
+     * session on the way through (see [noteGenerationFromEvent]), before the
+     * parse drops frames it doesn't draw.
+     */
     val events: SharedFlow<StreamEvent> =
-        merge(socket.events.mapNotNull { Parse.event(it) }, serverEvents)
+        merge(socket.events.onEach { noteGenerationFromEvent(it) }.mapNotNull { Parse.event(it) }, serverEvents)
             .shareIn(scope, SharingStarted.Eagerly)
 
     private val _reconnected = MutableSharedFlow<Unit>(
@@ -245,6 +257,16 @@ class Connection(
      * `sessionRevisions`, HermesClient.swift:1333).
      */
     private val sessionRevisions = SessionRevisions()
+
+    /**
+     * The `execution_generation` a busy-path call fences on, per session id,
+     * from the snapshots, acks, handles and events this socket has seen
+     * (#136). A gateway whose canonical contracts require the fence
+     * (`CanonicalControlParams`, `canonical_sessions.py:312`) refuses a
+     * steer/interrupt without it; one that predates the fence never names a
+     * generation, so none is sent and the call keeps its old shape.
+     */
+    private val sessionGenerations = SessionGenerations()
 
     init {
         socket.serverRequestHandler = { id, method, params -> onServerRequest(id, method, params) }
@@ -669,6 +691,7 @@ class Connection(
         val stored = listOf("stored_session_id", "storedSessionId", "session_key")
             .firstNotNullOfOrNull { stringOf(obj[it])?.trim()?.takeIf { s -> s.isNotEmpty() } }
         sessionRevisions.noteFromResult(result, live, stored)
+        sessionGenerations.noteFromResult(result, live, stored)
         noteSessionProfile(profile, listOf(live, stored))
         // The eager title write materializes the lazy row before any open.
         setSessionTitle(live, BotMode.CANONICAL_CHAT_TITLE, profile)
@@ -884,6 +907,7 @@ class Connection(
         val ids = ChatIds(live = live, stored = stored)
         registerChat(ids)
         sessionRevisions.noteFromResult(result, ids.live, ids.stored)
+        sessionGenerations.noteFromResult(result, ids.live, ids.stored)
         return ids
     }
 
@@ -914,6 +938,7 @@ class Connection(
         registerChat(ids)
         noteSessionProfile(profile, listOf(live, stored))
         sessionRevisions.noteFromResult(result, ids.live, ids.stored)
+        sessionGenerations.noteFromResult(result, ids.live, ids.stored)
         return ids
     }
 
@@ -948,6 +973,7 @@ class Connection(
             listOf(stored, ids.live, ids.stored),
         )
         sessionRevisions.noteFromResult(result, stored, ids.live, ids.stored)
+        sessionGenerations.noteFromResult(result, stored, ids.live, ids.stored)
         val running = (obj["running"] as? JsonPrimitive)?.booleanOrNull ?: false
         val messages = Parse.transcript(result)
         val approval = Parse.pendingApproval(result)
@@ -970,6 +996,7 @@ class Connection(
             context = context,
             promptCacheWarmUntil = promptCacheWarmUntil,
             cwd = cwd?.trim()?.takeIf { it.isNotEmpty() },
+            executionGeneration = SessionAuthority.executionGenerationOf(result),
         )
     }
 
@@ -993,15 +1020,27 @@ class Connection(
      * field as extra input, so they get the same send once more without it.
      */
     private suspend fun promptSubmit(id: String, text: String, queued: Boolean) {
+        val live = liveIdFor(id)
         val params = buildJsonObject {
-            put("session_id", liveIdFor(id))
+            put("session_id", live)
             put("text", text)
             if (queued) put("queued", true)
             put("submission_id", UUID.randomUUID().toString())
         }
         try {
-            socket.call(METHOD_PROMPT_SUBMIT, params)
+            val result = socket.call(METHOD_PROMPT_SUBMIT, params)
+            sessionGenerations.noteFromResult(result, live, id)
         } catch (error: RpcError) {
+            if (SessionAuthority.isStaleGeneration(error)) {
+                // A typed refusal admitted nothing, so the same submit (the
+                // same submission_id, an admission key a gateway may dedupe
+                // on) goes once more after the generation fence refreshes;
+                // a second failure propagates unchanged (#136).
+                refreshGeneration(id, error) ?: throw error
+                val result = socket.call(METHOD_PROMPT_SUBMIT, params)
+                sessionGenerations.noteFromResult(result, live, id)
+                return
+            }
             // The id is the app's own to mint, so any 4000 refusal of the
             // first call retries once without it: a gateway whose contract
             // lacks the field refuses it as extra input — and not every
@@ -1009,19 +1048,37 @@ class Connection(
             // shape is what such a gateway expects; a second failure
             // propagates unchanged.
             if (error.code != 4000) throw error
-            socket.call(METHOD_PROMPT_SUBMIT, JsonObject(params.filterKeys { it != SUBMISSION_ID }))
+            val result = socket.call(METHOD_PROMPT_SUBMIT, JsonObject(params.filterKeys { it != SUBMISSION_ID }))
+            sessionGenerations.noteFromResult(result, live, id)
         }
     }
 
-    /** `session.redirect {session_id, text}` (Steer): Hermes rebuilds the live turn. */
+    /**
+     * `session.redirect {session_id, text[, execution_generation]}` (Steer):
+     * Hermes rebuilds the live turn. A canonical gateway fences the call on
+     * the running turn's `execution_generation` (`CanonicalCorrectionParams`,
+     * `canonical_sessions.py:322`), so the generation this socket has seen
+     * for the chat rides along when one is known; a gateway that never named
+     * one gets the old shape. A `stale_generation` refusal refreshes the
+     * fence once and retries once; a second refusal propagates, and a
+     * `rejected` verdict still falls back to a plain send in the caller
+     * (#136).
+     */
     suspend fun redirect(id: String, text: String): RedirectOutcome {
-        val result = socket.call(
-            METHOD_SESSION_REDIRECT,
-            buildJsonObject {
-                put("session_id", liveIdFor(id))
-                put("text", text)
-            },
-        )
+        val live = liveIdFor(id)
+        fun params(generation: Long?) = buildJsonObject {
+            put("session_id", live)
+            put("text", text)
+            generation?.let { put("execution_generation", it) }
+        }
+        val result = try {
+            socket.call(METHOD_SESSION_REDIRECT, params(knownGeneration(id, live)))
+        } catch (error: RpcError) {
+            if (!SessionAuthority.isStaleGeneration(error)) throw error
+            val fresh = refreshGeneration(id, error) ?: throw error
+            socket.call(METHOD_SESSION_REDIRECT, params(fresh))
+        }
+        sessionGenerations.noteFromResult(result, live, id)
         return Parse.redirectOutcome(result)
     }
 
@@ -1087,9 +1144,28 @@ class Connection(
         return Parse.slashOutput(result)
     }
 
-    /** `session.interrupt {session_id (LIVE)}`. */
+    /**
+     * `session.interrupt {session_id (LIVE)[, execution_generation]}`: like
+     * [redirect], a canonical gateway fences the interrupt on the running
+     * turn's generation (`CanonicalInterruptParams`,
+     * `canonical_sessions.py:316`), so a known generation rides along and a
+     * `stale_generation` refusal refreshes once and retries once; with no
+     * generation known the old shape goes out as before (#136).
+     */
     suspend fun interrupt(id: String) {
-        socket.call(METHOD_SESSION_INTERRUPT, buildJsonObject { put("session_id", liveIdFor(id)) })
+        val live = liveIdFor(id)
+        fun params(generation: Long?) = buildJsonObject {
+            put("session_id", live)
+            generation?.let { put("execution_generation", it) }
+        }
+        val result = try {
+            socket.call(METHOD_SESSION_INTERRUPT, params(knownGeneration(id, live)))
+        } catch (error: RpcError) {
+            if (!SessionAuthority.isStaleGeneration(error)) throw error
+            val fresh = refreshGeneration(id, error) ?: throw error
+            socket.call(METHOD_SESSION_INTERRUPT, params(fresh))
+        }
+        sessionGenerations.noteFromResult(result, live, id)
     }
 
     /**
@@ -1123,6 +1199,7 @@ class Connection(
         val stored = stringOf(obj["stored_session_id"]) ?: live
             ?: throw IllegalStateException("session.branch returned no session")
         if (live != null) registerChat(ChatIds(live = live, stored = stored))
+        sessionGenerations.noteFromResult(result, live, stored)
         return stored
     }
 
@@ -2003,6 +2080,7 @@ class Connection(
         advertisedServerRequests = false   // a new socket says it again on its gateway.ready
         speaksSessionAuthority = false     // ditto: its gateway.ready says which shape this socket is
         sessionRevisions.clear()           // fences belong to the old socket (iOS clears them on disconnect)
+        sessionGenerations.clear()         // ditto: a fresh socket re-reads every chat's generation
         socket.profile = c.profile
         socket.open(url)
         // `gateway.ready` also triggers this; asking here too means a frame
@@ -2163,6 +2241,67 @@ class Connection(
     private fun liveIdFor(id: String): String {
         val chat = knownChats[id] ?: return id
         return chat.live ?: chat.stored
+    }
+
+    // ------------------------------------------------------------------
+    // execution generation (busy-path fences, #136)
+    // ------------------------------------------------------------------
+
+    /** The generation known for the chat named by either of its ids, if any. */
+    private fun knownGeneration(id: String, live: String): Long? =
+        sessionGenerations.known(live)
+            ?: sessionGenerations.known(id)
+            ?: sessionGenerations.known(knownChats[id]?.stored)
+            ?: sessionGenerations.known(knownChats[live]?.stored)
+
+    /** Note [generation] under [id] and every alias [knownChats] has for it. */
+    private fun noteGeneration(id: String, generation: Long?) {
+        val gen = generation ?: return
+        sessionGenerations.note(id, gen)
+        val chat = knownChats[id] ?: return
+        sessionGenerations.note(chat.stored, gen)
+        sessionGenerations.note(chat.live, gen)
+    }
+
+    /**
+     * Note the generation a raw event frame carries for its session (the
+     * frame's own `execution_generation`, else its payload's), under the
+     * chat's live and stored ids alike. Runs ahead of [Parse.event], so a
+     * frame the parser drops still arms the next steer/interrupt.
+     */
+    private fun noteGenerationFromEvent(frame: JsonObject) {
+        val generation = SessionAuthority.eventExecutionGeneration(frame) ?: return
+        val sessionId = stringOf(frame["session_id"]) ?: return
+        noteGeneration(sessionId, generation)
+    }
+
+    /**
+     * The current generation after a `stale_generation` refusal: the fence
+     * the refusal itself carries (`error.data.execution_generation`), else
+     * the one a fresh `session.resume` snapshot reports. The refreshed value
+     * is noted for the chat (the resume notes it too); null when neither
+     * source names one, and the caller then propagates the refusal instead
+     * of retrying blind. A failed resume never masks the original refusal.
+     */
+    private suspend fun refreshGeneration(id: String, error: RpcError): Long? {
+        SessionAuthority.errorExecutionGeneration(error)?.let { generation ->
+            noteGeneration(id, generation)
+            noteGeneration(liveIdFor(id), generation)
+            return generation
+        }
+        val stored = knownChats[id]?.stored
+            ?: knownChats[liveIdFor(id)]?.stored
+            ?: id
+        val profile = sessionProfiles[stored] ?: sessionProfiles[id]
+        return try {
+            resume(stored, profile).executionGeneration
+                ?: sessionGenerations.known(stored)
+                ?: sessionGenerations.known(id)
+        } catch (t: Throwable) {
+            if (t is CancellationException) throw t
+            log("generation refresh resume failed: ${t.message}")
+            null
+        }
     }
 
     // ------------------------------------------------------------------
