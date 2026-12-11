@@ -24,7 +24,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imeNestedScroll
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -462,7 +462,7 @@ fun ChatScreen(
 
     ConduitBackdrop(drifts = true, glowTint = backdropGlowTint) {
         Box(modifier = Modifier.fillMaxSize()) {
-            Column(modifier = Modifier.fillMaxSize()) {
+            Column(modifier = Modifier.fillMaxSize().imePadding()) {
                 // 1. ConduitTopBar with ConduitControlCapsule
                 ConduitTopBar(
                     title = tr(shownTitle),
@@ -777,7 +777,6 @@ fun ChatScreen(
                                 state = listState,
                                 modifier = Modifier
                                     .fillMaxSize()
-                                    .imeNestedScroll()
                                     .conduitSoftEdgeFade(top = 14.dp, bottom = 16.dp),
                                 contentPadding = PaddingValues(
                                     horizontal = ConduitSpacing.TranscriptHorizontal,
