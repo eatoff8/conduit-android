@@ -9,6 +9,7 @@ import android.media.MediaRecorder
 import android.media.audiofx.AcousticEchoCanceler
 import android.media.audiofx.AutomaticGainControl
 import android.media.audiofx.NoiseSuppressor
+import android.os.SystemClock
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -121,8 +122,29 @@ class LiveSpeaker(private val onDrained: () -> Unit) {
     /** True while queued speech is still to play. */
     val isPlaying: Boolean get() = pending.get() > 0
 
+    @Volatile private var outputPeak = 0f
+    @Volatile private var outputPeakAtMillis = 0L
+
+    /**
+     * How loud the model's voice is right now (0..1): the latest chunk's PCM
+     * peak, decaying linearly to 0 over [OUTPUT_DECAY_MILLIS] after the last
+     * chunk, so gaps between chunks and pauses fall instead of freezing on a
+     * stale peak. Written in [play], read from the UI thread (a plain volatile,
+     * not Compose state: the call screen samples it while Hermes speaks).
+     */
+    @Volatile var outputLevel: Float = 0f
+        get() {
+            val peak = outputPeak
+            if (peak <= 0f) return 0f
+            val elapsed = (SystemClock.elapsedRealtime() - outputPeakAtMillis).coerceAtLeast(0L)
+            val remaining = 1f - elapsed.toFloat() / OUTPUT_DECAY_MILLIS
+            return if (remaining <= 0f) 0f else peak * remaining
+        }
+
     fun play(pcm: ByteArray, sampleRate: Int) {
         if (muted || pcm.isEmpty()) return
+        outputPeak = peak(pcm)
+        outputPeakAtMillis = SystemClock.elapsedRealtime()
         val gen = generation
         pending.incrementAndGet()
         executor.execute {
@@ -144,6 +166,7 @@ class LiveSpeaker(private val onDrained: () -> Unit) {
     /** Drops what is queued and playing. */
     fun flush() {
         generation++
+        outputPeak = 0f
         track?.let { runCatching { it.pause(); it.flush(); it.play() } }
     }
 
@@ -185,5 +208,23 @@ class LiveSpeaker(private val onDrained: () -> Unit) {
         track = t
         rate = sampleRate
         return t
+    }
+
+    /** The chunk's PCM peak (0..1), measured as [LiveMicrophone] measures its input: PCM16 samples. */
+    private fun peak(pcm: ByteArray): Float {
+        var peak = 0
+        var i = 0
+        while (i + 1 < pcm.size) {
+            val sample = (pcm[i].toInt() and 0xFF) or (pcm[i + 1].toInt() shl 8)
+            val v = kotlin.math.abs(sample.toShort().toInt())
+            if (v > peak) peak = v
+            i += 2
+        }
+        return (peak / 32768f).coerceIn(0f, 1f)
+    }
+
+    private companion object {
+        /** How long a chunk's peak takes to decay away when playback idles. */
+        const val OUTPUT_DECAY_MILLIS = 400f
     }
 }

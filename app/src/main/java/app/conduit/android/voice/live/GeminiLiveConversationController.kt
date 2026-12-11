@@ -68,6 +68,9 @@ class GeminiLiveConversationController(
 
     override val interruptAvailable: Boolean get() = state == VoiceState.Speaking && !isOutputMuted
 
+    /** The model's voice level from the speaker's own PCM (the call waveform's Speaking meter). */
+    override val outputLevel: Float get() = speaker.outputLevel
+
     private var session: GeminiLiveSession? = null
     private var microphone: LiveMicrophone? = null
     private val speaker = LiveSpeaker { scope.launch { speakerDrained() } }

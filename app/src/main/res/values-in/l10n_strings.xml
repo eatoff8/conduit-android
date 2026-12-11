@@ -97,6 +97,7 @@
     <string name="l_0c2b8a08d205" formatted="false">"Tambahkan kunci API Gemini di server Hermes Anda."</string>
     <string name="l_0cb9572fce90" formatted="false">"Kembalikan atas nama mereka"</string>
     <string name="l_0d14bd071603" formatted="false">"Pembacaan dalam 24 jam terakhir: %s"</string>
+    <string name="l_0d18b4610c43" formatted="false">"Senyapkan"</string>
     <string name="l_0d54b8391cd9" formatted="false">"Batas waktu pemadatan"</string>
     <string name="l_0d5970601d13" formatted="false">"Pasang %s"</string>
     <string name="l_0dd1383a0b6d" formatted="false">"Tindakan ini menghapus %s dari Hermes. Folder, file, dan percakapannya tetap disimpan."</string>
@@ -678,6 +679,7 @@
     <string name="l_5b9999758913" formatted="false">"Ambil Alih"</string>
     <string name="l_5bb7829901d4" formatted="false">"Bot saya"</string>
     <string name="l_5bbd3488aab7" formatted="false">"Lanjutkan membacakan respons"</string>
+    <string name="l_5bcd602254f3" formatted="false">"Transkrip"</string>
     <string name="l_5be826730984" formatted="false">"Ucapkan “telepon saya kalau sudah selesai” saat panggilan langsung, atau minta Hermes menelepon Anda di obrolan. Hermes menelepon tentang pekerjaan itu setelah panggilan berakhir; jika selesai saat Anda masih berbicara, Anda akan mendengarnya di panggilan."</string>
     <string name="l_5c0ca97a7250" formatted="false">"Token saat delegasi memadatkan konteksnya, 16000 atau lebih. 0 mengikuti pengaturan utama."</string>
     <string name="l_5c206708ab59" formatted="false">"Judul obrolan"</string>
@@ -1165,6 +1167,7 @@
     <string name="l_a23a66018240" formatted="false">"%1$s sudah menjadi folder %2$s."</string>
     <string name="l_a2615ee91240" formatted="false">"Host Hermes-mu tidak mengirim kunci."</string>
     <string name="l_a268037ad24b" formatted="false">"Di Pulse, tanpa notifikasi"</string>
+    <string name="l_a2bb9d34b8a1" formatted="false">"Akhiri"</string>
     <string name="l_a2beb53096da" formatted="false">"Tidak terhubung ke Hermes."</string>
     <string name="l_a2bf9b614b31" formatted="false">"%s dibuat, salinan lengkap %s, tetapi gambarnya tidak disalin."</string>
     <string name="l_a36ef8aba229" formatted="false">"Terang"</string>
@@ -1200,6 +1203,7 @@
     <string name="l_a733b809d2f1" formatted="false">"Aktif"</string>
     <string name="l_a736f3f331cd" formatted="false">"Terakhir disinkronkan %s"</string>
     <string name="l_a752a7dc056f" formatted="false">"Tidak dapat membaca Pulse"</string>
+    <string name="l_a771fe660534" formatted="false">"Berbicara"</string>
     <string name="l_a797e30923ac" formatted="false">"Tema"</string>
     <string name="l_a798882f1c31" formatted="false">"Terkunci"</string>
     <string name="l_a79d5c6b190f" formatted="false">"%s bilang sudah dipindah"</string>
@@ -1339,6 +1343,7 @@
     <string name="l_b7ba994b98a0" formatted="false">"Buang"</string>
     <string name="l_b7caebb3a0d2" formatted="false">"Tidak ada foto"</string>
     <string name="l_b83031b76e0a" formatted="false">"· melewati"</string>
+    <string name="l_b8499d467d11" formatted="false">"Panggilan suara"</string>
     <string name="l_b871b58dad5e" formatted="false">"Meringkas obrolan panjang agar tetap muat dalam konteks model."</string>
     <string name="l_b87a1929f78b" formatted="false">"Pengingat"</string>
     <string name="l_b885f32fa728" formatted="false">"Hermes tidak menjawab. Tarik ke bawah atau coba lagi."</string>

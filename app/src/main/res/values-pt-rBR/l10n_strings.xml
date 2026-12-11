@@ -97,6 +97,7 @@
     <string name="l_0c2b8a08d205" formatted="false">"Adicione uma chave de API do Gemini no seu servidor Hermes."</string>
     <string name="l_0cb9572fce90" formatted="false">"Devolver por essa pessoa"</string>
     <string name="l_0d14bd071603" formatted="false">"Leituras nas últimas 24 horas: %s"</string>
+    <string name="l_0d18b4610c43" formatted="false">"Silenciar"</string>
     <string name="l_0d54b8391cd9" formatted="false">"Tempo limite de compressão"</string>
     <string name="l_0d5970601d13" formatted="false">"Instalar %s"</string>
     <string name="l_0dd1383a0b6d" formatted="false">"Isso remove %s do Hermes. As pastas, os arquivos e as conversas dele são mantidos."</string>
@@ -700,6 +701,7 @@
     <string name="l_5b9999758913" formatted="false">"Assumir"</string>
     <string name="l_5bb7829901d4" formatted="false">"Meus bots"</string>
     <string name="l_5bbd3488aab7" formatted="false">"Retomar leitura da resposta"</string>
+    <string name="l_5bcd602254f3" formatted="false">"Transcrição"</string>
     <string name="l_5be826730984" formatted="false">"Diga “me liga quando terminar” durante uma chamada ao vivo, ou peça ao Hermes em um chat para ligar para você. O Hermes liga sobre esse trabalho quando a chamada terminar; se ele terminar enquanto vocês ainda conversam, você fica sabendo na própria chamada."</string>
     <string name="l_5c0ca97a7250" formatted="false">"Tokens a partir dos quais um delegado compacta o contexto, 16000 ou mais. 0 segue a configuração principal."</string>
     <string name="l_5c206708ab59" formatted="false">"Títulos dos chats"</string>
@@ -1197,6 +1199,7 @@
     <string name="l_a23a66018240" formatted="false">"%1$s já é a pasta de %2$s."</string>
     <string name="l_a2615ee91240" formatted="false">"Seu host Hermes não enviou uma chave."</string>
     <string name="l_a268037ad24b" formatted="false">"No Pulse, sem notificação"</string>
+    <string name="l_a2bb9d34b8a1" formatted="false">"Encerrar"</string>
     <string name="l_a2beb53096da" formatted="false">"Não conectado ao Hermes."</string>
     <string name="l_a2bf9b614b31" formatted="false">"%s criado, uma cópia completa de %s, mas a imagem não foi copiada."</string>
     <string name="l_a36ef8aba229" formatted="false">"Claro"</string>
@@ -1232,6 +1235,7 @@
     <string name="l_a733b809d2f1" formatted="false">"Ativo"</string>
     <string name="l_a736f3f331cd" formatted="false">"Última sincronização: %s"</string>
     <string name="l_a752a7dc056f" formatted="false">"Não foi possível ler o Pulse"</string>
+    <string name="l_a771fe660534" formatted="false">"Falando"</string>
     <string name="l_a797e30923ac" formatted="false">"Tema"</string>
     <string name="l_a798882f1c31" formatted="false">"Bloqueado"</string>
     <string name="l_a79d5c6b190f" formatted="false">"%s disse que foi movido"</string>
@@ -1377,6 +1381,7 @@
     <string name="l_b7ba994b98a0" formatted="false">"Descartar"</string>
     <string name="l_b7caebb3a0d2" formatted="false">"Sem foto"</string>
     <string name="l_b83031b76e0a" formatted="false">"· passou a vez"</string>
+    <string name="l_b8499d467d11" formatted="false">"Chamada de voz"</string>
     <string name="l_b871b58dad5e" formatted="false">"Resume um chat longo para que ainda caiba no contexto do modelo."</string>
     <string name="l_b87a1929f78b" formatted="false">"Lembrete"</string>
     <string name="l_b885f32fa728" formatted="false">"O Hermes não respondeu. Puxe para baixo ou tente novamente."</string>

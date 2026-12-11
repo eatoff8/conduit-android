@@ -13,6 +13,8 @@ interface VoiceCall {
     val isActive: Boolean
     /** 0…1, the microphone's level while it is live. */
     val level: Float
+    /** 0…1, the model's voice level while it plays; 0 for modes without a metered speaker. */
+    val outputLevel: Float get() = 0f
     /** What was said and what Hermes answered, newest last. */
     val lastHeard: String
     val lastReply: String

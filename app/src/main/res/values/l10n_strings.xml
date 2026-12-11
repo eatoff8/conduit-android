@@ -110,6 +110,7 @@
     <string name="l_0c933d0468f2" formatted="false">"You are %s, a persistent named agent (profile `%s`) on this machine."</string>
     <string name="l_0cb9572fce90" formatted="false">"Hand Back for Them"</string>
     <string name="l_0d14bd071603" formatted="false">"Reads in the last 24 hours: %s"</string>
+    <string name="l_0d18b4610c43" formatted="false">"Silence"</string>
     <string name="l_0d54b8391cd9" formatted="false">"Compression timeout"</string>
     <string name="l_0d5970601d13" formatted="false">"Install %s"</string>
     <string name="l_0dd1383a0b6d" formatted="false">"This removes %s from Hermes. Its folders, files and conversations are kept."</string>
@@ -477,6 +478,7 @@
     <string name="l_366944eb98a8" formatted="false">"Pause only affects the microphone. Close ends the voice session."</string>
     <string name="l_36880d11d77c" formatted="false">"Disband this group chat?"</string>
     <string name="l_368940f8731a" formatted="false">"What this room is for, in one line"</string>
+    <string name="l_36aea1b15461" formatted="false">"Hermes · %s"</string>
     <string name="l_36c7e588c385" formatted="false">"Auto-archive stale chats"</string>
     <string name="l_36c88e57ae24" formatted="false">"Pick at least one day."</string>
     <string name="l_36d1a06ea087" formatted="false">"Inventories"</string>
@@ -786,6 +788,7 @@
     <string name="l_5b9999758913" formatted="false">"Take Over"</string>
     <string name="l_5bb7829901d4" formatted="false">"My bots"</string>
     <string name="l_5bbd3488aab7" formatted="false">"Resume reading response"</string>
+    <string name="l_5bcd602254f3" formatted="false">"Transcript"</string>
     <string name="l_5be826730984" formatted="false">"Say “call me when it's done” during a live call, or ask Hermes in a chat to call you. Hermes calls about that job once the call has ended; if it finishes while you're still talking, you hear about it in the call instead."</string>
     <string name="l_5c0ca97a7250" formatted="false">"Tokens at which a delegate compresses its context, 16000 or more. 0 follows the main setting."</string>
     <string name="l_5c206708ab59" formatted="false">"Chat titles"</string>
@@ -1324,6 +1327,7 @@
     <string name="l_a23a66018240" formatted="false">"%s is already the folder of %s."</string>
     <string name="l_a2615ee91240" formatted="false">"Your Hermes host didn't send a key."</string>
     <string name="l_a268037ad24b" formatted="false">"In Pulse, no notification"</string>
+    <string name="l_a2bb9d34b8a1" formatted="false">"End"</string>
     <string name="l_a2beb53096da" formatted="false">"Not connected to Hermes."</string>
     <string name="l_a2bf9b614b31" formatted="false">"Made %s, a full copy of %s, but its picture was not copied."</string>
     <string name="l_a3385d327853" formatted="false">"Save Cloudflare Access Token"</string>
@@ -1365,6 +1369,7 @@
     <string name="l_a733b809d2f1" formatted="false">"Active"</string>
     <string name="l_a736f3f331cd" formatted="false">"Last synced %s"</string>
     <string name="l_a752a7dc056f" formatted="false">"Couldn't read Pulse"</string>
+    <string name="l_a771fe660534" formatted="false">"Speaking"</string>
     <string name="l_a797e30923ac" formatted="false">"Theme"</string>
     <string name="l_a798882f1c31" formatted="false">"Locked"</string>
     <string name="l_a79d5c6b190f" formatted="false">"%s said it moved"</string>
@@ -1519,6 +1524,7 @@
     <string name="l_b7ba994b98a0" formatted="false">"Throw them away"</string>
     <string name="l_b7caebb3a0d2" formatted="false">"No photo"</string>
     <string name="l_b83031b76e0a" formatted="false">"· passed"</string>
+    <string name="l_b8499d467d11" formatted="false">"Voice call"</string>
     <string name="l_b871b58dad5e" formatted="false">"Summarizes a long chat so it still fits the model's context."</string>
     <string name="l_b87a1929f78b" formatted="false">"Reminder"</string>
     <string name="l_b885f32fa728" formatted="false">"Hermes didn’t answer. Pull down or try again."</string>
@@ -1977,6 +1983,7 @@
     <string name="l_efc007a393f6" formatted="false">"Save"</string>
     <string name="l_effb60da89b3" formatted="false">"Show the Hermes Agent version"</string>
     <string name="l_f030d7efdbe3" formatted="false">"Approved earlier"</string>
+    <string name="l_f0314ab07bdf" formatted="false">"On your screen"</string>
     <string name="l_f09b9f46808f" formatted="false">"You wrote a message instead, so Hermes stopped waiting for this question."</string>
     <string name="l_f0d34fcb855e" formatted="false">"Photo set"</string>
     <string name="l_f0d8b2adf36b" formatted="false">"Remove the last user and assistant exchange"</string>

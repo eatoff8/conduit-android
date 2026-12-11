@@ -97,6 +97,7 @@
     <string name="l_0c2b8a08d205" formatted="false">"Hermes sunucunuza bir Gemini API anahtarı ekleyin."</string>
     <string name="l_0cb9572fce90" formatted="false">"Onun Yerine Geri Ver"</string>
     <string name="l_0d14bd071603" formatted="false">"Son 24 saatteki okumalar: %s"</string>
+    <string name="l_0d18b4610c43" formatted="false">"Sustur"</string>
     <string name="l_0d54b8391cd9" formatted="false">"Sıkıştırma zaman aşımı"</string>
     <string name="l_0d5970601d13" formatted="false">"Yükle: %s"</string>
     <string name="l_0dd1383a0b6d" formatted="false">"Bu işlem %s projesini Hermes'ten kaldırır. Klasörleri, dosyaları ve konuşmaları korunur."</string>
@@ -689,6 +690,7 @@
     <string name="l_5b9999758913" formatted="false">"Kontrolü Al"</string>
     <string name="l_5bb7829901d4" formatted="false">"Botlarım"</string>
     <string name="l_5bbd3488aab7" formatted="false">"Yanıtı okumayı sürdür"</string>
+    <string name="l_5bcd602254f3" formatted="false">"Transkript"</string>
     <string name="l_5be826730984" formatted="false">"Canlı arama sırasında “bitince beni ara” deyin ya da bir sohbette Hermes'ten sizi aramasını isteyin. Hermes, arama bittikten sonra o iş hakkında sizi arar; siz hâlâ konuşurken biterse bunu aramada öğrenirsiniz."</string>
     <string name="l_5c0ca97a7250" formatted="false">"Devredilen ajanın bağlamını sıkıştırdığı token sayısı, en az 16000. 0 ana ayarı izler."</string>
     <string name="l_5c206708ab59" formatted="false">"Sohbet başlıkları"</string>
@@ -1181,6 +1183,7 @@
     <string name="l_a23a66018240" formatted="false">"%1$s zaten %2$s projesinin klasörü."</string>
     <string name="l_a2615ee91240" formatted="false">"Hermes ana bilgisayarınız anahtar göndermedi."</string>
     <string name="l_a268037ad24b" formatted="false">"Pulse'ta, bildirim yok"</string>
+    <string name="l_a2bb9d34b8a1" formatted="false">"Bitir"</string>
     <string name="l_a2beb53096da" formatted="false">"Hermes’e bağlı değil."</string>
     <string name="l_a2bf9b614b31" formatted="false">"%s oluşturuldu, %s botunun tam kopyası, ancak resmi kopyalanmadı."</string>
     <string name="l_a36ef8aba229" formatted="false">"Açık"</string>
@@ -1216,6 +1219,7 @@
     <string name="l_a733b809d2f1" formatted="false">"Etkin"</string>
     <string name="l_a736f3f331cd" formatted="false">"Son eşzamanlama: %s"</string>
     <string name="l_a752a7dc056f" formatted="false">"Pulse okunamadı"</string>
+    <string name="l_a771fe660534" formatted="false">"Konuşuyor"</string>
     <string name="l_a797e30923ac" formatted="false">"Tema"</string>
     <string name="l_a798882f1c31" formatted="false">"Kilitli"</string>
     <string name="l_a79d5c6b190f" formatted="false">"%s taşındığını söyledi"</string>
@@ -1358,6 +1362,7 @@
     <string name="l_b7ba994b98a0" formatted="false">"At"</string>
     <string name="l_b7caebb3a0d2" formatted="false">"Fotoğraf yok"</string>
     <string name="l_b83031b76e0a" formatted="false">"· pas geçti"</string>
+    <string name="l_b8499d467d11" formatted="false">"Sesli arama"</string>
     <string name="l_b871b58dad5e" formatted="false">"Uzun bir sohbeti modelin bağlamına sığması için özetler."</string>
     <string name="l_b87a1929f78b" formatted="false">"Anımsatıcı"</string>
     <string name="l_b885f32fa728" formatted="false">"Hermes yanıt vermedi. Aşağı çekin veya yeniden deneyin."</string>

@@ -97,6 +97,7 @@
     <string name="l_0c2b8a08d205" formatted="false">"Добавьте ключ API Gemini на вашем сервере Hermes."</string>
     <string name="l_0cb9572fce90" formatted="false">"Вернуть за них"</string>
     <string name="l_0d14bd071603" formatted="false">"Чтений за последние 24 часа: %s"</string>
+    <string name="l_0d18b4610c43" formatted="false">"Без звука"</string>
     <string name="l_0d54b8391cd9" formatted="false">"Тайм-аут сжатия"</string>
     <string name="l_0d5970601d13" formatted="false">"Установить %s"</string>
     <string name="l_0dd1383a0b6d" formatted="false">"Проект %s будет удалён из Hermes. Его папки, файлы и чаты сохранятся."</string>
@@ -711,6 +712,7 @@
     <string name="l_5b9999758913" formatted="false">"Взять управление"</string>
     <string name="l_5bb7829901d4" formatted="false">"Все боты"</string>
     <string name="l_5bbd3488aab7" formatted="false">"Продолжить чтение ответа"</string>
+    <string name="l_5bcd602254f3" formatted="false">"Расшифровка"</string>
     <string name="l_5be826730984" formatted="false">"Скажите во время Live-звонка «позвони, когда будет готово» или попросите Hermes в чате вам позвонить. Hermes позвонит по этому заданию после окончания звонка; если оно завершится, пока вы ещё говорите, вы узнаете об этом прямо в звонке."</string>
     <string name="l_5c0ca97a7250" formatted="false">"Число токенов, при котором делегат сжимает контекст, от 16000. 0 — как в основной настройке."</string>
     <string name="l_5c206708ab59" formatted="false">"Названия чатов"</string>
@@ -1213,6 +1215,7 @@
     <string name="l_a23a66018240" formatted="false">"%1$s уже является папкой проекта %2$s."</string>
     <string name="l_a2615ee91240" formatted="false">"Хост Hermes не прислал ключ."</string>
     <string name="l_a268037ad24b" formatted="false">"В Pulse, без уведомления"</string>
+    <string name="l_a2bb9d34b8a1" formatted="false">"Завершить"</string>
     <string name="l_a2beb53096da" formatted="false">"Нет подключения к Hermes."</string>
     <string name="l_a2bf9b614b31" formatted="false">"Создан %s — полная копия %s, но его изображение не скопировано."</string>
     <string name="l_a36ef8aba229" formatted="false">"Светлое"</string>
@@ -1248,6 +1251,7 @@
     <string name="l_a733b809d2f1" formatted="false">"Активно"</string>
     <string name="l_a736f3f331cd" formatted="false">"Последняя синхронизация: %s"</string>
     <string name="l_a752a7dc056f" formatted="false">"Не удалось прочитать Pulse"</string>
+    <string name="l_a771fe660534" formatted="false">"Говорит"</string>
     <string name="l_a797e30923ac" formatted="false">"Тема"</string>
     <string name="l_a798882f1c31" formatted="false">"Заблокирован"</string>
     <string name="l_a79d5c6b190f" formatted="false">"%s сообщает, что это перемещено"</string>
@@ -1396,6 +1400,7 @@
     <string name="l_b7ba994b98a0" formatted="false">"Удалить"</string>
     <string name="l_b7caebb3a0d2" formatted="false">"Нет фото"</string>
     <string name="l_b83031b76e0a" formatted="false">"· пропустил"</string>
+    <string name="l_b8499d467d11" formatted="false">"Голосовой звонок"</string>
     <string name="l_b871b58dad5e" formatted="false">"Сжимает длинный чат, чтобы он помещался в контекст модели."</string>
     <string name="l_b87a1929f78b" formatted="false">"Напоминание"</string>
     <string name="l_b885f32fa728" formatted="false">"Hermes не ответил. Потяните вниз или повторите попытку."</string>
