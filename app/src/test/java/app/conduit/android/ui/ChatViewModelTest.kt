@@ -8,6 +8,7 @@ import app.conduit.android.data.ModelInfo
 import app.conduit.android.data.ProfileModelDefaults
 import app.conduit.android.data.ProviderInfo
 import app.conduit.android.net.AuthMode
+import app.conduit.android.net.RpcError
 import app.conduit.android.net.RpcSocketClosedException
 import app.conduit.android.net.SocketState
 import app.conduit.android.proto.Approval
@@ -338,6 +339,167 @@ class ChatViewModelTest {
         assertEquals(listOf(stored, stored), conn.resumeCalls)
         assertEquals("pong", vm.state.value.messages.single().text)
         assertNull(vm.state.value.error)
+    }
+
+    @Test
+    fun `stored chat with alternate ids falls back on not_found without resuming twice`() = runTest {
+        val conn = FakeConnection()
+        val hookKey = "agent:main:local:dm:local-abc"
+        val realStored = "local-abc"
+        conn.resumeHandler = { id, _ ->
+            if (id == hookKey) {
+                throw RpcError(code = -32000, message = "not_found", data = null, method = "session.resume")
+            }
+            app.conduit.android.data.Resumed(
+                ids = ChatIds(live = "live-$id", stored = id),
+                messages = listOf(ChatMessage(id = "m1", role = Role.Assistant, text = "workstream")),
+                running = false,
+            )
+        }
+        val vm = ChatViewModel.forStored(
+            conn,
+            stored = hookKey,
+            profile = "mira",
+            alternateSessionIds = listOf(realStored),
+        )
+        advanceUntilIdle()
+
+        assertEquals(listOf(hookKey, realStored), conn.resumeCalls)
+        assertEquals(listOf("mira", "mira"), conn.resumeProfiles)
+        assertEquals(realStored, vm.ids.stored)
+        assertEquals("live-$realStored", vm.ids.live)
+        assertEquals(vm.ids, vm.resolvedIds.value)
+        assertEquals("workstream", vm.state.value.messages.single().text)
+        assertNull(vm.state.value.error)
+        assertEquals(
+            FakeConnection.UnreadCall(realStored, unread = false, profile = "mira"),
+            conn.unreadCalls.single(),
+        )
+    }
+
+    @Test
+    fun `cold launch with closed socket falls back across alternates on reconnect and remembers winning id`() = runTest {
+        val conn = FakeConnection()
+        val hookKey = "agent:main:local:dm:local-abc"
+        val realStored = "local-abc"
+        var socketOpen = false
+        conn.resumeHandler = { id, _ ->
+            if (!socketOpen) throw RpcSocketClosedException("socket is not open")
+            if (id == hookKey) {
+                throw RpcError(code = -32000, message = "not_found", data = null, method = "session.resume")
+            }
+            app.conduit.android.data.Resumed(
+                ids = ChatIds(live = "live-$id", stored = id),
+                messages = listOf(ChatMessage(id = "m1", role = Role.Assistant, text = "reconnected")),
+                running = false,
+            )
+        }
+        val vm = ChatViewModel.forStored(
+            conn,
+            stored = hookKey,
+            profile = "mira",
+            alternateSessionIds = listOf(realStored),
+        )
+        advanceUntilIdle()
+
+        // Socket was closed on cold launch: tried primary once, did not probe alternates, no error shown.
+        assertEquals(listOf(hookKey), conn.resumeCalls)
+        assertNull(vm.state.value.error)
+
+        // Socket connects: reconnect resolves via alternate id.
+        socketOpen = true
+        conn.emitReconnected()
+        advanceUntilIdle()
+
+        assertEquals(listOf(hookKey, hookKey, realStored), conn.resumeCalls)
+        assertEquals(realStored, vm.ids.stored)
+        assertEquals(vm.ids, vm.resolvedIds.value)
+        assertEquals("reconnected", vm.state.value.messages.single().text)
+        assertNull(vm.state.value.error)
+
+        // Subsequent reconnect resumes the winning stored id directly without re-probing hookKey.
+        conn.emitReconnected()
+        advanceUntilIdle()
+        assertEquals(listOf(hookKey, hookKey, realStored, realStored), conn.resumeCalls)
+    }
+
+    @Test
+    fun `cold launch held message survives fallback resolution and is delivered on reconnect`() = runTest {
+        val conn = FakeConnection()
+        conn.state.value = SocketState.Closed
+        val hookKey = "agent:main:local:dm:local-abc"
+        val realStored = "local-abc"
+        var socketOpen = false
+        conn.resumeHandler = { id, _ ->
+            if (!socketOpen) throw RpcSocketClosedException("socket is not open")
+            if (id == hookKey) {
+                throw RpcError(code = -32000, message = "not_found", data = null, method = "session.resume")
+            }
+            app.conduit.android.data.Resumed(
+                ids = ChatIds(live = "live-$id", stored = id),
+                messages = listOf(ChatMessage(id = "m1", role = Role.Assistant, text = "approval")),
+                running = false,
+            )
+        }
+        val vm = ChatViewModel.forStored(
+            conn,
+            stored = hookKey,
+            profile = "mira",
+            alternateSessionIds = listOf(realStored),
+        )
+        advanceUntilIdle()
+
+        // User sends a message while socket is still down: held under unresolved hookKey.
+        vm.send("yes, go ahead")
+        advanceUntilIdle()
+        assertEquals(1, HeldSends.all(hookKey).size)
+        assertTrue(conn.sendCalls.isEmpty())
+
+        // Socket opens and reconnect resolves hookKey -> realStored: held send is rekeyed and delivered.
+        socketOpen = true
+        conn.state.value = SocketState.Open
+        conn.emitReconnected()
+        advanceUntilIdle()
+
+        assertEquals(realStored, vm.ids.stored)
+        assertTrue(HeldSends.all(hookKey).isEmpty())
+        assertTrue(HeldSends.all(realStored).isEmpty())
+        assertEquals(listOf("live-$realStored" to "yes, go ahead"), conn.sendCalls)
+    }
+
+    @Test
+    fun `refresh on an unopened chat with alternates falls back on not_found`() = runTest {
+        val conn = FakeConnection()
+        val hookKey = "agent:main:local:dm:local-abc"
+        val realStored = "local-abc"
+        var socketOpen = false
+        conn.resumeHandler = { id, _ ->
+            if (!socketOpen) throw RpcSocketClosedException("socket is not open")
+            if (id == hookKey) {
+                throw RpcError(code = -32000, message = "not_found", data = null, method = "session.resume")
+            }
+            app.conduit.android.data.Resumed(
+                ids = ChatIds(live = "live-$id", stored = id),
+                messages = listOf(ChatMessage(id = "m1", role = Role.Assistant, text = "refreshed")),
+                running = false,
+            )
+        }
+        val vm = ChatViewModel.forStored(
+            conn,
+            stored = hookKey,
+            profile = "mira",
+            alternateSessionIds = listOf(realStored),
+        )
+        advanceUntilIdle()
+
+        socketOpen = true
+        conn.state.value = SocketState.Open
+        vm.refresh()
+        advanceUntilIdle()
+
+        assertEquals(listOf(hookKey, hookKey, realStored), conn.resumeCalls)
+        assertEquals(realStored, vm.ids.stored)
+        assertEquals("refreshed", vm.state.value.messages.single().text)
     }
 
     // --- sending ---

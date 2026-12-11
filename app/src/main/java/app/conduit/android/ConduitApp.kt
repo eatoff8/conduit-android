@@ -34,6 +34,8 @@ import app.conduit.android.push.PushStore
 import app.conduit.android.push.RelayClient
 import app.conduit.android.push.SeenStore
 import app.conduit.android.push.UnifiedPushConnector
+import app.conduit.android.calls.IncomingCalls
+import app.conduit.android.update.UpdateNotifier
 import app.conduit.android.ui.ConduitConnection
 import app.conduit.android.ui.ConnectionAdapter
 import kotlinx.coroutines.CoroutineScope
@@ -314,16 +316,45 @@ class ConduitApp : Application() {
         // encrypted store, and every dashboard call goes over the signed-in connection.
         pushStore = EncryptedPushStore(this)
         pushSeen = FileSeenStore(File(filesDir, "e2e-seen.json"))
-        pushNotifier = PushNotifier(this, pushStore, pushSeen)
+        // One Direct dedupe memory for watcher and notifier alike: the call id
+        // whichever transport (relay push or rings feed) claims first is the
+        // one that rings, and the other copy stands down.
+        val directPollMemory = DirectPollMemory(pushStore)
+        pushNotifier = PushNotifier(this, pushStore, pushSeen, sharedPollMemory = directPollMemory)
+        // Every notification category exists from the first launch, not only
+        // once its first notification posts: Android Settings lists a channel
+        // only after creation, and a channel's settings lock at creation, so
+        // these run the same idempotent ensures the post paths run.
+        pushNotifier.ensureChannels()
+        IncomingCalls(this).ensureStartupChannels()
+        UpdateNotifier(this).ensureChannel()
         val pushDashboard = DashboardRequest { method, path, profile, query, body ->
             connection.dashboardPluginRequest(method, path, profile, query, body)
+        }
+        val currentDashboardScope = {
+            (connection.savedCredentials()?.baseUrl ?: credentialStore.load()?.baseUrl)
+                ?.trim()
+                ?.trimEnd('/')
+                ?.lowercase()
+                .orEmpty()
         }
         directPushWatcher = DirectHostPushWatcher(
             dashboard = pushDashboard,
             activeProfile = { connection.savedCredentials()?.profile ?: credentialStore.load()?.profile ?: "default" },
             isSignedIn = { connection.savedCredentials() != null || credentialStore.load() != null },
-            memory = DirectPollMemory(pushStore),
+            memory = directPollMemory,
             onAlert = { alert -> pushNotifier.postDirectNotification(alert) },
+            // One /calls read per sweep gates rings polling (calls enabled for
+            // the profile); a failed read fails closed for that sweep.
+            callsStatus = { profile -> app.conduit.android.data.HermesCallsApi(pushDashboard).status(profile) },
+            readReplyCursor = { key -> pushStore.directReplyCursors[key] },
+            writeReplyCursor = { key, cursor ->
+                val current = pushStore.directReplyCursors
+                if (current[key] != cursor) {
+                    pushStore.directReplyCursors = (current - key) + (key to cursor)
+                }
+            },
+            replyCursorScope = currentDashboardScope,
         )
         pushService = PushService(
             store = pushStore,
@@ -343,6 +374,7 @@ class ConduitApp : Application() {
                     }
                 } else {
                     directPushWatcher.stop()
+                    directPushWatcher.clearReplyCursors()
                     DirectPushJobService.cancel(this)
                 }
             },

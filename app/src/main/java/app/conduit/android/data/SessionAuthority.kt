@@ -67,6 +67,47 @@ object SessionAuthority {
         exactLong(errorData(error)?.get("execution_generation"))
 
     /**
+     * The `execution_generation` a result object carries (a `session.resume` /
+     * `session.create` snapshot, a `session.redirect` correction ack, a
+     * `session.interrupt` handle, a `prompt.submit` admission), at the top
+     * level or nested under `info`. Hermes' canonical contracts put it at the
+     * top (`CanonicalSnapshot`, `canonical_sessions.py:168`;
+     * `CanonicalCorrectionAck`, :329; `CanonicalSessionHandle`, :87;
+     * `AdmissionStatus`, `canonical.py:42`); the nested read covers a
+     * snapshot that carries it inside its `info` block. Whole numbers only,
+     * as [exactLong].
+     */
+    fun executionGenerationOf(result: JsonElement?): Long? {
+        val obj = result as? JsonObject ?: return null
+        exactLong(obj["execution_generation"])?.let { return it }
+        return exactLong((obj["info"] as? JsonObject)?.get("execution_generation"))
+    }
+
+    /**
+     * The `execution_generation` an event frame carries: the frame's own
+     * field (a canonical replay event, `CanonicalReplayEvent`,
+     * `canonical_sessions.py:361`), else its `payload`'s — the two places
+     * Desktop's canonical protocol reads it (`canonical-protocol.ts`:
+     * `event.execution_generation ?? payload.execution_generation`).
+     */
+    fun eventExecutionGeneration(frame: JsonObject): Long? =
+        exactLong(frame["execution_generation"])
+            ?: exactLong((frame["payload"] as? JsonObject)?.get("execution_generation"))
+
+    /**
+     * Whether [error] refuses a busy-path call for a stale execution
+     * generation (canonical methods fence `session.redirect` /
+     * `session.interrupt` on `execution_generation`, `CanonicalControlParams`,
+     * `canonical_sessions.py:312`; the fence's refusal reason is
+     * `stale_generation`, `contracts/registry.py:157`). The machine reason
+     * rides in `error.data.reason`; a gateway that only puts the word in its
+     * message counts too.
+     */
+    fun isStaleGeneration(error: RpcError): Boolean =
+        reason(error) == "stale_generation" ||
+            error.message.contains("stale_generation", ignoreCase = true)
+
+    /**
      * This gateway has no such method (iOS `isMissingRPCMethod`,
      * HermesClient.swift:5451): `-32601`, or the message family Hermes and
      * Desktop answer with — "unknown method: session.title" included.
@@ -158,4 +199,55 @@ class SessionRevisions {
 
     /** Forget every fence (a new socket starts un-fenced, as iOS on disconnect). */
     fun clear() = revisions.clear()
+}
+
+/**
+ * The `execution_generation` a busy-path call fences on, per session id
+ * (Desktop's canonical protocol keeps the same map and adopts the furthest
+ * generation any snapshot, event or receipt reports,
+ * `canonical-protocol.ts`). The generation only moves forward within a
+ * socket's life: a replayed older snapshot or event can't take it back, and
+ * the one whose refusal refreshes it (`stale_generation`) names the current
+ * value when it carries one. Unknown sessions know none (`null`), and the
+ * caller then sends no generation at all, as a gateway that predates the
+ * fence expects (#136).
+ */
+class SessionGenerations {
+
+    private val generations = ConcurrentHashMap<String, Long>()
+
+    /** The generation [sessionId] is fenced at, or null when none was ever noted. */
+    fun known(sessionId: String?): Long? = generations[sessionId?.trim().orEmpty()]
+
+    /** Note [generation] for [sessionId], keeping the furthest fence seen. */
+    fun note(sessionId: String?, generation: Long?) {
+        val id = sessionId?.trim().orEmpty()
+        if (id.isEmpty() || generation == null || generation < 0L) return
+        synchronized(generations) {
+            val seen = generations[id]
+            if (seen == null || generation > seen) generations[id] = generation
+        }
+    }
+
+    /**
+     * Note the `execution_generation` [result] carries for every id the
+     * caller knows and every id the result itself names (`session_id`,
+     * `stored_session_id`, `storedSessionId`, `session_key`, `resumed`), as
+     * [SessionRevisions.noteFromResult]: a steer may be given the stored id
+     * while the snapshot named the live one, and the fence is one per chat.
+     */
+    fun noteFromResult(result: JsonElement?, vararg sessionIds: String?) {
+        val obj = result as? JsonObject ?: return
+        val generation = SessionAuthority.executionGenerationOf(obj) ?: return
+        val ids = LinkedHashSet<String>()
+        sessionIds.forEach { it?.trim()?.takeIf { id -> id.isNotEmpty() }?.let { ids += it } }
+        for (key in listOf("session_id", "stored_session_id", "storedSessionId", "session_key", "resumed")) {
+            (obj[key] as? JsonPrimitive)?.contentOrNull?.trim()
+                ?.takeIf { it.isNotEmpty() }?.let { ids += it }
+        }
+        ids.forEach { note(it, generation) }
+    }
+
+    /** Forget every fence (a new socket starts un-fenced, as [SessionRevisions.clear]). */
+    fun clear() = generations.clear()
 }

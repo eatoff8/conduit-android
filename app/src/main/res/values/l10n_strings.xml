@@ -341,6 +341,7 @@
     <string name="l_1efd10416af7_many" formatted="false">"%s unchanged lines"</string>
     <string name="l_1efd10416af7_one" formatted="false">"%s unchanged line"</string>
     <string name="l_1efd10416af7_other" formatted="false">"%s unchanged lines"</string>
+    <string name="l_1f056c25bd17" formatted="false">"Open Notifications settings"</string>
     <string name="l_1f1ce8bd27ba" formatted="false">"The conversation continued."</string>
     <string name="l_1f3a4677e26e" formatted="false">"A workspace path can only be set for Worktree and Directory tasks. Hermes scratch tasks resolve their own directory."</string>
     <string name="l_1f402a6dd5a1" formatted="false">"Picks who answers a message that names nobody, in group chats set to pick automatically. Hermes uses this profile’s choice for every group chat on this Hermes."</string>
@@ -1091,6 +1092,7 @@
     <string name="l_65c821a596ce" formatted="false">"Live"</string>
     <string name="l_660cb8155d48" formatted="false">"Needs sign-in"</string>
     <string name="l_66128dbfe04b" formatted="false">"Use \"%s\""</string>
+    <string name="l_6639cc226080" formatted="false">"Pair this phone with this profile first, in Settings &gt; Notifications. Calls stay off until this profile is paired."</string>
     <string name="l_66639f7d455d" formatted="false">"Binary"</string>
     <string name="l_66a9a17effe4" formatted="false">"Couldn't load your group chats: %s"</string>
     <string name="l_66aabd91fc41" formatted="false">"NEW"</string>

@@ -14,6 +14,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import java.io.File
@@ -140,6 +141,13 @@ interface PushStore {
     /** Bounded ordered list of Direct Connection item IDs already notified. */
     var directPollMemory: List<String>
 
+    /**
+     * Persisted Direct Connection reply watermarks (host epoch seconds) keyed
+     * by scope/profile so background [DirectPushJobService] wakes survive
+     * process death without re-notifying old chats or dropping replies.
+     */
+    var directReplyCursors: Map<String, Double>
+
     /** Lock-screen notification detail preference (persisted even in Direct/UnifiedPush mode). */
     var notificationDetail: NotificationDetail
 
@@ -171,6 +179,7 @@ class InMemoryPushStore : PushStore {
     @Volatile override var e2eRotatedAtMs: Long? = null
     @Volatile override var isMainGateway: Boolean = false
     @Volatile override var directPollMemory: List<String> = emptyList()
+    @Volatile override var directReplyCursors: Map<String, Double> = emptyMap()
     @Volatile override var notificationDetail: NotificationDetail = NotificationDetail.ChatNames
 
     private val keys = ConcurrentHashMap<String, NotificationE2E.KeyRecord>()
@@ -334,6 +343,35 @@ class EncryptedPushStore(context: Context) : PushStore {
             }
         }
 
+    @get:Synchronized
+    @set:Synchronized
+    override var directReplyCursors: Map<String, Double>
+        get() {
+            val stored = prefs.getString(KEY_DIRECT_REPLY_CURSORS, null) ?: return emptyMap()
+            return try {
+                val obj = Json.parseToJsonElement(stored) as? JsonObject ?: return emptyMap()
+                obj.mapNotNull { (key, value) ->
+                    val ts = (value as? JsonPrimitive)?.doubleOrNull
+                        ?.takeIf { it.isFinite() && it >= 0.0 }
+                        ?: return@mapNotNull null
+                    key to ts
+                }.toMap()
+            } catch (_: IllegalArgumentException) {
+                emptyMap()
+            }
+        }
+        set(value) {
+            val clean = value.entries
+                .filter { (k, v) -> k.isNotBlank() && v.isFinite() && v >= 0.0 }
+                .toList()
+                .takeLast(MAX_DIRECT_REPLY_CURSORS)
+                .associate { it.key to JsonPrimitive(it.value) }
+            prefs.edit {
+                if (clean.isEmpty()) remove(KEY_DIRECT_REPLY_CURSORS)
+                else putString(KEY_DIRECT_REPLY_CURSORS, JsonObject(clean).toString())
+            }
+        }
+
     override var notificationDetail: NotificationDetail
         get() {
             val stored = prefs.getString(KEY_NOTIFICATION_DETAIL, null)
@@ -419,7 +457,9 @@ class EncryptedPushStore(context: Context) : PushStore {
         private const val KEY_E2E_ROTATED_AT_MS = "e2e_rotated_at_ms"
         private const val KEY_IS_MAIN_GATEWAY = "is_main_gateway"
         private const val KEY_DIRECT_POLL_MEMORY = "direct_poll_memory"
+        private const val KEY_DIRECT_REPLY_CURSORS = "direct_reply_cursors"
         private const val KEY_NOTIFICATION_DETAIL = "notification_detail"
+        private const val MAX_DIRECT_REPLY_CURSORS = 64
     }
 }
 

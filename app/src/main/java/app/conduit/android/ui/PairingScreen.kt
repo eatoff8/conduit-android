@@ -550,9 +550,9 @@ private fun isTransportReady(state: PairingUiState): Boolean = when (state.activ
 
 private fun activeTransportReadinessNote(state: PairingUiState): String = when (state.activeTransport) {
     ActivePushTransport.DIRECT -> if (state.isRegistered) {
-        tr("Checking your Hermes host directly — no Push Relay URL or Firebase required.")
+        tr("Polling your Hermes host directly for replies, approvals, questions, calls, and Pulse (~20 s while open, ~15 min in the background). Use UnifiedPush or Firebase for instant background delivery.")
     } else {
-        tr("Ready for Direct Connection with zero Push Relay setup. Turn on Notifications to start immediately.")
+        tr("Ready for Direct Connection with zero Push Relay setup. Polls directly (~15 min in the background); turn on Notifications to start immediately.")
     }
     ActivePushTransport.UNIFIED_PUSH -> when {
         !state.unifiedPushEndpoint.isNullOrBlank() ->

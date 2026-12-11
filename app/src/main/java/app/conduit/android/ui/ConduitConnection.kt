@@ -114,7 +114,7 @@ interface ConduitConnection {
     /** `prompt.submit {session_id, text, queued: true}`: the next turn, after the running one. */
     suspend fun sendQueued(id: String, text: String)
 
-    /** `session.redirect {session_id, text}`: steer the running turn. */
+    /** `session.redirect {session_id, text[, execution_generation]}`: steer the running turn. */
     suspend fun redirect(id: String, text: String): RedirectOutcome
 
     /** The profile's busy input mode (`config.set {key:"busy", value:"status"}`). */
@@ -129,7 +129,7 @@ interface ConduitConnection {
     /** `slash.exec {session_id, command}` -> what it prints, if anything. */
     suspend fun slashExec(id: String, command: String): String?
 
-    /** `session.interrupt {session_id (live)}`. */
+    /** `session.interrupt {session_id (live)[, execution_generation]}`. */
     suspend fun interrupt(id: String)
 
     /** `session.undo {session_id (live), intent: "retry"}`: rewind the last user turn. */

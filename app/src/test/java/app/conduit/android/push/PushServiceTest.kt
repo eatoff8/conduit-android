@@ -397,12 +397,13 @@ class PushServiceTest {
     }
 
     @Test
-    fun `enable and pair succeed via Direct Connection under AUTO with no relay URL and no Firebase`() = runBlocking {
+    fun `enable arms Direct Connection under AUTO with no relay URL and no Firebase`() = runBlocking {
         val store = InMemoryPushStore()
         val directStates = mutableListOf<Boolean>()
+        val dashboard = FakeDashboard()
         val push = service(
             store = store,
-            dashboard = FakeDashboard(),
+            dashboard = dashboard,
             tokens = FakeToken(available = false),
             onDirectStateChanged = { directStates += it },
         )
@@ -422,15 +423,43 @@ class PushServiceTest {
         assertEquals(NotificationDetail.Generic, push.detail.value)
         assertEquals(NotificationDetail.Generic, store.notificationDetail)
 
-        // Pairing in Direct mode succeeds immediately without requiring a relay URL.
-        push.pair("default")
+        // Pairing under Direct only arms app-local polling: it sends nothing
+        // to a relay and writes no host pairing (no /pair call) — the host's
+        // paired flag stays false, which Calls settings combines with the
+        // Direct-armed state instead of demanding a relay.
+        push.pair("conduit-chan")
         assertTrue(push.directEnabled.value)
+        assertEquals(0, server.requestCount)
+        assertTrue(dashboard.calls.none { it.path == pairPath })
 
         // Disabling turns Direct off cleanly.
         push.disable()
         assertFalse(push.isRegistered.value)
         assertFalse(push.directEnabled.value)
         assertEquals(false, directStates.last())
+    }
+
+    @Test
+    fun `tokenRefreshed updates a retained relay registration while DIRECT is preferred`() = runBlocking {
+        server.enqueue(MockResponse().setResponseCode(200).setBody("{}"))
+        val store = store().apply {
+            transportPreference = PushTransportPreference.DIRECT
+            directEnabled = true
+        }
+        val push = service(store, FakeDashboard())
+
+        assertEquals(ActivePushTransport.DIRECT, push.activeTransport())
+        assertEquals("fcm:token-1", store.registration?.deviceToken)
+
+        // Switching the preferred transport to Direct arms polling but keeps
+        // the relay registration (and its FCM listener): a token rotation
+        // must still reach the relay or relay calls go to a stale token.
+        push.tokenRefreshed("fcm:token-2")
+
+        assertEquals("fcm:token-2", store.registration?.deviceToken)
+        val req = server.takeRequest()
+        assertEquals("PUT", req.method)
+        assertEquals("/v1/installations/inst-1", req.path)
     }
 
     @Test
@@ -648,5 +677,33 @@ class PushServiceTest {
         assertNull(store.registration)
         assertFalse(push.isRegistered.value)
         assertTrue(token.deleted)
+    }
+
+    @Test
+    fun `disarming Direct clears persisted reply cursors across every disable path`() = runBlocking {
+        val store = store().apply {
+            transportPreference = PushTransportPreference.DIRECT
+            directEnabled = true
+            directReplyCursors = mapOf("https://host|default" to 1234.5)
+        }
+        val push = service(store, FakeDashboard(), tokens = FakeToken(available = true))
+
+        // Switching transport away from Direct while registered clears persisted cursors.
+        push.setTransportPreference(PushTransportPreference.FCM)
+        assertFalse(store.directEnabled)
+        assertTrue(store.directReplyCursors.isEmpty())
+
+        // Turning Direct off directly clears persisted cursors.
+        store.directEnabled = true
+        store.directReplyCursors = mapOf("https://host|default" to 2345.5)
+        push.setDirectEnabled(false)
+        assertTrue(store.directReplyCursors.isEmpty())
+
+        // Full disable() clears persisted cursors.
+        server.enqueue(MockResponse().setResponseCode(204))
+        store.directEnabled = true
+        store.directReplyCursors = mapOf("https://host|default" to 3456.5)
+        push.disable()
+        assertTrue(store.directReplyCursors.isEmpty())
     }
 }

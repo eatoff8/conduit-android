@@ -1,10 +1,13 @@
 package app.conduit.android.push
 
 import app.conduit.android.net.DashboardHttpException
+import app.conduit.android.proto.HermesCallSettings
+import app.conduit.android.proto.HermesCallsStatus
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -130,10 +133,13 @@ class DirectHostPushWatcherTest {
         assertEquals(6, firstCount)
         assertEquals(6, announced.size)
 
-        // Pulse feed is strictly root-scoped ("default"), while waiting uses active profile ("work").
+        // Waiting, rings, and profile sessions are profile-scoped ("work" here),
+        // pulse feed is strictly root-scoped ("default").
         assertEquals(
             listOf(
                 DirectHostPushWatcher.WAITING_PATH to "work",
+                DirectHostPushWatcher.RINGS_PATH to "work",
+                DirectHostPushWatcher.PROFILE_SESSIONS_PATH to "work",
                 DirectHostPushWatcher.PULSE_FEED_PATH to "default",
             ),
             requests,
@@ -275,5 +281,805 @@ class DirectHostPushWatcherTest {
         assertFalse(formattedPulse.title.orEmpty().contains("Secret"))
         assertEquals("Pulse has something for you.", formattedPulse.body)
         assertFalse(formattedPulse.body.orEmpty().contains("Sensitive"))
+    }
+
+    // --- Rings feed (Direct bot-profile calls) ---
+
+    private fun ringRow(
+        id: String,
+        kind: String?,
+        at: Double,
+        changed: Double = at,
+        state: String = "ringing",
+        title: String = "Nightly build",
+        reason: String = "Build finished",
+        sessions: List<String> = listOf("sess-9"),
+        name: String = "Cortana",
+        heading: String = "Cortana wants to talk",
+        body: String = "Build finished.",
+    ): String {
+        val kindJson = kind?.let { "\"kind\":\"$it\"," } ?: ""
+        val sessionsJson = sessions.joinToString(",") { "\"$it\"" }
+        return """{"id":"$id",$kindJson"title":"$title","reason":"$reason","session_ids":[$sessionsJson],""" +
+            """"name":"$name","heading":"$heading","body":"$body","at":$at,"changed":$changed,"state":"$state"}"""
+    }
+
+    /** A fake host rings feed: rows with `changed > after`, like `store.rings`. */
+    private class RingFeedFake(var rows: List<String>, var now: Double) {
+        val afters = mutableListOf<Double?>()
+        fun answer(query: List<Pair<String, String>>): JsonObject {
+            val after = query.firstOrNull { it.first == "after" }?.second?.toDoubleOrNull()
+            afters += after
+            val kept = rows.filter { row ->
+                if (after == null) return@filter true
+                val marker = "\"changed\":"
+                val at = row.indexOf(marker)
+                val changed = if (at < 0) 0.0 else row.drop(at + marker.length)
+                    .takeWhile { it.isDigit() || it == '.' || it == 'e' || it == 'E' || it == '+' || it == '-' }
+                    .toDoubleOrNull() ?: 0.0
+                changed > after
+            }
+            return Json.parseToJsonElement("""{"rings":[${kept.joinToString(",")}],"now":$now,"paired":false}""").jsonObject
+        }
+    }
+
+    @Test
+    fun `parseRingRows keeps valid ringing and settled rows and drops junk`() {
+        val page = DirectHostPushWatcher.parseRingRows(
+            json(
+                """
+                {"now": 1800000100.0, "paired": false, "rings": [
+                  ${ringRow("b2c3d4e5f6a7b8c9d0e1f2a3", "approval", 1800000005.0)},
+                  ${ringRow("a1b2c3d4e5f6a7b8c9d0e1f2", "done", 1800000000.0)},
+                  ${ringRow("c3d4e5f6a7b8c9d0e1f2a3b4", null, 1800000002.0, state = "answered")},
+                  {"kind":"done","at":1800000001.0,"state":"ringing"},
+                  {"id":"x","kind":"done","at":1800000001.0,"state":"ringing"},
+                  ${ringRow("d4e5f6a7b8c9d0e1f2a3b4c5", "bogus-kind", 1800000003.0)},
+                  ${ringRow("e5f6a7b8c9d0e1f2a3b4c5d6", "done", 1800000004.0, state = "maybe")},
+                  {"id":"f6a7b8c9d0e1f2a3b4c5d6e7","kind":"done","state":"ringing"},
+                  42,
+                  "junk"
+                ]}
+                """.trimIndent(),
+            ),
+        )
+
+        assertEquals(1800000100.0, page.nowSeconds)
+        // Oldest change first, whatever the host's order was.
+        assertEquals(
+            listOf("a1b2c3d4e5f6a7b8c9d0e1f2", "c3d4e5f6a7b8c9d0e1f2a3b4", "b2c3d4e5f6a7b8c9d0e1f2a3"),
+            page.rows.map { it.id },
+        )
+        val settled = page.rows[1]
+        assertEquals("answered", settled.state)
+        assertNull(settled.kindWire)
+
+        // The still-ringing row becomes the relay path's call object.
+        val alert = DirectHostPushWatcher.ringAlert(page.rows[0], "conduit-chan")
+        assertEquals("call.requested", alert.type)
+        assertEquals("conduit-chan", alert.profile)
+        assertEquals("sess-9", alert.sessionId)
+        assertEquals("Cortana", alert.profileName)
+        assertEquals(1800000000.0, alert.sentAtSeconds)
+        val call = alert.call ?: error("no call object")
+        assertEquals("a1b2c3d4e5f6a7b8c9d0e1f2", call["id"]!!.jsonPrimitive.content)
+        assertEquals("done", call["kind"]!!.jsonPrimitive.content)
+        assertEquals("Nightly build", call["title"]!!.jsonPrimitive.content)
+    }
+
+    @Test
+    fun `pollOnce rings bot-profile calls from the feed once and advances the cursor past handled rows`() = runBlocking {
+        val feed = RingFeedFake(
+            rows = listOf(
+                ringRow("a1b2c3d4e5f6a7b8c9d0e1f2", "done", 1800000000.0),
+                ringRow("b2c3d4e5f6a7b8c9d0e1f2a3", "approval", 1800000005.0, title = "", reason = "Approve deploy?"),
+            ),
+            now = 1800000100.0,
+        )
+        val dashboard = DashboardRequest { _, path, profile, query, _ ->
+            when (path) {
+                DirectHostPushWatcher.RINGS_PATH -> {
+                    assertEquals("conduit-chan", profile)
+                    feed.answer(query)
+                }
+                else -> json("""{"waiting":[],"questions":[],"replies":[],"cards":[]}""")
+            }
+        }
+        val announced = mutableListOf<DirectAlert>()
+        val watcher = DirectHostPushWatcher(
+            dashboard = dashboard,
+            activeProfile = { "conduit-chan" },
+            isSignedIn = { true },
+            memory = DirectPollMemory(InMemoryPushStore()),
+            onAlert = { announced += it },
+            callsStatus = { HermesCallsStatus(paired = false, settings = HermesCallSettings(enabled = true)) },
+        )
+
+        // First sweep has no cursor; both ringing rows dispatch as calls.
+        assertEquals(2, watcher.pollOnce())
+        assertEquals(listOf(null), feed.afters)
+        assertEquals(listOf("call.requested", "call.requested"), announced.map { it.type })
+        assertEquals(1800000000.0, announced[0].sentAtSeconds)
+        assertEquals("conduit-chan", announced[1].profile)
+
+        // Second sweep passes the newest handled row's changed time and the
+        // host answers nothing new: no re-ring.
+        assertEquals(0, watcher.pollOnce())
+        assertEquals(1800000005.0, feed.afters[1])
+
+        // The first call settles elsewhere: offered again as settled, claimed
+        // under the shared call-id key, never dispatched, cursor moves past it.
+        feed.rows = listOf(
+            ringRow("a1b2c3d4e5f6a7b8c9d0e1f2", "done", 1800000000.0, changed = 1800000030.0, state = "answered"),
+        )
+        assertEquals(0, watcher.pollOnce())
+        assertEquals(2, announced.size)
+        assertEquals(0, watcher.pollOnce())
+        assertEquals(1800000030.0, feed.afters.last())
+    }
+
+    @Test
+    fun `pollOnce does not poll rings while calls are disabled for the profile`() = runBlocking {
+        var enabled = false
+        var ringsCalls = 0
+        var waitingCalls = 0
+        val dashboard = DashboardRequest { _, path, _, query, _ ->
+            when (path) {
+                DirectHostPushWatcher.RINGS_PATH -> {
+                    ringsCalls += 1
+                    RingFeedFake(listOf(ringRow("a1b2c3d4e5f6a7b8c9d0e1f2", "done", 1800000000.0)), 1800000100.0).answer(query)
+                }
+                DirectHostPushWatcher.WAITING_PATH -> {
+                    waitingCalls += 1
+                    json("""{"waiting":[]}""")
+                }
+                else -> json("""{"cards":[]}""")
+            }
+        }
+        val watcher = DirectHostPushWatcher(
+            dashboard = dashboard,
+            activeProfile = { "conduit-chan" },
+            isSignedIn = { true },
+            memory = DirectPollMemory(),
+            onAlert = {},
+            callsStatus = { HermesCallsStatus(paired = false, settings = HermesCallSettings(enabled = enabled)) },
+        )
+
+        // Calls off (and host-unpaired, the bot shape): rings never polled,
+        // the rest of the sweep still runs.
+        assertEquals(0, watcher.pollOnce())
+        assertEquals(0, ringsCalls)
+        assertEquals(1, waitingCalls)
+
+        // Calls on for the same host-unpaired profile: rings poll and ring.
+        enabled = true
+        val announced = mutableListOf<DirectAlert>()
+        val watcher2 = DirectHostPushWatcher(
+            dashboard = dashboard,
+            activeProfile = { "conduit-chan" },
+            isSignedIn = { true },
+            memory = DirectPollMemory(),
+            onAlert = { announced += it },
+            callsStatus = { HermesCallsStatus(paired = false, settings = HermesCallSettings(enabled = true)) },
+        )
+        assertEquals(1, watcher2.pollOnce())
+        assertEquals(1, ringsCalls)
+        assertEquals(1, announced.size)
+    }
+
+    @Test
+    fun `rings 404 backs off quietly while the rest of the sweep keeps polling`() = runBlocking {
+        var nowMs = 1_000L
+        var ringsCalls = 0
+        val dashboard = DashboardRequest { _, path, _, _, _ ->
+            when (path) {
+                DirectHostPushWatcher.RINGS_PATH -> {
+                    ringsCalls += 1
+                    throw DashboardHttpException(404, "Not found")
+                }
+                else -> json("""{"waiting":[],"cards":[]}""")
+            }
+        }
+        val watcher = DirectHostPushWatcher(
+            dashboard = dashboard,
+            activeProfile = { "default" },
+            isSignedIn = { true },
+            memory = DirectPollMemory(),
+            onAlert = {},
+            unsupportedBackoffMs = 60_000L,
+            clock = { nowMs },
+        )
+
+        assertEquals(0, watcher.pollOnce())
+        assertEquals(1, ringsCalls)
+
+        nowMs += 10_000L
+        assertEquals(0, watcher.pollOnce())
+        assertEquals(1, ringsCalls)
+
+        nowMs += 60_000L
+        assertEquals(0, watcher.pollOnce())
+        assertEquals(2, ringsCalls)
+    }
+
+    @Test
+    fun `a failed ring dispatch leaves the cursor short of that row for the next sweep`() = runBlocking {
+        val feed = RingFeedFake(
+            rows = listOf(
+                ringRow("a1b2c3d4e5f6a7b8c9d0e1f2", "done", 1800000000.0),
+                ringRow("b2c3d4e5f6a7b8c9d0e1f2a3", "done", 1800000005.0),
+            ),
+            now = 1800000100.0,
+        )
+        var failSecond = true
+        val announced = mutableListOf<DirectAlert>()
+        val dashboard = DashboardRequest { _, path, _, query, _ ->
+            if (path == DirectHostPushWatcher.RINGS_PATH) feed.answer(query) else json("""{"waiting":[],"cards":[]}""")
+        }
+        val watcher = DirectHostPushWatcher(
+            dashboard = dashboard,
+            activeProfile = { "conduit-chan" },
+            isSignedIn = { true },
+            memory = DirectPollMemory(),
+            onAlert = { alert ->
+                // Full row-2 id as suffix: row 1's id contains "b2c3d4e5" as a
+                // substring, so a substring check would fail row 1 instead.
+                if (failSecond && alert.id.endsWith("b2c3d4e5f6a7b8c9d0e1f2a3")) throw IOException("handler down")
+                announced += alert
+            },
+        )
+
+        // First sweep rings row 1, fails on row 2: cursor stops at row 1.
+        assertEquals(1, watcher.pollOnce())
+        assertEquals(1, announced.size)
+
+        // Next sweep re-offers row 2 (after=row1.changed) and rings it once.
+        failSecond = false
+        assertEquals(1, watcher.pollOnce())
+        assertEquals(1800000000.0, feed.afters[1])
+        assertEquals(2, announced.size)
+        assertTrue(announced[1].id.endsWith("b2c3d4e5f6a7b8c9d0e1f2a3"))
+    }
+
+    @Test
+    fun `waiting workstream rows notify as input needed and re-notify when at advances`() = runBlocking {
+        var workAt = 1800000100.5
+        val dashboard = DashboardRequest { _, path, _, _, _ ->
+            when (path) {
+                DirectHostPushWatcher.WAITING_PATH -> json(
+                    """
+                    {
+                      "waiting": [
+                        {
+                          "id": "work-W3",
+                          "kind": "workstream",
+                          "reason": "screen",
+                          "work": "W3",
+                          "session_ids": ["sess-w3"],
+                          "title": "Finish release build",
+                          "summary": "Click Allow on the macOS prompt",
+                          "at": $workAt
+                        }
+                      ]
+                    }
+                    """.trimIndent(),
+                )
+                else -> json("""{"rings":[],"sessions":[],"cards":[]}""")
+            }
+        }
+        val announced = mutableListOf<DirectAlert>()
+        val watcher = DirectHostPushWatcher(
+            dashboard = dashboard,
+            activeProfile = { "default" },
+            isSignedIn = { true },
+            memory = DirectPollMemory(),
+            onAlert = { announced += it },
+        )
+
+        assertEquals(1, watcher.pollOnce())
+        assertEquals("input.needed", announced[0].type)
+        assertEquals("sess-w3", announced[0].sessionId)
+        assertEquals("Finish release build", announced[0].sessionTitle)
+        assertEquals("Click Allow on the macOS prompt", announced[0].body)
+
+        // Same wait timestamp: deduplicated.
+        assertEquals(0, watcher.pollOnce())
+
+        // Later wait on the same workstream ref with a newer `at`: notifies again.
+        workAt = 1800000900.0
+        assertEquals(1, watcher.pollOnce())
+        assertEquals(2, announced.size)
+        assertEquals("direct-wait-default-work-W3", announced[1].collapseId)
+    }
+
+    @Test
+    fun `pollReplies seeds silently, skips user turns, notifies on assistant replies, and survives restart`() = runBlocking {
+        val store = InMemoryPushStore()
+        val memory = DirectPollMemory(store)
+        var sessionsPayload = json(
+            """
+            {
+              "sessions": [
+                {
+                  "id": "old-chat",
+                  "title": "Existing chat",
+                  "profile": "default",
+                  "message_count": 4,
+                  "archived": false,
+                  "hidden": 0,
+                  "last_active": 1765279900.0
+                },
+                {
+                  "id": "other-profile-chat",
+                  "title": "Other profile",
+                  "profile": "work",
+                  "message_count": 2,
+                  "last_active": 1765279999.0
+                }
+              ]
+            }
+            """.trimIndent(),
+        )
+        var previewsPayload = json("""{"sessions":{}}""")
+        var quietPayload = json("""{"turn":{"session_id":"old-chat","quiet":false,"age_s":4.0,"place":"Conduit"}}""")
+        val seenSessionQueries = mutableListOf<List<Pair<String, String>>>()
+
+        val dashboard = DashboardRequest { _, path, _, query, _ ->
+            when (path) {
+                DirectHostPushWatcher.PROFILE_SESSIONS_PATH -> {
+                    seenSessionQueries += query
+                    sessionsPayload
+                }
+                DirectHostPushWatcher.LATEST_PREVIEW_PATH -> previewsPayload
+                DirectHostPushWatcher.QUIET_TURNS_PATH -> quietPayload
+                DirectHostPushWatcher.MUTED_CHATS_PATH -> json("""{"chats":[]}""")
+                else -> json("""{"waiting":[],"rings":[],"cards":[]}""")
+            }
+        }
+
+        val announced = mutableListOf<DirectAlert>()
+        fun newWatcher() = DirectHostPushWatcher(
+            dashboard = dashboard,
+            activeProfile = { "default" },
+            isSignedIn = { true },
+            memory = memory,
+            onAlert = { announced += it },
+            readReplyCursor = { store.directReplyCursors[it] },
+            writeReplyCursor = { k, v -> store.directReplyCursors = store.directReplyCursors + (k to v) },
+        )
+
+        val watcher1 = newWatcher()
+
+        // First sweep seeds watermark at 1765279900.0 (ignoring the "work" row) with zero notifications.
+        assertEquals(0, watcher1.pollOnce())
+        assertEquals(1765279900.0, store.directReplyCursors["default"]!!, 0.0001)
+        assertTrue(seenSessionQueries.first().contains("profile" to "default"))
+
+        // User sends a slow prompt at t=1765280000.0: role is "user", so no notification.
+        sessionsPayload = json(
+            """
+            {
+              "sessions": [
+                {
+                  "id": "old-chat",
+                  "title": "Existing chat",
+                  "profile": "default",
+                  "message_count": 5,
+                  "archived": false,
+                  "hidden": 0,
+                  "last_active": 1765280000.0
+                }
+              ]
+            }
+            """.trimIndent(),
+        )
+        previewsPayload = json(
+            """
+            {
+              "sessions": {
+                "old-chat": {"role": "user", "text": "wait 120 seconds, then reply OK", "at": 1765280000.0}
+              }
+            }
+            """.trimIndent(),
+        )
+        assertEquals(0, watcher1.pollOnce())
+        assertEquals(1765280000.0, store.directReplyCursors["default"]!!, 0.0001)
+
+        // Simulate process death & DirectPushJobService wake with a fresh watcher instance:
+        // Hermes finishes the turn at t=1765280120.5 with "OK".
+        val watcher2 = newWatcher()
+        sessionsPayload = json(
+            """
+            {
+              "sessions": [
+                {
+                  "id": "old-chat",
+                  "title": "Existing chat",
+                  "profile": "default",
+                  "message_count": 6,
+                  "archived": false,
+                  "hidden": 0,
+                  "last_active": 1765280120.5
+                }
+              ]
+            }
+            """.trimIndent(),
+        )
+        previewsPayload = json(
+            """
+            {
+              "sessions": {
+                "old-chat": {"role": "assistant", "text": "OK", "at": 1765280120.5}
+              }
+            }
+            """.trimIndent(),
+        )
+
+        assertEquals(1, watcher2.pollOnce())
+        assertEquals(1, announced.size)
+        assertEquals("response.ready", announced[0].type)
+        assertEquals("old-chat", announced[0].sessionId)
+        assertEquals("Existing chat", announced[0].sessionTitle)
+        assertEquals("OK", announced[0].body)
+        assertEquals("Conduit", announced[0].place)
+        assertEquals("direct-reply-default-old-chat", announced[0].collapseId)
+
+        // Subsequent poll produces zero duplicate notifications.
+        assertEquals(0, watcher2.pollOnce())
+        assertEquals(1, announced.size)
+    }
+
+    @Test
+    fun `pollReplies skips stale assistant previews behind silent or picture-only activity`() = runBlocking {
+        val store = InMemoryPushStore().apply { directReplyCursors = mapOf("default" to 1765280000.0) }
+        val dashboard = DashboardRequest { _, path, _, _, _ ->
+            when (path) {
+                DirectHostPushWatcher.PROFILE_SESSIONS_PATH -> json(
+                    """
+                    {
+                      "sessions": [
+                        {
+                          "id": "chat-1",
+                          "title": "Quiet chat",
+                          "profile": "default",
+                          "message_count": 8,
+                          "archived": false,
+                          "hidden": 0,
+                          "last_active": 1765280050.0
+                        }
+                      ]
+                    }
+                    """.trimIndent(),
+                )
+                // latest-preview skipped the [SILENT] / hidden row and returned the pre-cursor reply.
+                DirectHostPushWatcher.LATEST_PREVIEW_PATH -> json(
+                    """
+                    {
+                      "sessions": {
+                        "chat-1": {"role": "assistant", "text": "Old answer", "at": 1765279950.0}
+                      }
+                    }
+                    """.trimIndent(),
+                )
+                else -> json("""{"waiting":[],"rings":[],"cards":[]}""")
+            }
+        }
+        val announced = mutableListOf<DirectAlert>()
+        val watcher = DirectHostPushWatcher(
+            dashboard = dashboard,
+            activeProfile = { "default" },
+            isSignedIn = { true },
+            memory = DirectPollMemory(store),
+            onAlert = { announced += it },
+            readReplyCursor = { store.directReplyCursors[it] },
+            writeReplyCursor = { k, v -> store.directReplyCursors = store.directReplyCursors + (k to v) },
+        )
+
+        assertEquals(0, watcher.pollOnce())
+        assertTrue(announced.isEmpty())
+        assertEquals(1765280050.0, store.directReplyCursors["default"]!!, 0.0001)
+    }
+
+    @Test
+    fun `pollReplies suppresses quiet turns and muted chats, and fails open when quiet-turns is 404`() = runBlocking {
+        val store = InMemoryPushStore().apply { directReplyCursors = mapOf("work" to 100.0) }
+        var quietThrows404 = false
+        val dashboard = DashboardRequest { _, path, _, query, _ ->
+            when (path) {
+                DirectHostPushWatcher.PROFILE_SESSIONS_PATH -> json(
+                    """
+                    {
+                      "sessions": [
+                        {"id": "muted-chat", "title": "Muted", "profile": "work", "message_count": 2, "last_active": 110.0},
+                        {"id": "quiet-chat", "title": "Quiet", "profile": "work", "message_count": 2, "last_active": 120.0},
+                        {"id": "loud-chat", "title": "Loud", "profile": "work", "message_count": 2, "last_active": 130.0}
+                      ]
+                    }
+                    """.trimIndent(),
+                )
+                DirectHostPushWatcher.LATEST_PREVIEW_PATH -> json(
+                    """
+                    {
+                      "sessions": {
+                        "muted-chat": {"role": "assistant", "text": "Ignored muted", "at": 110.0},
+                        "quiet-chat": {"role": "assistant", "text": "Ignored quiet", "at": 120.0},
+                        "loud-chat": {"role": "assistant", "text": "Deliver me", "at": 130.0}
+                      }
+                    }
+                    """.trimIndent(),
+                )
+                DirectHostPushWatcher.MUTED_CHATS_PATH -> json(
+                    """{"chats":[{"session_ids":["ancestor-id","muted-chat"]}]}""",
+                )
+                DirectHostPushWatcher.QUIET_TURNS_PATH -> {
+                    if (quietThrows404) throw DashboardHttpException(404, "Not found")
+                    val id = query.firstOrNull { it.first == "session_id" }?.second
+                    when (id) {
+                        "quiet-chat" -> json("""{"turn":{"session_id":"quiet-chat","quiet":true,"age_s":3.0}}""")
+                        else -> json("""{"turn":null}""")
+                    }
+                }
+                else -> json("""{"waiting":[],"rings":[],"cards":[]}""")
+            }
+        }
+        val announced = mutableListOf<DirectAlert>()
+        val watcher = DirectHostPushWatcher(
+            dashboard = dashboard,
+            activeProfile = { "work" },
+            isSignedIn = { true },
+            memory = DirectPollMemory(store),
+            onAlert = { announced += it },
+            readReplyCursor = { store.directReplyCursors[it] },
+            writeReplyCursor = { k, v -> store.directReplyCursors = store.directReplyCursors + (k to v) },
+        )
+
+        assertEquals(1, watcher.pollOnce())
+        assertEquals(listOf("loud-chat"), announced.map { it.sessionId })
+
+        // Verify 404 on quiet-turns still lets a new reply through (fail-open).
+        quietThrows404 = true
+        store.directReplyCursors = mapOf("work" to 125.0)
+        val announced2 = mutableListOf<DirectAlert>()
+        val watcher2 = DirectHostPushWatcher(
+            dashboard = dashboard,
+            activeProfile = { "work" },
+            isSignedIn = { true },
+            memory = DirectPollMemory(),
+            onAlert = { announced2 += it },
+            readReplyCursor = { store.directReplyCursors[it] },
+            writeReplyCursor = { k, v -> store.directReplyCursors = store.directReplyCursors + (k to v) },
+        )
+        assertEquals(1, watcher2.pollOnce())
+        assertEquals(listOf("loud-chat"), announced2.map { it.sessionId })
+    }
+
+    @Test
+    fun `pollReplies keeps cursor short of a failed dispatch without dropping same-timestamp ties`() = runBlocking {
+        val store = InMemoryPushStore().apply { directReplyCursors = mapOf("default" to 100.0) }
+        val dashboard = DashboardRequest { _, path, _, _, _ ->
+            when (path) {
+                DirectHostPushWatcher.PROFILE_SESSIONS_PATH -> json(
+                    """
+                    {
+                      "sessions": [
+                        {"id": "chat-a", "title": "A", "profile": "default", "message_count": 2, "last_active": 200.0},
+                        {"id": "chat-b", "title": "B", "profile": "default", "message_count": 2, "last_active": 200.0}
+                      ]
+                    }
+                    """.trimIndent(),
+                )
+                DirectHostPushWatcher.LATEST_PREVIEW_PATH -> json(
+                    """
+                    {
+                      "sessions": {
+                        "chat-a": {"role": "assistant", "text": "Reply A", "at": 200.0},
+                        "chat-b": {"role": "assistant", "text": "Reply B", "at": 200.0}
+                      }
+                    }
+                    """.trimIndent(),
+                )
+                DirectHostPushWatcher.MUTED_CHATS_PATH -> json("""{"chats":[]}""")
+                DirectHostPushWatcher.QUIET_TURNS_PATH -> json("""{"turn":null}""")
+                else -> json("""{"waiting":[],"rings":[],"cards":[]}""")
+            }
+        }
+        var failB = true
+        val announced = mutableListOf<DirectAlert>()
+        val watcher = DirectHostPushWatcher(
+            dashboard = dashboard,
+            activeProfile = { "default" },
+            isSignedIn = { true },
+            memory = DirectPollMemory(store),
+            onAlert = { alert ->
+                if (failB && alert.sessionId == "chat-b") throw IOException("handler down")
+                announced += alert
+            },
+            readReplyCursor = { store.directReplyCursors[it] },
+            writeReplyCursor = { k, v -> store.directReplyCursors = store.directReplyCursors + (k to v) },
+        )
+
+        // First sweep announces chat-a and fails on chat-b at the same timestamp: cursor stays at 100.0.
+        assertEquals(1, watcher.pollOnce())
+        assertEquals(100.0, store.directReplyCursors["default"]!!, 0.0001)
+        assertEquals(listOf("chat-a"), announced.map { it.sessionId })
+
+        // Next sweep skips already-claimed chat-a, announces chat-b, and advances cursor to 200.0.
+        failB = false
+        assertEquals(1, watcher.pollOnce())
+        assertEquals(200.0, store.directReplyCursors["default"]!!, 0.0001)
+        assertEquals(listOf("chat-a", "chat-b"), announced.map { it.sessionId })
+    }
+
+    @Test
+    fun `replies 404 backs off quietly while waiting and pulse keep polling`() = runBlocking {
+        var nowMs = 1_000L
+        var sessionsCalls = 0
+        var waitingCalls = 0
+        val dashboard = DashboardRequest { _, path, _, _, _ ->
+            when (path) {
+                DirectHostPushWatcher.PROFILE_SESSIONS_PATH -> {
+                    sessionsCalls += 1
+                    throw DashboardHttpException(404, "Not found")
+                }
+                DirectHostPushWatcher.WAITING_PATH -> {
+                    waitingCalls += 1
+                    json("""{"waiting":[]}""")
+                }
+                else -> json("""{"rings":[],"cards":[]}""")
+            }
+        }
+        val watcher = DirectHostPushWatcher(
+            dashboard = dashboard,
+            activeProfile = { "default" },
+            isSignedIn = { true },
+            memory = DirectPollMemory(),
+            onAlert = {},
+            unsupportedBackoffMs = 60_000L,
+            clock = { nowMs },
+        )
+
+        assertEquals(0, watcher.pollOnce())
+        assertEquals(1, sessionsCalls)
+        assertEquals(1, waitingCalls)
+
+        nowMs += 10_000L
+        assertEquals(0, watcher.pollOnce())
+        assertEquals(1, sessionsCalls)
+        assertEquals(2, waitingCalls)
+
+        nowMs += 60_000L
+        assertEquals(0, watcher.pollOnce())
+        assertEquals(2, sessionsCalls)
+        assertEquals(3, waitingCalls)
+    }
+
+    @Test
+    fun `formatDirectAlert forwards place into ChatNames and Previews titles`() {
+        val alert = DirectAlert(
+            id = "sessionreply:default:s-1:1000",
+            type = "response.ready",
+            profile = "default",
+            sessionId = "s-1",
+            sessionTitle = "Fix login bug",
+            title = "Fix login bug",
+            body = "OK",
+            place = "Conduit",
+        )
+
+        val chatNames = PushNotifier.formatDirectAlert(alert, NotificationDetail.ChatNames)
+        assertEquals("Conduit · Fix login bug", chatNames.title)
+        assertFalse(chatNames.body.orEmpty().contains("OK"))
+
+        val previews = PushNotifier.formatDirectAlert(alert, NotificationDetail.Previews)
+        assertEquals("Conduit · Fix login bug", previews.title)
+        assertEquals("OK", previews.body)
+    }
+
+    @Test
+    fun `pollReplies keeps cursor intact when latest-preview lacks a sessions object`() = runBlocking {
+        val store = InMemoryPushStore().apply { directReplyCursors = mapOf("default" to 100.0) }
+        var malformedPreview = true
+        val dashboard = DashboardRequest { _, path, _, _, _ ->
+            when (path) {
+                DirectHostPushWatcher.PROFILE_SESSIONS_PATH -> json(
+                    """
+                    {
+                      "sessions": [
+                        {"id": "chat-1", "title": "Build", "profile": "default", "message_count": 2, "last_active": 200.0}
+                      ]
+                    }
+                    """.trimIndent(),
+                )
+                DirectHostPushWatcher.LATEST_PREVIEW_PATH -> if (malformedPreview) {
+                    json("""{"ok": false}""")
+                } else {
+                    json("""{"sessions":{"chat-1":{"role":"assistant","text":"Ready","at":200.0}}}""")
+                }
+                DirectHostPushWatcher.MUTED_CHATS_PATH -> json("""{"chats":[]}""")
+                DirectHostPushWatcher.QUIET_TURNS_PATH -> json("""{"turn":null}""")
+                else -> json("""{"waiting":[],"rings":[],"cards":[]}""")
+            }
+        }
+        val announced = mutableListOf<DirectAlert>()
+        val watcher = DirectHostPushWatcher(
+            dashboard = dashboard,
+            activeProfile = { "default" },
+            isSignedIn = { true },
+            memory = DirectPollMemory(store),
+            onAlert = { announced += it },
+            readReplyCursor = { store.directReplyCursors[it] },
+            writeReplyCursor = { k, v -> store.directReplyCursors = store.directReplyCursors + (k to v) },
+        )
+
+        // Malformed latest-preview must NOT advance the cursor.
+        assertEquals(0, watcher.pollOnce())
+        assertEquals(100.0, store.directReplyCursors["default"]!!, 0.0001)
+        assertTrue(announced.isEmpty())
+
+        // Next healthy sweep delivers the reply and advances cursor.
+        malformedPreview = false
+        assertEquals(1, watcher.pollOnce())
+        assertEquals(200.0, store.directReplyCursors["default"]!!, 0.0001)
+        assertEquals(listOf("chat-1"), announced.map { it.sessionId })
+    }
+
+    @Test
+    fun `pollReplies drops in-flight dispatch and cursor write if clearReplyCursors runs mid-sweep`() = runBlocking {
+        val store = InMemoryPushStore().apply { directReplyCursors = mapOf("default" to 100.0) }
+        val announced = mutableListOf<DirectAlert>()
+        lateinit var watcher: DirectHostPushWatcher
+        val dashboard = DashboardRequest { _, path, _, _, _ ->
+            when (path) {
+                DirectHostPushWatcher.PROFILE_SESSIONS_PATH -> json(
+                    """
+                    {
+                      "sessions": [
+                        {"id": "chat-1", "title": "Build", "profile": "default", "message_count": 2, "last_active": 200.0}
+                      ]
+                    }
+                    """.trimIndent(),
+                )
+                DirectHostPushWatcher.LATEST_PREVIEW_PATH -> {
+                    // Simulate disabling Direct while the HTTP request is in flight.
+                    store.directReplyCursors = emptyMap()
+                    watcher.clearReplyCursors()
+                    json("""{"sessions":{"chat-1":{"role":"assistant","text":"Ready","at":200.0}}}""")
+                }
+                else -> json("""{"waiting":[],"rings":[],"cards":[]}""")
+            }
+        }
+        watcher = DirectHostPushWatcher(
+            dashboard = dashboard,
+            activeProfile = { "default" },
+            isSignedIn = { true },
+            memory = DirectPollMemory(store),
+            onAlert = { announced += it },
+            readReplyCursor = { store.directReplyCursors[it] },
+            writeReplyCursor = { k, v -> store.directReplyCursors = store.directReplyCursors + (k to v) },
+        )
+
+        assertEquals(0, watcher.pollOnce())
+        assertTrue(announced.isEmpty())
+        assertTrue(store.directReplyCursors.isEmpty())
+    }
+
+    @Test
+    fun `parseSessionSnapshots drops excluded sources client-side and tolerates float message_count`() {
+        val rows = DirectHostPushWatcher.parseSessionSnapshots(
+            json(
+                """
+                {
+                  "sessions": [
+                    {"id": "local-chat", "profile": "default", "source": "local", "message_count": 3.0, "last_active": 150.0},
+                    {"id": "cron-run", "profile": "default", "source": "cron", "message_count": 2, "last_active": 160.0},
+                    {"id": "kanban-run", "profile": "default", "source": "kanban", "message_count": 2, "last_active": 170.0}
+                  ]
+                }
+                """.trimIndent(),
+            ),
+            "default",
+        )
+        assertEquals(listOf("local-chat"), rows.map { it.id })
+        assertEquals(3, rows.single().messageCount)
     }
 }

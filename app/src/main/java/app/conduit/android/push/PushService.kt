@@ -136,9 +136,7 @@ class PushService(
                 _directEnabled.value = true
                 onDirectStateChanged(true)
             } else if (resolved != ActivePushTransport.DIRECT && store.directEnabled && store.registration != null) {
-                store.directEnabled = false
-                _directEnabled.value = false
-                onDirectStateChanged(false)
+                disarmDirectIfActive()
             }
         }
         _isRegistered.value = computeIsRegistered()
@@ -146,6 +144,9 @@ class PushService(
 
     override fun setDirectEnabled(enabled: Boolean) {
         store.directEnabled = enabled
+        if (!enabled) {
+            store.directReplyCursors = emptyMap()
+        }
         _directEnabled.value = enabled
         onDirectStateChanged(enabled)
         refreshResolvedState()
@@ -353,6 +354,7 @@ class PushService(
     private fun disarmDirectIfActive() {
         if (store.directEnabled) {
             store.directEnabled = false
+            store.directReplyCursors = emptyMap()
             _directEnabled.value = false
             onDirectStateChanged(false)
         }
@@ -364,6 +366,7 @@ class PushService(
         store.registration = null
         val hadDirect = store.directEnabled
         store.directEnabled = false
+        store.directReplyCursors = emptyMap()
         _directEnabled.value = false
         if (hadDirect) {
             onDirectStateChanged(false)
@@ -432,9 +435,15 @@ class PushService(
     /**
      * Pairs [profile] with this phone and gives the pairing an encryption key.
      *
-     * When using Direct Connection (no relay registration, under `AUTO` or
-     * `DIRECT`), activates Direct Connection immediately without requiring a
-     * Push Relay URL.
+     * With a relay registration this claims a code the relay minted for this
+     * phone and hands it to the host, which saves it as the profile's
+     * `conduit-push.json` — the file the host's calls status reads as paired.
+     *
+     * Under Direct Connection (no relay registration, under `AUTO` or
+     * `DIRECT`) there is no code to claim and nothing is written host-side:
+     * pairing only arms Direct polling, which is app-local state (the
+     * watcher then polls the signed-in profile). Calls settings therefore
+     * treat Direct-armed as paired alongside the host's own paired flag.
      */
     override suspend fun pair(profile: String) {
         val registration = store.registration
@@ -705,7 +714,13 @@ class PushService(
      * relay is told, since its old one no longer reaches this phone.
      */
     suspend fun tokenRefreshed(token: String) {
-        if (activeTransport() != ActivePushTransport.FCM) return
+        // Whatever the preferred transport, a retained relay registration stays
+        // worth keeping current: Direct arms app-local polling without
+        // disarming the FCM listener (ConduitMessagingService has no transport
+        // gate), so a token rotation while DIRECT is preferred would otherwise
+        // strand the registration on a stale token and relay calls would go
+        // nowhere. The UnifiedPush guard below still keeps a distributor
+        // endpoint registration from being overwritten by an FCM token.
         val registration = store.registration ?: return
         if (store.unifiedPushEndpoint != null && registration.deviceToken == store.unifiedPushEndpoint) return
         if (registration.deviceToken == token) return
