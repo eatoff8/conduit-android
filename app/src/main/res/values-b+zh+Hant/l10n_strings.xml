@@ -329,6 +329,7 @@
     <string name="l_1edf4099ec98" formatted="false">"給這個聊天室的私人備註"</string>
     <string name="l_1eeff73a8afe" formatted="false">"這個主控台的登入方式來自較舊的 Hermes，Conduit 目前還無法用瀏覽器開啟。請更新 Hermes 後再試一次。"</string>
     <string name="l_1efd10416af7_other" formatted="false">"%s 行未變更"</string>
+    <string name="l_1f056c25bd17" formatted="false">"前往通知設定"</string>
     <string name="l_1f1ce8bd27ba" formatted="false">"對話已繼續。"</string>
     <string name="l_1f3a4677e26e" formatted="false">"只有「工作樹」和「目錄」任務可以設定工作區路徑。Hermes 暫存任務會自行決定目錄。"</string>
     <string name="l_1f402a6dd5a1" formatted="false">"在設為自動選擇的群組聊天中，決定誰回答沒有點名任何人的訊息。Hermes 在這台 Hermes 的所有群組聊天中使用此設定檔的選擇。"</string>
@@ -1052,6 +1053,7 @@
     <string name="l_65c821a596ce" formatted="false">"即時"</string>
     <string name="l_660cb8155d48" formatted="false">"需要登入"</string>
     <string name="l_66128dbfe04b" formatted="false">"使用「%s」"</string>
+    <string name="l_6639cc226080" formatted="false">"請先在「設定」&gt;「通知」中將這支手機與此設定檔配對。此設定檔完成配對前，Hermes 來電會保持關閉。"</string>
     <string name="l_66639f7d455d" formatted="false">"二進位"</string>
     <string name="l_66a9a17effe4" formatted="false">"無法載入你的群組聊天：%s"</string>
     <string name="l_66aabd91fc41" formatted="false">"新"</string>

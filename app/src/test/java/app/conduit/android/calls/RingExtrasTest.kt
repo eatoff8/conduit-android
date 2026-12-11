@@ -2,6 +2,8 @@ package app.conduit.android.calls
 
 import app.conduit.android.proto.HermesCallRequest
 import app.conduit.android.proto.HermesTestCallResult
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -97,6 +99,32 @@ class RingExtrasTest {
                 mapOf("app.conduit.android.call.session" to "stored-1")[it]
             }.isTest,
         )
+    }
+
+    @Test
+    fun `a Direct call alert builds the ring the relay path would ring`() {
+        // postDirectNotification's shape: the call object beside profile/session routing.
+        val content = Json.parseToJsonElement(
+            """{"profile":"conduit-chan","call":{"id":"watch_12345678","kind":"done","title":"Nightly build","session_ids":["sess-2"]}}""",
+        ).jsonObject
+        val routing = Json.parseToJsonElement(
+            """{"type":"call.requested","stored_session_id":"sess-2","profile":"conduit-chan"}""",
+        ).jsonObject
+        val ring = IncomingCalls.ringFor(content, routing, Json.parseToJsonElement("{}").jsonObject, showPreviews = true)!!
+        assertEquals("watch_12345678", ring.call.id)
+        assertEquals(HermesCallRequest.Kind.Done, ring.call.kind)
+        assertEquals("sess-2", ring.sessionId)
+        assertEquals("conduit-chan", ring.profile)
+    }
+
+    @Test
+    fun `the startup ring channel is the default-tone channel installs already have`() {
+        // Android locks a channel's id/settings after creation, and the eager
+        // startup ensure must create the channel existing installs ring on —
+        // not a new one. Per-tone channels stay distinct and lazy.
+        assertEquals("calls-default", IncomingCalls.ringChannelId(null))
+        assertEquals("calls-missed", IncomingCalls.MISSED_CHANNEL)
+        assertNotEquals(IncomingCalls.ringChannelId(null), IncomingCalls.ringChannelId("content://media/internal/audio/media/42"))
     }
 
     @Test

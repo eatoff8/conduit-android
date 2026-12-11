@@ -34,6 +34,8 @@ import app.conduit.android.push.PushStore
 import app.conduit.android.push.RelayClient
 import app.conduit.android.push.SeenStore
 import app.conduit.android.push.UnifiedPushConnector
+import app.conduit.android.calls.IncomingCalls
+import app.conduit.android.update.UpdateNotifier
 import app.conduit.android.ui.ConduitConnection
 import app.conduit.android.ui.ConnectionAdapter
 import kotlinx.coroutines.CoroutineScope
@@ -303,6 +305,13 @@ class ConduitApp : Application() {
         pushStore = EncryptedPushStore(this)
         pushSeen = FileSeenStore(File(filesDir, "e2e-seen.json"))
         pushNotifier = PushNotifier(this, pushStore, pushSeen)
+        // Every notification category exists from the first launch, not only
+        // once its first notification posts: Android Settings lists a channel
+        // only after creation, and a channel's settings lock at creation, so
+        // these run the same idempotent ensures the post paths run.
+        pushNotifier.ensureChannels()
+        IncomingCalls(this).ensureStartupChannels()
+        UpdateNotifier(this).ensureChannel()
         val pushDashboard = DashboardRequest { method, path, profile, query, body ->
             connection.dashboardPluginRequest(method, path, profile, query, body)
         }

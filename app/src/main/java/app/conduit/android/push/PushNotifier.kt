@@ -301,6 +301,22 @@ class PushNotifier(
             alert.decision?.let { put("decision", it) }
             alert.call?.let { put("call", it) }
         }
+        // A Direct call follows the relay path's plan (ring like a call, or the
+        // ordinary notification when ringing is off) instead of always posting
+        // the plain notification: the watcher already parses call alerts.
+        if (alert.type == "call.requested") {
+            val content = buildJsonObject {
+                alert.profile?.let { put("profile", it) }
+                alert.call?.let { put("call", it) }
+            }
+            val ring = app.conduit.android.calls.IncomingCalls.ringFor(
+                content,
+                routing,
+                JsonObject(emptyMap()),
+                detail == NotificationDetail.Previews,
+            )
+            if (ring != null && incomingCalls.handle(ring)) return
+        }
         deliver(
             type = alert.type,
             title = formatted.title.orEmpty(),
@@ -568,8 +584,12 @@ class PushNotifier(
         else -> CHANNEL_REPLIES
     }
 
-    /** Creates the two channels once; an existing one keeps the person's own settings. */
-    private fun ensureChannels() {
+    /**
+     * Creates the two channels once; an existing one keeps the person's own
+     * settings. Called at startup (so the categories exist in Android
+     * Settings before the first push posts) and again before every post.
+     */
+    fun ensureChannels() {
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         if (manager.getNotificationChannel(CHANNEL_APPROVALS) == null) {
             manager.createNotificationChannel(

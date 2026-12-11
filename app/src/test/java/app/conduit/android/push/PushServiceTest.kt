@@ -397,12 +397,13 @@ class PushServiceTest {
     }
 
     @Test
-    fun `enable and pair succeed via Direct Connection under AUTO with no relay URL and no Firebase`() = runBlocking {
+    fun `enable arms Direct Connection under AUTO with no relay URL and no Firebase`() = runBlocking {
         val store = InMemoryPushStore()
         val directStates = mutableListOf<Boolean>()
+        val dashboard = FakeDashboard()
         val push = service(
             store = store,
-            dashboard = FakeDashboard(),
+            dashboard = dashboard,
             tokens = FakeToken(available = false),
             onDirectStateChanged = { directStates += it },
         )
@@ -422,9 +423,14 @@ class PushServiceTest {
         assertEquals(NotificationDetail.Generic, push.detail.value)
         assertEquals(NotificationDetail.Generic, store.notificationDetail)
 
-        // Pairing in Direct mode succeeds immediately without requiring a relay URL.
-        push.pair("default")
+        // Pairing under Direct only arms app-local polling: it sends nothing
+        // to a relay and writes no host pairing (no /pair call) — the host's
+        // paired flag stays false, which Calls settings combines with the
+        // Direct-armed state instead of demanding a relay.
+        push.pair("conduit-chan")
         assertTrue(push.directEnabled.value)
+        assertEquals(0, server.requestCount)
+        assertTrue(dashboard.calls.none { it.path == pairPath })
 
         // Disabling turns Direct off cleanly.
         push.disable()

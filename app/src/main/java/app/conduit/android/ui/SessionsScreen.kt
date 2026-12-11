@@ -574,7 +574,14 @@ fun SessionsScreen(
                 }
                 openInfoPage == "calls" -> {
                     BackHandler { openInfoPage = null }
-                    CallsSettingsScreen(connection = connection, onBack = { openInfoPage = null })
+                    CallsSettingsScreen(
+                        connection = connection,
+                        onBack = { openInfoPage = null },
+                        profile = state.currentProfile,
+                        // Notifications renders above this page while it is open, so
+                        // its Back returns here and Calls re-reads the paired gate.
+                        onOpenNotifications = { if (pushClient != null) openNotifications = true },
+                    )
                 }
                 openInfoPage == "health" -> {
                     BackHandler { openInfoPage = null }

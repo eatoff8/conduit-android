@@ -329,6 +329,7 @@
     <string name="l_1edf4099ec98" formatted="false">"给这个聊天室的私人备注"</string>
     <string name="l_1eeff73a8afe" formatted="false">"这个控制台的登录方式来自较旧的 Hermes，Conduit 目前还无法用浏览器打开。请更新 Hermes 后再试一次。"</string>
     <string name="l_1efd10416af7_other" formatted="false">"%s 行未更改"</string>
+    <string name="l_1f056c25bd17" formatted="false">"前往通知设置"</string>
     <string name="l_1f1ce8bd27ba" formatted="false">"对话已继续。"</string>
     <string name="l_1f3a4677e26e" formatted="false">"只有“工作树”和“目录”任务可以设置工作区路径。Hermes 暂存任务会自行确定目录。"</string>
     <string name="l_1f402a6dd5a1" formatted="false">"在设为自动选择的群聊中，决定谁回答没有点名任何人的消息。Hermes 在这台 Hermes 的所有群聊中使用此配置文件的选择。"</string>
@@ -1052,6 +1053,7 @@
     <string name="l_65c821a596ce" formatted="false">"实时"</string>
     <string name="l_660cb8155d48" formatted="false">"需要登录"</string>
     <string name="l_66128dbfe04b" formatted="false">"使用“%s”"</string>
+    <string name="l_6639cc226080" formatted="false">"请先在“设置”&gt;“通知”中将这部手机与此配置文件配对。此配置文件完成配对前，Hermes 来电会保持关闭。"</string>
     <string name="l_66639f7d455d" formatted="false">"二进制"</string>
     <string name="l_66a9a17effe4" formatted="false">"无法加载你的群聊：%s"</string>
     <string name="l_66aabd91fc41" formatted="false">"新"</string>

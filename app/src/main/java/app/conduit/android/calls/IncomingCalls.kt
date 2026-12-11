@@ -303,6 +303,18 @@ class IncomingCalls(private val context: Context, private val prefs: HermesCallP
         alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, System.currentTimeMillis() + afterMillis, pending)
     }
 
+    /**
+     * Creates the default-tone ring and missed-call channels at startup, so
+     * they exist in Android Settings before the first call rings. Per-tone
+     * channels stay lazy-created at ring time via [ensureRingChannel]; an
+     * existing channel keeps the person's own settings (Android locks a
+     * channel's sound and importance after creation).
+     */
+    fun ensureStartupChannels() {
+        ensureRingChannel(null)
+        ensureMissedChannel()
+    }
+
     /** One ringing channel per tone: a channel's sound can't change once created. */
     private fun ensureRingChannel(tone: String?): String {
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager

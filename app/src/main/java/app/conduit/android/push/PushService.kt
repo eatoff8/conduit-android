@@ -432,9 +432,15 @@ class PushService(
     /**
      * Pairs [profile] with this phone and gives the pairing an encryption key.
      *
-     * When using Direct Connection (no relay registration, under `AUTO` or
-     * `DIRECT`), activates Direct Connection immediately without requiring a
-     * Push Relay URL.
+     * With a relay registration this claims a code the relay minted for this
+     * phone and hands it to the host, which saves it as the profile's
+     * `conduit-push.json` — the file the host's calls status reads as paired.
+     *
+     * Under Direct Connection (no relay registration, under `AUTO` or
+     * `DIRECT`) there is no code to claim and nothing is written host-side:
+     * pairing only arms Direct polling, which is app-local state (the
+     * watcher then polls the signed-in profile). Calls settings therefore
+     * treat Direct-armed as paired alongside the host's own paired flag.
      */
     override suspend fun pair(profile: String) {
         val registration = store.registration

@@ -339,6 +339,8 @@ OVERRIDES = {
     "Replies, failures and finished tasks from Hermes.": {"zh-Hant": "Hermes 的回覆、失敗與完成的任務。", "zh-Hans": "Hermes 的回复、失败与完成的任务。"},
     "Set the push relay's address first.": {"zh-Hant": "請先設定推播中繼器的位址。", "zh-Hans": "请先设置推送中继器的地址。"},
     "Turn on notifications on this device before pairing.": {"zh-Hant": "配對前，請先在此裝置開啟通知。", "zh-Hans": "配对前，请先在此设备开启通知。"},
+    "Pair this phone with this profile first, in Settings > Notifications. Calls stay off until this profile is paired.": {"zh-Hant": "請先在「設定」>「通知」中將這支手機與此設定檔配對。此設定檔完成配對前，Hermes 來電會保持關閉。", "zh-Hans": "请先在“设置”>“通知”中将这部手机与此配置文件配对。此配置文件完成配对前，Hermes 来电会保持关闭。"},
+    "Open Notifications settings": {"zh-Hant": "前往通知設定", "zh-Hans": "前往通知设置"},
     "Sign in to your dashboard before pairing.": {"zh-Hant": "配對前，請先登入你的主控台。", "zh-Hans": "配对前，请先登录你的控制台。"},
     "The plugin didn't say which pairing it made.": {"zh-Hant": "外掛沒有說明建立了哪一組配對。", "zh-Hans": "插件没有说明建立了哪一组配对。"},
     "The dashboard didn't take this phone's encryption key.": {"zh-Hant": "主控台沒有接受這支手機的加密金鑰。", "zh-Hans": "控制台没有接受这部手机的加密密钥。"},
