@@ -711,7 +711,13 @@ class PushService(
      * relay is told, since its old one no longer reaches this phone.
      */
     suspend fun tokenRefreshed(token: String) {
-        if (activeTransport() != ActivePushTransport.FCM) return
+        // Whatever the preferred transport, a retained relay registration stays
+        // worth keeping current: Direct arms app-local polling without
+        // disarming the FCM listener (ConduitMessagingService has no transport
+        // gate), so a token rotation while DIRECT is preferred would otherwise
+        // strand the registration on a stale token and relay calls would go
+        // nowhere. The UnifiedPush guard below still keeps a distributor
+        // endpoint registration from being overwritten by an FCM token.
         val registration = store.registration ?: return
         if (store.unifiedPushEndpoint != null && registration.deviceToken == store.unifiedPushEndpoint) return
         if (registration.deviceToken == token) return

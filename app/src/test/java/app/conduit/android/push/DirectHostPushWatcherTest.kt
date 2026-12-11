@@ -1,10 +1,13 @@
 package app.conduit.android.push
 
 import app.conduit.android.net.DashboardHttpException
+import app.conduit.android.proto.HermesCallSettings
+import app.conduit.android.proto.HermesCallsStatus
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -130,10 +133,12 @@ class DirectHostPushWatcherTest {
         assertEquals(6, firstCount)
         assertEquals(6, announced.size)
 
-        // Pulse feed is strictly root-scoped ("default"), while waiting uses active profile ("work").
+        // Waiting and rings are profile-scoped ("work" here), pulse feed is
+        // strictly root-scoped ("default").
         assertEquals(
             listOf(
                 DirectHostPushWatcher.WAITING_PATH to "work",
+                DirectHostPushWatcher.RINGS_PATH to "work",
                 DirectHostPushWatcher.PULSE_FEED_PATH to "default",
             ),
             requests,
@@ -275,5 +280,261 @@ class DirectHostPushWatcherTest {
         assertFalse(formattedPulse.title.orEmpty().contains("Secret"))
         assertEquals("Pulse has something for you.", formattedPulse.body)
         assertFalse(formattedPulse.body.orEmpty().contains("Sensitive"))
+    }
+
+    // --- Rings feed (Direct bot-profile calls) ---
+
+    private fun ringRow(
+        id: String,
+        kind: String?,
+        at: Double,
+        changed: Double = at,
+        state: String = "ringing",
+        title: String = "Nightly build",
+        reason: String = "Build finished",
+        sessions: List<String> = listOf("sess-9"),
+        name: String = "Cortana",
+        heading: String = "Cortana wants to talk",
+        body: String = "Build finished.",
+    ): String {
+        val kindJson = kind?.let { "\"kind\":\"$it\"," } ?: ""
+        val sessionsJson = sessions.joinToString(",") { "\"$it\"" }
+        return """{"id":"$id",$kindJson"title":"$title","reason":"$reason","session_ids":[$sessionsJson],""" +
+            """"name":"$name","heading":"$heading","body":"$body","at":$at,"changed":$changed,"state":"$state"}"""
+    }
+
+    /** A fake host rings feed: rows with `changed > after`, like `store.rings`. */
+    private class RingFeedFake(var rows: List<String>, var now: Double) {
+        val afters = mutableListOf<Double?>()
+        fun answer(query: List<Pair<String, String>>): JsonObject {
+            val after = query.firstOrNull { it.first == "after" }?.second?.toDoubleOrNull()
+            afters += after
+            val kept = rows.filter { row ->
+                if (after == null) return@filter true
+                val marker = "\"changed\":"
+                val at = row.indexOf(marker)
+                val changed = if (at < 0) 0.0 else row.drop(at + marker.length)
+                    .takeWhile { it.isDigit() || it == '.' || it == 'e' || it == 'E' || it == '+' || it == '-' }
+                    .toDoubleOrNull() ?: 0.0
+                changed > after
+            }
+            return Json.parseToJsonElement("""{"rings":[${kept.joinToString(",")}],"now":$now,"paired":false}""").jsonObject
+        }
+    }
+
+    @Test
+    fun `parseRingRows keeps valid ringing and settled rows and drops junk`() {
+        val page = DirectHostPushWatcher.parseRingRows(
+            json(
+                """
+                {"now": 1800000100.0, "paired": false, "rings": [
+                  ${ringRow("b2c3d4e5f6a7b8c9d0e1f2a3", "approval", 1800000005.0)},
+                  ${ringRow("a1b2c3d4e5f6a7b8c9d0e1f2", "done", 1800000000.0)},
+                  ${ringRow("c3d4e5f6a7b8c9d0e1f2a3b4", null, 1800000002.0, state = "answered")},
+                  {"kind":"done","at":1800000001.0,"state":"ringing"},
+                  {"id":"x","kind":"done","at":1800000001.0,"state":"ringing"},
+                  ${ringRow("d4e5f6a7b8c9d0e1f2a3b4c5", "bogus-kind", 1800000003.0)},
+                  ${ringRow("e5f6a7b8c9d0e1f2a3b4c5d6", "done", 1800000004.0, state = "maybe")},
+                  {"id":"f6a7b8c9d0e1f2a3b4c5d6e7","kind":"done","state":"ringing"},
+                  42,
+                  "junk"
+                ]}
+                """.trimIndent(),
+            ),
+        )
+
+        assertEquals(1800000100.0, page.nowSeconds)
+        // Oldest change first, whatever the host's order was.
+        assertEquals(
+            listOf("a1b2c3d4e5f6a7b8c9d0e1f2", "c3d4e5f6a7b8c9d0e1f2a3b4", "b2c3d4e5f6a7b8c9d0e1f2a3"),
+            page.rows.map { it.id },
+        )
+        val settled = page.rows[1]
+        assertEquals("answered", settled.state)
+        assertNull(settled.kindWire)
+
+        // The still-ringing row becomes the relay path's call object.
+        val alert = DirectHostPushWatcher.ringAlert(page.rows[0], "conduit-chan")
+        assertEquals("call.requested", alert.type)
+        assertEquals("conduit-chan", alert.profile)
+        assertEquals("sess-9", alert.sessionId)
+        assertEquals("Cortana", alert.profileName)
+        assertEquals(1800000000.0, alert.sentAtSeconds)
+        val call = alert.call ?: error("no call object")
+        assertEquals("a1b2c3d4e5f6a7b8c9d0e1f2", call["id"]!!.jsonPrimitive.content)
+        assertEquals("done", call["kind"]!!.jsonPrimitive.content)
+        assertEquals("Nightly build", call["title"]!!.jsonPrimitive.content)
+    }
+
+    @Test
+    fun `pollOnce rings bot-profile calls from the feed once and advances the cursor past handled rows`() = runBlocking {
+        val feed = RingFeedFake(
+            rows = listOf(
+                ringRow("a1b2c3d4e5f6a7b8c9d0e1f2", "done", 1800000000.0),
+                ringRow("b2c3d4e5f6a7b8c9d0e1f2a3", "approval", 1800000005.0, title = "", reason = "Approve deploy?"),
+            ),
+            now = 1800000100.0,
+        )
+        val dashboard = DashboardRequest { _, path, profile, query, _ ->
+            when (path) {
+                DirectHostPushWatcher.RINGS_PATH -> {
+                    assertEquals("conduit-chan", profile)
+                    feed.answer(query)
+                }
+                else -> json("""{"waiting":[],"questions":[],"replies":[],"cards":[]}""")
+            }
+        }
+        val announced = mutableListOf<DirectAlert>()
+        val watcher = DirectHostPushWatcher(
+            dashboard = dashboard,
+            activeProfile = { "conduit-chan" },
+            isSignedIn = { true },
+            memory = DirectPollMemory(InMemoryPushStore()),
+            onAlert = { announced += it },
+            callsStatus = { HermesCallsStatus(paired = false, settings = HermesCallSettings(enabled = true)) },
+        )
+
+        // First sweep has no cursor; both ringing rows dispatch as calls.
+        assertEquals(2, watcher.pollOnce())
+        assertEquals(listOf(null), feed.afters)
+        assertEquals(listOf("call.requested", "call.requested"), announced.map { it.type })
+        assertEquals(1800000000.0, announced[0].sentAtSeconds)
+        assertEquals("conduit-chan", announced[1].profile)
+
+        // Second sweep passes the newest handled row's changed time and the
+        // host answers nothing new: no re-ring.
+        assertEquals(0, watcher.pollOnce())
+        assertEquals(1800000005.0, feed.afters[1])
+
+        // The first call settles elsewhere: offered again as settled, claimed
+        // under the shared call-id key, never dispatched, cursor moves past it.
+        feed.rows = listOf(
+            ringRow("a1b2c3d4e5f6a7b8c9d0e1f2", "done", 1800000000.0, changed = 1800000030.0, state = "answered"),
+        )
+        assertEquals(0, watcher.pollOnce())
+        assertEquals(2, announced.size)
+        assertEquals(0, watcher.pollOnce())
+        assertEquals(1800000030.0, feed.afters.last())
+    }
+
+    @Test
+    fun `pollOnce does not poll rings while calls are disabled for the profile`() = runBlocking {
+        var enabled = false
+        var ringsCalls = 0
+        var waitingCalls = 0
+        val dashboard = DashboardRequest { _, path, _, query, _ ->
+            when (path) {
+                DirectHostPushWatcher.RINGS_PATH -> {
+                    ringsCalls += 1
+                    RingFeedFake(listOf(ringRow("a1b2c3d4e5f6a7b8c9d0e1f2", "done", 1800000000.0)), 1800000100.0).answer(query)
+                }
+                DirectHostPushWatcher.WAITING_PATH -> {
+                    waitingCalls += 1
+                    json("""{"waiting":[]}""")
+                }
+                else -> json("""{"cards":[]}""")
+            }
+        }
+        val watcher = DirectHostPushWatcher(
+            dashboard = dashboard,
+            activeProfile = { "conduit-chan" },
+            isSignedIn = { true },
+            memory = DirectPollMemory(),
+            onAlert = {},
+            callsStatus = { HermesCallsStatus(paired = false, settings = HermesCallSettings(enabled = enabled)) },
+        )
+
+        // Calls off (and host-unpaired, the bot shape): rings never polled,
+        // the rest of the sweep still runs.
+        assertEquals(0, watcher.pollOnce())
+        assertEquals(0, ringsCalls)
+        assertEquals(1, waitingCalls)
+
+        // Calls on for the same host-unpaired profile: rings poll and ring.
+        enabled = true
+        val announced = mutableListOf<DirectAlert>()
+        val watcher2 = DirectHostPushWatcher(
+            dashboard = dashboard,
+            activeProfile = { "conduit-chan" },
+            isSignedIn = { true },
+            memory = DirectPollMemory(),
+            onAlert = { announced += it },
+            callsStatus = { HermesCallsStatus(paired = false, settings = HermesCallSettings(enabled = true)) },
+        )
+        assertEquals(1, watcher2.pollOnce())
+        assertEquals(1, ringsCalls)
+        assertEquals(1, announced.size)
+    }
+
+    @Test
+    fun `rings 404 backs off quietly while the rest of the sweep keeps polling`() = runBlocking {
+        var nowMs = 1_000L
+        var ringsCalls = 0
+        val dashboard = DashboardRequest { _, path, _, _, _ ->
+            when (path) {
+                DirectHostPushWatcher.RINGS_PATH -> {
+                    ringsCalls += 1
+                    throw DashboardHttpException(404, "Not found")
+                }
+                else -> json("""{"waiting":[],"cards":[]}""")
+            }
+        }
+        val watcher = DirectHostPushWatcher(
+            dashboard = dashboard,
+            activeProfile = { "default" },
+            isSignedIn = { true },
+            memory = DirectPollMemory(),
+            onAlert = {},
+            unsupportedBackoffMs = 60_000L,
+            clock = { nowMs },
+        )
+
+        assertEquals(0, watcher.pollOnce())
+        assertEquals(1, ringsCalls)
+
+        nowMs += 10_000L
+        assertEquals(0, watcher.pollOnce())
+        assertEquals(1, ringsCalls)
+
+        nowMs += 60_000L
+        assertEquals(0, watcher.pollOnce())
+        assertEquals(2, ringsCalls)
+    }
+
+    @Test
+    fun `a failed ring dispatch leaves the cursor short of that row for the next sweep`() = runBlocking {
+        val feed = RingFeedFake(
+            rows = listOf(
+                ringRow("a1b2c3d4e5f6a7b8c9d0e1f2", "done", 1800000000.0),
+                ringRow("b2c3d4e5f6a7b8c9d0e1f2a3", "done", 1800000005.0),
+            ),
+            now = 1800000100.0,
+        )
+        var failSecond = true
+        val announced = mutableListOf<DirectAlert>()
+        val dashboard = DashboardRequest { _, path, _, query, _ ->
+            if (path == DirectHostPushWatcher.RINGS_PATH) feed.answer(query) else json("""{"waiting":[],"cards":[]}""")
+        }
+        val watcher = DirectHostPushWatcher(
+            dashboard = dashboard,
+            activeProfile = { "conduit-chan" },
+            isSignedIn = { true },
+            memory = DirectPollMemory(),
+            onAlert = { alert ->
+                if (failSecond && alert.id.contains("b2c3d4e5")) throw IOException("handler down")
+                announced += alert
+            },
+        )
+
+        // First sweep rings row 1, fails on row 2: cursor stops at row 1.
+        assertEquals(1, watcher.pollOnce())
+        assertEquals(1, announced.size)
+
+        // Next sweep re-offers row 2 (after=row1.changed) and rings it once.
+        failSecond = false
+        assertEquals(1, watcher.pollOnce())
+        assertEquals(1800000000.0, feed.afters[1])
+        assertEquals(2, announced.size)
+        assertTrue(announced[1].id.contains("b2c3d4e5"))
     }
 }

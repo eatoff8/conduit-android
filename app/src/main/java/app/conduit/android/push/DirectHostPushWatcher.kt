@@ -2,6 +2,7 @@ package app.conduit.android.push
 
 import app.conduit.android.data.tr
 import app.conduit.android.net.DashboardHttpException
+import app.conduit.android.proto.HermesCallsStatus
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -16,7 +17,11 @@ import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.doubleOrNull
+import kotlinx.serialization.json.put
 
 /**
  * One notification alert discovered directly from the authenticated Hermes
@@ -36,18 +41,53 @@ data class DirectAlert(
     val isPrivatePulse: Boolean = false,
     val decision: JsonObject? = null,
     val call: JsonObject? = null,
+    /** When the host placed the call (epoch seconds, the rings feed's `at`); null for relay/`/waiting` alerts. */
+    val sentAtSeconds: Double? = null,
+    /** The bot's own name for its profile (the rings feed's `name`); null when the alert carries none. */
+    val profileName: String? = null,
+)
+
+/** One row of the host's rings feed (`GET /calls/rings`): a call the host placed, or one settled since. */
+data class RingFeedRow(
+    val id: String,
+    val kindWire: String?,
+    val title: String?,
+    val reason: String?,
+    val sessionIds: List<String>,
+    val name: String?,
+    val heading: String?,
+    val body: String?,
+    val atSeconds: Double,
+    val changedSeconds: Double,
+    /** `ringing`, `answered`, `declined`, or `missed` (the host's ring states). */
+    val state: String,
+)
+
+/** One rings-feed answer: its rows (oldest change first) and the host's `now` (epoch seconds). */
+data class RingFeedPage(
+    val rows: List<RingFeedRow>,
+    val nowSeconds: Double?,
 )
 
 /**
  * Day-1 zero-config Direct Connection watcher.
  *
- * Polls `/api/plugins/conduit_push/waiting` (profile-scoped) and
+ * Polls `/api/plugins/conduit_push/waiting` (profile-scoped),
+ * `/api/plugins/conduit_push/calls/rings` (profile-scoped), and
  * `/api/plugins/conduit_push/pulse/feed` (root-scoped) over the existing
  * authenticated [DashboardRequest] pipeline, deduplicates items through
- * [DirectPollMemory] so the same approval, question, reply, or Pulse card
+ * [DirectPollMemory] so the same approval, question, reply, call, or Pulse card
  * never notifies twice, and dispatches alerts to [onAlert] ([PushNotifier]).
  *
- * Older hosts returning HTTP 404/405/501 on either endpoint are backed off
+ * The rings feed is how a Direct (relay-unpaired) profile hears a call at all:
+ * the host records a call there when a relay-unpaired profile has a computer
+ * asking for rings (polling this feed is that ask: `call_rings` notes the
+ * computer on every poll), and the call then rings through the same
+ * `call.requested` plan the relay path uses. Each sweep also reads the
+ * profile's call settings once (when [callsStatus] is wired) and only polls
+ * rings while calls are enabled for the profile.
+ *
+ * Older hosts returning HTTP 404/405/501 on any endpoint are backed off
  * quietly for [unsupportedBackoffMs] with zero spam; transient network errors
  * use exponential backoff capped at [maxBackoffMs].
  */
@@ -61,6 +101,12 @@ class DirectHostPushWatcher(
     private val maxBackoffMs: Long = MAX_BACKOFF_MS,
     private val unsupportedBackoffMs: Long = UNSUPPORTED_BACKOFF_MS,
     private val clock: () -> Long = System::currentTimeMillis,
+    /**
+     * The profile's call settings (`GET /calls`), read once per sweep to gate
+     * rings polling; null (unwired) means no gate. A null or failed answer
+     * fails closed for that sweep: this cycle's rings wait for the next one.
+     */
+    private val callsStatus: (suspend (String) -> HermesCallsStatus?)? = null,
 ) {
     private val pollMutex = Mutex()
     private val loopLock = Any()
@@ -76,6 +122,12 @@ class DirectHostPushWatcher(
 
     @Volatile
     private var pulseUnsupportedUntilMs: Long = 0L
+
+    @Volatile
+    private var ringsUnsupportedUntilMs: Long = 0L
+
+    /** Per-profile rings-feed cursor (epoch seconds); touched only under [pollMutex], like the polls it serves. */
+    private val ringCursors = mutableMapOf<String, Double>()
 
     val isRunning: Boolean
         get() = loopJob?.isActive == true
@@ -113,12 +165,13 @@ class DirectHostPushWatcher(
         consecutiveFailures = 0
         waitingUnsupportedUntilMs = 0L
         pulseUnsupportedUntilMs = 0L
+        ringsUnsupportedUntilMs = 0L
     }
 
     /**
-     * Runs one sweep of `/waiting` and `/pulse/feed`, returning the number of
-     * newly announced alerts. Safe to call from both foreground loops and
-     * [DirectPushJobService].
+     * Runs one sweep of `/waiting`, `/calls/rings`, and `/pulse/feed`, returning
+     * the number of newly announced alerts. Safe to call from both foreground
+     * loops and [DirectPushJobService].
      */
     suspend fun pollOnce(profileOverride: String? = null): Int = pollMutex.withLock {
         if (!isSignedIn()) return@withLock 0
@@ -136,6 +189,21 @@ class DirectHostPushWatcher(
                 }
                 PollOutcome.Unsupported -> {
                     waitingUnsupportedUntilMs = nowMs + unsupportedBackoffMs
+                }
+                PollOutcome.TransientError -> {
+                    anyTransientError = true
+                }
+            }
+        }
+
+        if (nowMs >= ringsUnsupportedUntilMs && ringsGateAllows(profile)) {
+            when (val result = pollRings(profile)) {
+                is PollOutcome.Ok -> {
+                    dispatched += result.dispatched
+                    anySuccess = true
+                }
+                PollOutcome.Unsupported -> {
+                    ringsUnsupportedUntilMs = nowMs + unsupportedBackoffMs
                 }
                 PollOutcome.TransientError -> {
                     anyTransientError = true
@@ -186,6 +254,89 @@ class DirectHostPushWatcher(
         return PollOutcome.Ok(count)
     }
 
+    /**
+     * Whether rings may be polled for [profile] this sweep: its call settings
+     * say calls are enabled. `HermesCallsStatus.availability()` is not the
+     * gate here: its `NotPaired` arm is the host's relay-pairing flag, false
+     * for every Direct bot profile by construction (#141's `canEnableCalls`
+     * already treats Direct-armed as paired, and this watcher only runs
+     * Direct-armed), and its `WhenAskedOff` arm does not cover alert-kind
+     * calls (approval/question/failed), which the host has already admitted
+     * under the profile's per-kind settings before recording a ring. So the
+     * gate is the one switch that stops every kind: `settings.enabled`.
+     * Unwired ([callsStatus] null) keeps the pre-rings behavior: no gate.
+     */
+    internal suspend fun ringsGateAllows(profile: String): Boolean {
+        val provider = callsStatus ?: return true
+        val status = try {
+            provider(profile)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            null
+        }
+        return status?.settings?.enabled == true
+    }
+
+    /**
+     * One `/calls/rings?after=` poll for [profile] (under [pollMutex], from
+     * [pollOnce]): dispatches each still-ringing row as a `call.requested`
+     * alert through [onAlert], and advances the profile's cursor only past
+     * rows handled this sweep (a dispatch that throws stops the sweep short
+     * of that row, so the next sweep offers it again). Settled rows are never
+     * dispatched; they claim the call's id so a late relay copy of a call
+     * settled elsewhere does not ring either.
+     */
+    internal suspend fun pollRings(profile: String): PollOutcome {
+        val query = ringCursors[profile]?.let { cursor -> listOf("after" to cursor.toString()) } ?: emptyList()
+        val response = try {
+            dashboard.request("GET", RINGS_PATH, profile, query, null)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: DashboardHttpException) {
+            return if (e.status in UNSUPPORTED_HTTP_STATUSES) PollOutcome.Unsupported else PollOutcome.TransientError
+        } catch (_: Throwable) {
+            return PollOutcome.TransientError
+        }
+
+        val page = parseRingRows(response)
+        var dispatched = 0
+        var handledChanged: Double? = null
+        var stoppedEarly = false
+        for (row in page.rows) {
+            if (row.state == "ringing") {
+                val alert = ringAlert(row, profile)
+                // Dispatch before claiming this sweep's own key: a throw leaves
+                // the row unclaimed and the cursor short of it, so the next
+                // sweep offers it again (PushNotifier's own call-id claim,
+                // taken while handling, stops that retry ringing twice).
+                try {
+                    if (!memory.hasSeen(alert.id)) {
+                        onAlert(alert)
+                        dispatched += 1
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Throwable) {
+                    stoppedEarly = true
+                    break
+                }
+                memory.claim(alert.id)
+            } else {
+                memory.claim(callRingClaimKey(row.id))
+            }
+            handledChanged = maxOf(handledChanged ?: row.changedSeconds, row.changedSeconds)
+        }
+        // Advance only past handled rows; a quiet page (no rows handled, nothing
+        // stopped early) takes the host's `now`, the cursor desktop keeps.
+        val settledCursor = handledChanged ?: if (stoppedEarly) null else page.nowSeconds
+        if (settledCursor != null) {
+            val previous = ringCursors[profile]
+            ringCursors[profile] = if (previous == null) settledCursor else maxOf(previous, settledCursor)
+        }
+        return PollOutcome.Ok(dispatched)
+    }
+
     internal suspend fun pollPulseFeed(): PollOutcome {
         val response = try {
             // Strictly root-scoped: "default" omits ?profile= in Connection.dashboardPluginRequest.
@@ -221,6 +372,7 @@ class DirectHostPushWatcher(
 
     companion object {
         const val WAITING_PATH = "/api/plugins/conduit_push/waiting"
+        const val RINGS_PATH = "/api/plugins/conduit_push/calls/rings"
         const val PULSE_FEED_PATH = "/api/plugins/conduit_push/pulse/feed"
         const val DEFAULT_PROFILE = "default"
         const val DEFAULT_POLL_INTERVAL_MS = 20_000L
@@ -228,6 +380,98 @@ class DirectHostPushWatcher(
         const val UNSUPPORTED_BACKOFF_MS = 10L * 60L * 1000L
         private const val MAX_BACKOFF_SHIFT = 4
         private val UNSUPPORTED_HTTP_STATUSES = setOf(404, 405, 501)
+        /** The host's ring kinds (`calls_store.RING_KINDS`); a row naming any other kind is junk to this build. */
+        private val RING_KINDS = setOf("done", "failed", "stopped", "approval", "question")
+        /** The host's ring states (`calls_store.RING_STATES`). */
+        private val RING_STATES = setOf("ringing", "answered", "declined", "missed")
+
+        /**
+         * The one dedupe key a call id rings under, on every path that can
+         * deliver the same call (relay push, `/waiting`, rings feed): the
+         * transports carry the same host call id, so whichever path claims it
+         * first is the one that rings, and the others stand down.
+         */
+        fun callRingClaimKey(callId: String): String = "callring:$callId"
+
+        /**
+         * Parses `GET /api/plugins/conduit_push/calls/rings` (`store.rings`):
+         * rows oldest change first, junk dropped (no usable id, an unknown
+         * kind or state, or no place time). A row with no kind at all is
+         * kept with a null kind, as the host keeps it (`HermesCallRequest`
+         * rings a call whose kind the push didn't say). Pure for JVM tests.
+         */
+        fun parseRingRows(response: JsonObject): RingFeedPage {
+            val nowSeconds = (response["now"] as? JsonPrimitive)?.doubleOrNull
+            val rows = mutableListOf<RingFeedRow>()
+            val rings = response["rings"] as? JsonArray ?: return RingFeedPage(emptyList(), nowSeconds)
+            rings.forEach { element ->
+                val row = element as? JsonObject ?: return@forEach
+                val id = row.str("id") ?: return@forEach
+                // The host's watch ids are 24 hex chars; HermesCallRequest
+                // holds the pattern the relay path rings by, mirrored here so
+                // a junk id never becomes a ring this path cannot show.
+                if (!CALL_ID_PATTERN.matches(id)) return@forEach
+                val kind = row.str("kind")
+                if (kind != null && kind !in RING_KINDS) return@forEach
+                val state = row.str("state") ?: return@forEach
+                if (state !in RING_STATES) return@forEach
+                val at = (row["at"] as? JsonPrimitive)?.doubleOrNull ?: return@forEach
+                if (!at.isFinite() || at < 0.0) return@forEach
+                val changed = ((row["changed"] as? JsonPrimitive)?.doubleOrNull ?: at)
+                    .takeIf { it.isFinite() && it >= at } ?: at
+                val sessions = (row["session_ids"] as? JsonArray).orEmpty()
+                    .mapNotNull { (it as? JsonPrimitive)?.contentOrNull?.trim() }
+                    .filter { it.isNotEmpty() }
+                rows += RingFeedRow(
+                    id = id,
+                    kindWire = kind,
+                    title = row.str("title"),
+                    reason = row.str("reason"),
+                    sessionIds = sessions.take(4),
+                    name = row.str("name"),
+                    heading = row.str("heading"),
+                    body = row.str("body"),
+                    atSeconds = at,
+                    changedSeconds = changed,
+                    state = state,
+                )
+            }
+            rows.sortWith(compareBy<RingFeedRow> { it.changedSeconds }.thenBy { it.atSeconds })
+            return RingFeedPage(rows, nowSeconds)
+        }
+
+        /**
+         * The `call.requested` alert one still-ringing feed row becomes: the
+         * relay push's `call` object rebuilt from the row (the same fields
+         * `IncomingCalls.ringFor` reads), carrying the row's `at` so the ring
+         * plan can still call a late row missed instead of ringing it.
+         */
+        fun ringAlert(row: RingFeedRow, profile: String): DirectAlert {
+            val call = buildJsonObject {
+                put("id", row.id)
+                row.kindWire?.let { put("kind", it) }
+                row.title?.let { put("title", it) }
+                put("session_ids", buildJsonArray { row.sessionIds.forEach { add(JsonPrimitive(it)) } })
+                row.reason?.let { put("reason", it) }
+            }
+            val firstSession = row.sessionIds.firstOrNull()
+            return DirectAlert(
+                id = "ring:$profile:${row.id}",
+                type = "call.requested",
+                profile = profile,
+                sessionId = firstSession,
+                durableSessionId = firstSession,
+                sessionTitle = row.title,
+                title = row.heading?.takeIf { it.isNotEmpty() },
+                body = row.body?.takeIf { it.isNotEmpty() } ?: row.reason,
+                collapseId = "direct-ring-$profile-${row.id}",
+                call = call,
+                sentAtSeconds = row.atSeconds,
+                profileName = row.name?.takeIf { it.isNotEmpty() },
+            )
+        }
+
+        private val CALL_ID_PATTERN = Regex("^[A-Za-z0-9_-]{8,64}$")
 
         /**
          * Parses pending approvals, questions, calls, and replies from

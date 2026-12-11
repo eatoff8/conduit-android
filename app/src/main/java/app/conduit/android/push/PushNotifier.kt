@@ -139,9 +139,30 @@ class PushNotifier(
     private val context: Context,
     private val store: PushStore,
     private val seen: SeenStore,
+    /**
+     * The Direct poller's dedupe memory, shared when wired (ConduitApp: one
+     * instance for watcher and notifier), so the call id whichever transport
+     * delivered first claims is the one that rings; the other stands down.
+     * Unwired, this notifier keeps its own instance over the same store.
+     */
+    sharedPollMemory: DirectPollMemory? = null,
 ) {
+    private val pollMemory: DirectPollMemory = sharedPollMemory ?: DirectPollMemory(store)
+
     /** Rings the phone for a verified call from Hermes (Settings > Calls from Hermes). */
     private val incomingCalls by lazy { app.conduit.android.calls.IncomingCalls(context) }
+
+    /**
+     * Claims [ring]'s call id for this phone: true the first time any transport
+     * (relay push, `/waiting`, rings feed) brings the call, false when another
+     * copy already did. A call whose id the push lost (`""`) is never deduped:
+     * two such calls are indistinguishable here, and dropping one is worse
+     * than showing both.
+     */
+    private fun claimCallRing(ring: app.conduit.android.calls.IncomingCalls.Ring): Boolean {
+        val callId = ring.call.id
+        return callId.isEmpty() || pollMemory.claim(DirectHostPushWatcher.callRingClaimKey(callId))
+    }
 
     /** One `data` push from FCM or UnifiedPush: `payload` is the APNs-shaped JSON, beside the relay's routing fields. */
     fun handle(payload: JsonObject, collapseId: String?) {
@@ -242,6 +263,9 @@ class PushNotifier(
                 // with ringing off it falls through to the usual "wants to talk" notification.
                 if (evaluation.type == "call.requested") {
                     val ring = app.conduit.android.calls.IncomingCalls.ringFor(content, routing, payload, preferences.showPreviews)
+                    // The same call can also arrive over Direct (rings feed, /waiting):
+                    // whichever copy claims the call id first rings, this one stands down.
+                    if (ring != null && !claimCallRing(ring)) return
                     if (ring != null && incomingCalls.handle(ring)) return
                 }
                 val decision = content["decision"] as? JsonObject
@@ -307,14 +331,23 @@ class PushNotifier(
         if (alert.type == "call.requested") {
             val content = buildJsonObject {
                 alert.profile?.let { put("profile", it) }
+                alert.profileName?.let { put("profile_name", it) }
                 alert.call?.let { put("call", it) }
             }
+            // A rings-feed alert carries when the host placed the call, so the
+            // plan can still call a late-discovered row missed instead of
+            // ringing it (the relay push carries the same as `conduit.sent_at`).
+            val payload = alert.sentAtSeconds?.let { sentAt ->
+                buildJsonObject { put("conduit", buildJsonObject { put("sent_at", sentAt) }) }
+            } ?: JsonObject(emptyMap())
             val ring = app.conduit.android.calls.IncomingCalls.ringFor(
                 content,
                 routing,
-                JsonObject(emptyMap()),
+                payload,
                 detail == NotificationDetail.Previews,
             )
+            // A relay copy of this call may have rung it already: stand down.
+            if (ring != null && !claimCallRing(ring)) return
             if (ring != null && incomingCalls.handle(ring)) return
         }
         deliver(
@@ -649,6 +682,7 @@ class PushNotifier(
                 alert.body?.let { put("body", it) }
                 alert.sessionTitle?.let { put("session_title", it) }
                 alert.profile?.let { put("profile", it) }
+                alert.profileName?.let { put("profile_name", it) }
                 if (alert.isPrivatePulse) put("private", true)
                 alert.call?.let { put("call", it) }
             }
