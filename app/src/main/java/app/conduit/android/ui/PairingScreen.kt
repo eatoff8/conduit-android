@@ -1,13 +1,21 @@
 package app.conduit.android.ui
 
-import app.conduit.android.data.tr
-import app.conduit.android.data.trf
 import android.Manifest
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -16,32 +24,38 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.CheckCircle
-import androidx.compose.material.icons.outlined.Info
-import androidx.compose.material.icons.outlined.Link
-import androidx.compose.material.icons.outlined.Notifications
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Hub
+import androidx.compose.material.icons.rounded.Key
+import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.LinkOff
+import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.RadioButtonChecked
+import androidx.compose.material.icons.rounded.RadioButtonUnchecked
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Security
+import androidx.compose.material.icons.rounded.Smartphone
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -49,33 +63,60 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import app.conduit.android.ConduitApp
+import app.conduit.android.data.PulseQuietReason
+import app.conduit.android.data.PulseRest
+import app.conduit.android.data.formattingLocale
+import app.conduit.android.data.tr
+import app.conduit.android.data.trf
+import app.conduit.android.push.ActivePushTransport
 import app.conduit.android.push.NotificationDetail
 import app.conduit.android.push.PairedDevice
+import app.conduit.android.push.PairedGatewayInfo
 import app.conduit.android.push.ProfilePairing
 import app.conduit.android.push.PushPairingClient
-import app.conduit.android.ui.theme.ConduitBackdrop
+import app.conduit.android.push.PushTransportPreference
+import app.conduit.android.push.UnifiedPushDistributor
+import app.conduit.android.ui.theme.AccentButtonStyle
+import app.conduit.android.ui.theme.ConduitAccentButton
+import app.conduit.android.ui.theme.ConduitCapsuleIconButton
 import app.conduit.android.ui.theme.ConduitColors
+import app.conduit.android.ui.theme.ConduitControlCapsule
+import app.conduit.android.ui.theme.ConduitHairlineDivider
+import app.conduit.android.ui.theme.ConduitSectionHeader
+import app.conduit.android.ui.theme.ConduitSettingsCard
+import app.conduit.android.ui.theme.ConfirmationDialog
+import app.conduit.android.ui.theme.SettingsBadgeRow
+import app.conduit.android.ui.theme.SettingsNoticeBanner
+import app.conduit.android.ui.theme.SettingsSegmentedBar
+import app.conduit.android.ui.theme.SettingsStatusPill
+import app.conduit.android.ui.theme.SettingsSubpageScaffold
+import app.conduit.android.ui.theme.SettingsToggleRow
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.buildJsonObject
+import java.text.DateFormat
+import java.util.Date
 
 /**
- * Settings > Notifications, ported from iOS `NotificationsSettingsDetail`
- * (AuxiliaryViews.swift:4436-4980): the notifications switch, "Connect a
- * Hermes profile", the devices notified, "Verify pairing", "How it works"
- * and the push relay URL.
+ * Settings > Notifications: Notifications settings UI built on `SettingsSubpageScaffold`
+ * with Pulse quiet-mode banner, master notifications toggle & active transport status,
+ * Send Test Notification, Push Transport selector (`Auto` / `Direct` / `UnifiedPush` / `FCM`),
+ * UnifiedPush distributor picker, Lock-Screen Privacy, End-to-End Encryption status & rotation,
+ * Paired Gateways management (Main / Remove), collapsible Advanced Push Relay section, and
+ * Android Notification Channels shortcut.
  */
 @Composable
 fun PairingScreen(
@@ -84,347 +125,1113 @@ fun PairingScreen(
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val context = LocalContext.current
+    val pulseQuietClient = remember(context.applicationContext) {
+        val app = context.applicationContext as? ConduitApp
+        app?.let { conduitApp ->
+            object : PulseQuietClient {
+                override suspend fun loadQuietState(): PulseQuietStatus {
+                    val api = conduitApp.conduitConnection.pulseApi() ?: return PulseQuietStatus()
+                    val page = api.feed(proposals = false, looks = false)
+                    return PulseQuietStatus(
+                        quietNow = page.quietNow,
+                        quietEndsAt = page.quietEndsAt,
+                    )
+                }
+
+                override suspend fun clearQuiet(): PulseQuietStatus {
+                    val api = conduitApp.conduitConnection.pulseApi() ?: return PulseQuietStatus()
+                    val updated = api.update(buildJsonObject { put("quiet_until", JsonNull) })
+                    return PulseQuietStatus(
+                        quietNow = updated.quietNow,
+                        quietEndsAt = updated.quietEndsAt,
+                    )
+                }
+            }
+        }
+    }
+
     val vm: PairingViewModel = viewModel(
         key = "pairing-$profile",
         factory = viewModelFactory {
-            initializer { PairingViewModel(pairing, profile) }
+            initializer { PairingViewModel(pairing, profile, pulseQuietClient) }
         },
     )
     val state by vm.state.collectAsStateWithLifecycle()
     BackHandler(onBack = onBack)
 
-    // POST_NOTIFICATIONS is asked for (API 33+) before notifications turn on.
-    val context = LocalContext.current
-    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) vm.enable() else vm.onPermissionDenied()
+    // POST_NOTIFICATIONS is asked for (API 33+) before notifications turn on or a test push posts.
+    var pendingPermissionAction by remember { mutableStateOf<NotificationPermissionAction?>(null) }
+    val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        val action = pendingPermissionAction
+        pendingPermissionAction = null
+        if (!granted) {
+            vm.onPermissionDenied()
+        } else {
+            when (action) {
+                NotificationPermissionAction.ENABLE, null -> vm.enable()
+                NotificationPermissionAction.TEST -> vm.sendTestNotification()
+            }
+        }
+    }
+    val needsNotificationPermission = {
+        Build.VERSION.SDK_INT >= 33 &&
+            context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
     }
     val onSwitch = { on: Boolean ->
         when {
             !on -> vm.disable()
-            Build.VERSION.SDK_INT >= 33 &&
-                context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED ->
-                permission.launch(Manifest.permission.POST_NOTIFICATIONS)
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && needsNotificationPermission() -> {
+                pendingPermissionAction = NotificationPermissionAction.ENABLE
+                permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
             else -> vm.enable()
         }
     }
+    val onSendTest = {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && needsNotificationPermission()) {
+            pendingPermissionAction = NotificationPermissionAction.TEST
+            permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            vm.sendTestNotification()
+        }
+    }
 
-    ConduitBackdrop {
-        Column(
-            modifier = modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .statusBarsPadding()
-                .navigationBarsPadding()
-                .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(24.dp),
+    var confirmRemoveGateway by remember { mutableStateOf<PairedGatewayInfo?>(null) }
+    var advancedExpanded by remember {
+        mutableStateOf(
+            state.transportPreference == PushTransportPreference.FCM ||
+                state.relayUrl.isNotBlank() ||
+                state.relayDraft.isNotBlank() ||
+                state.relayDraftInvalid,
+        )
+    }
+    LaunchedEffect(state.transportPreference, state.relayDraftInvalid) {
+        if (state.transportPreference == PushTransportPreference.FCM || state.relayDraftInvalid) {
+            advancedExpanded = true
+        }
+    }
+
+    val topSubtitle = when {
+        state.working -> tr("Updating…")
+        state.isRegistered -> state.activeTransport.title
+        else -> tr("Off")
+    }
+    val showUnifiedPushCard = state.transportPreference == PushTransportPreference.UNIFIED_PUSH ||
+        (state.transportPreference == PushTransportPreference.AUTO && state.distributors.isNotEmpty())
+    val gatewayCount = maxOf(state.pairedGateways.size, state.devices.size)
+
+    SettingsSubpageScaffold(
+        title = tr("Notifications"),
+        subtitle = topSubtitle,
+        onBack = onBack,
+        modifier = modifier,
+        actions = {
+            ConduitControlCapsule {
+                ConduitCapsuleIconButton(
+                    icon = Icons.Rounded.Refresh,
+                    contentDescription = tr("Refresh"),
+                    enabled = !state.readingStatus && !state.working,
+                    onClick = vm::refreshAll,
+                )
+            }
+        },
+    ) {
+        // 1. Pulse Quiet Mode Banner (when Pulse is currently quieted)
+        state.pulseQuietNow?.let { quietReason ->
+            item(key = "pairing-pulse-quiet") {
+                PulseQuietNoticeBanner(
+                    reason = quietReason,
+                    endsAt = state.pulseQuietEndsAt,
+                    resuming = state.resumingPulse,
+                    onResume = vm::resumePulse,
+                )
+            }
+        }
+        state.pulseError?.let { error ->
+            item(key = "pairing-pulse-error") {
+                SettingsNoticeBanner(message = error, isError = true)
+            }
+        }
+
+        // 2. Master Notifications Card + Active Transport Status + Send Test Notification
+        item(key = "pairing-this-phone") {
+            ConduitSectionHeader(title = tr("This phone"), horizontalPadding = 0.dp)
+            ConduitSettingsCard(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    SettingsToggleRow(
+                        title = tr("Notifications"),
+                        subtitle = when {
+                            state.working -> tr("Updating…")
+                            state.isRegistered -> trf("Enabled · %s", state.activeTransport.title)
+                            else -> tr("Off")
+                        },
+                        icon = Icons.Rounded.NotificationsActive,
+                        iconTint = if (state.isRegistered) ConduitColors.Success else ConduitColors.TextSecondary,
+                        checked = state.isRegistered,
+                        enabled = !state.working,
+                        onCheckedChange = onSwitch,
+                    )
+                    ConduitHairlineDivider(insetStart = 14.dp, insetEnd = 14.dp)
+                    ActiveTransportStatusBlock(
+                        state = state,
+                        onSendTest = onSendTest,
+                    )
+                }
+            }
+        }
+
+        // 3. Push Transport Selector (Auto / Direct / UnifiedPush / FCM)
+        item(key = "pairing-transport") {
+            ConduitSectionHeader(title = tr("Push transport"), horizontalPadding = 0.dp)
+            ConduitSettingsCard(modifier = Modifier.fillMaxWidth()) {
+                PushTransportSelectorCardContent(
+                    state = state,
+                    onSelect = vm::setTransportPreference,
+                )
+            }
+        }
+
+        // 4. UnifiedPush Distributors Card (when UnifiedPush selected or distributors installed under Auto)
+        if (showUnifiedPushCard) {
+            item(key = "pairing-unifiedpush") {
+                ConduitSectionHeader(
+                    title = tr("UnifiedPush distributors"),
+                    count = state.distributors.size.takeIf { it > 0 },
+                    horizontalPadding = 0.dp,
+                    trailing = {
+                        if (!state.selectedDistributor.isNullOrBlank()) {
+                            SettingsStatusPill(
+                                label = if (!state.unifiedPushEndpoint.isNullOrBlank()) {
+                                    tr("Connected")
+                                } else {
+                                    tr("Pending")
+                                },
+                                color = if (!state.unifiedPushEndpoint.isNullOrBlank()) {
+                                    ConduitColors.Success
+                                } else {
+                                    ConduitColors.Attention
+                                },
+                            )
+                        }
+                    },
+                )
+                ConduitSettingsCard(modifier = Modifier.fillMaxWidth()) {
+                    UnifiedPushDistributorsContent(
+                        state = state,
+                        onSelectDistributor = vm::selectUnifiedPushDistributor,
+                        onRefresh = vm::refreshDistributors,
+                    )
+                }
+            }
+        }
+
+        // 5. Lock-Screen Privacy (NotificationDetail)
+        item(key = "pairing-detail") {
+            ConduitSectionHeader(title = tr("Lock-screen privacy"), horizontalPadding = 0.dp)
+            ConduitSettingsCard(modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    SettingsSegmentedBar(
+                        options = NotificationDetail.entries,
+                        selectedOption = state.detail,
+                        labelOf = { it.title },
+                        onSelect = vm::setDetail,
+                    )
+                    Footnote(state.detail.caption)
+                }
+            }
+        }
+
+        // 6. End-to-End Encryption Card
+        item(key = "pairing-e2ee") {
+            ConduitSectionHeader(title = tr("End-to-end encryption"), horizontalPadding = 0.dp)
+            ConduitSettingsCard(modifier = Modifier.fillMaxWidth()) {
+                E2EEStatusContent(
+                    state = state,
+                    onRotateKeys = vm::rotateE2EKeys,
+                )
+            }
+        }
+
+        // 7. Paired Gateways Card
+        item(key = "pairing-gateways") {
+            ConduitSectionHeader(
+                title = tr("Paired gateways"),
+                count = gatewayCount.takeIf { it > 0 },
+                horizontalPadding = 0.dp,
+                trailing = {
+                    if (state.isRegistered) {
+                        ConduitAccentButton(
+                            label = if (state.pairing) tr("Pairing…") else tr("Pair"),
+                            icon = Icons.Rounded.Add,
+                            style = AccentButtonStyle.TONAL,
+                            enabled = !state.pairDisabled,
+                            onClick = vm::pair,
+                        )
+                    }
+                },
+            )
+            ConduitSettingsCard(modifier = Modifier.fillMaxWidth()) {
+                PairedGatewaysContent(
+                    state = state,
+                    profile = profile,
+                    onRetry = vm::loadStatus,
+                    onSetMain = vm::setMainGateway,
+                    onRequestRemove = { confirmRemoveGateway = it },
+                )
+            }
+        }
+
+        // 8. Advanced · Push Relay URL (Collapsible Section)
+        item(key = "pairing-advanced-relay") {
+            ConduitSectionHeader(
+                title = tr("Advanced · Push relay"),
+                collapsed = !advancedExpanded,
+                onToggleCollapse = { advancedExpanded = !advancedExpanded },
+                horizontalPadding = 0.dp,
+            )
+            AnimatedVisibility(
+                visible = advancedExpanded,
+                enter = expandVertically() + fadeIn(),
+                exit = shrinkVertically() + fadeOut(),
+            ) {
+                ConduitSettingsCard(modifier = Modifier.fillMaxWidth()) {
+                    AdvancedRelayContent(
+                        state = state,
+                        profile = profile,
+                        onRelayChange = vm::setRelayDraft,
+                        onRelaySave = vm::saveRelay,
+                        onPair = vm::pair,
+                        onDisable = vm::disable,
+                        onRequestRemoveThisDevice = { gw -> confirmRemoveGateway = gw },
+                    )
+                }
+            }
+        }
+
+        // 9. Android Notification Channels
+        item(key = "pairing-system-channels") {
+            ConduitSettingsCard(modifier = Modifier.fillMaxWidth()) {
+                SettingsBadgeRow(
+                    title = tr("Android Notification Channels"),
+                    subtitle = tr("Sound, vibration, and priority per alert category"),
+                    icon = Icons.Rounded.Tune,
+                    iconTint = ConduitColors.Accent,
+                    onClick = { openAppNotificationSettings(context) },
+                )
+            }
+        }
+    }
+
+    confirmRemoveGateway?.let { gw ->
+        ConfirmationDialog(
+            title = tr("Remove paired gateway"),
+            message = trf(
+                "Remove %s (%s) from %s push notifications? You can pair it again anytime.",
+                gw.deviceName ?: tr("this device"),
+                gw.gatewayId.take(12),
+                profile,
+            ),
+            confirmLabel = tr("Remove"),
+            isDestructive = true,
+            onConfirm = {
+                vm.removeGateway(gw)
+                confirmRemoveGateway = null
+            },
+            onDismiss = { confirmRemoveGateway = null },
+        )
+    }
+}
+
+private enum class NotificationPermissionAction { ENABLE, TEST }
+
+@Composable
+private fun PulseQuietNoticeBanner(
+    reason: PulseQuietReason,
+    endsAt: Long?,
+    resuming: Boolean,
+    onResume: () -> Unit,
+) {
+    val message = when {
+        reason == PulseQuietReason.DAY && endsAt != null ->
+            trf("Pulse is quiet today (scheduled weekday). %s.", PulseRest.backText(endsAt))
+        reason == PulseQuietReason.DAY ->
+            tr("Pulse is quiet today on your scheduled quiet weekday.")
+        endsAt != null ->
+            trf("Pulse notifications are quiet today. %s.", PulseRest.backText(endsAt))
+        else ->
+            tr("Pulse notifications are quiet today.")
+    }
+    SettingsNoticeBanner(
+        message = message,
+        trailing = if (reason == PulseQuietReason.UNTIL) {
+            {
+                ConduitAccentButton(
+                    label = if (resuming) tr("Resuming…") else tr("Resume"),
+                    style = AccentButtonStyle.TONAL,
+                    enabled = !resuming,
+                    onClick = onResume,
+                )
+            }
+        } else {
+            null
+        },
+    )
+}
+
+@Composable
+private fun ActiveTransportStatusBlock(
+    state: PairingUiState,
+    onSendTest: () -> Unit,
+) {
+    val transportReady = isTransportReady(state)
+    val pillColor = when {
+        state.isRegistered && transportReady -> ConduitColors.Success
+        !transportReady -> ConduitColors.Attention
+        else -> ConduitColors.Accent
+    }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onBack, modifier = Modifier.size(40.dp)) {
+            Text(
+                text = tr("Active transport"),
+                style = MaterialTheme.typography.bodyMedium,
+                color = ConduitColors.TextSecondary,
+            )
+            SettingsStatusPill(
+                label = state.activeTransport.title,
+                color = pillColor,
+            )
+        }
+        Text(
+            text = activeTransportReadinessNote(state),
+            style = MaterialTheme.typography.bodySmall,
+            color = ConduitColors.TextSecondary,
+        )
+        state.notificationsError?.let { message ->
+            SettingsNoticeBanner(message = message, isError = true)
+        }
+        ConduitAccentButton(
+            label = tr("Send Test Notification"),
+            icon = Icons.Rounded.NotificationsActive,
+            style = AccentButtonStyle.TONAL,
+            enabled = !state.working,
+            onClick = onSendTest,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        state.testNotificationFeedback?.let { feedback ->
+            SettingsNoticeBanner(
+                message = feedback.message,
+                isPositive = feedback.isPositive,
+                isError = feedback.isError,
+            )
+        }
+    }
+}
+
+private fun isTransportReady(state: PairingUiState): Boolean = when (state.activeTransport) {
+    ActivePushTransport.DIRECT -> true
+    ActivePushTransport.UNIFIED_PUSH -> !state.selectedDistributor.isNullOrBlank()
+    ActivePushTransport.FCM -> state.fcmAvailable && state.relayUrl.isNotBlank()
+}
+
+private fun activeTransportReadinessNote(state: PairingUiState): String = when (state.activeTransport) {
+    ActivePushTransport.DIRECT -> if (state.isRegistered) {
+        tr("Checking your Hermes host directly — no Push Relay URL or Firebase required.")
+    } else {
+        tr("Ready for Direct Connection with zero Push Relay setup. Turn on Notifications to start immediately.")
+    }
+    ActivePushTransport.UNIFIED_PUSH -> when {
+        !state.unifiedPushEndpoint.isNullOrBlank() ->
+            tr("UnifiedPush endpoint is registered and ready to deliver alerts.")
+        !state.selectedDistributor.isNullOrBlank() ->
+            tr("Waiting for your UnifiedPush distributor to assign an endpoint. Direct Connection covers alerts meanwhile.")
+        else ->
+            tr("Select a UnifiedPush distributor below (ntfy, NextPush, or Sunup) to receive self-hosted pushes.")
+    }
+    ActivePushTransport.FCM -> when {
+        !state.fcmAvailable ->
+            tr("Firebase Cloud Messaging is not configured in this build. Switch to Automatic, Direct Connection, or UnifiedPush.")
+        state.relayUrl.isBlank() ->
+            tr("Firebase is available. Enter a Push Relay URL under Advanced below to enable FCM.")
+        else ->
+            tr("Firebase Cloud Messaging and your push relay are ready.")
+    }
+}
+
+@Composable
+private fun PushTransportSelectorCardContent(
+    state: PairingUiState,
+    onSelect: (PushTransportPreference) -> Unit,
+) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        PushTransportPreference.entries.forEachIndexed { idx, choice ->
+            val isSelected = state.transportPreference == choice
+            val isActiveTransport = when (choice) {
+                PushTransportPreference.AUTO -> false
+                PushTransportPreference.DIRECT -> state.activeTransport == ActivePushTransport.DIRECT
+                PushTransportPreference.UNIFIED_PUSH -> state.activeTransport == ActivePushTransport.UNIFIED_PUSH
+                PushTransportPreference.FCM -> state.activeTransport == ActivePushTransport.FCM
+            }
+            val available = when (choice) {
+                PushTransportPreference.AUTO, PushTransportPreference.DIRECT -> true
+                PushTransportPreference.UNIFIED_PUSH -> state.distributors.isNotEmpty()
+                PushTransportPreference.FCM -> state.fcmAvailable
+            }
+            val needsRelay = choice == PushTransportPreference.FCM && state.fcmAvailable && state.relayUrl.isBlank()
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(enabled = !state.working) { onSelect(choice) }
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(
+                            text = choice.title,
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = ConduitColors.TextPrimary,
+                        )
+                        when {
+                            isActiveTransport && state.isRegistered ->
+                                SettingsStatusPill(label = tr("Active"), color = ConduitColors.Success)
+                            !available ->
+                                SettingsStatusPill(label = tr("Unavailable"), color = ConduitColors.TextTertiary)
+                            needsRelay ->
+                                SettingsStatusPill(label = tr("Needs relay"), color = ConduitColors.Attention)
+                            isActiveTransport ->
+                                SettingsStatusPill(label = tr("Ready"), color = ConduitColors.Accent)
+                        }
+                    }
+                    Text(
+                        text = choice.summary,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = ConduitColors.TextSecondary,
+                    )
+                }
+                if (isSelected) {
                     Icon(
-                        ConduitIcons.ChevronBack,
-                        contentDescription = tr("Back"),
-                        tint = ConduitColors.TextPrimary,
+                        imageVector = Icons.Rounded.Check,
+                        contentDescription = tr("Selected"),
+                        tint = ConduitColors.Accent,
                         modifier = Modifier.size(20.dp),
                     )
                 }
-                Spacer(Modifier.width(4.dp))
-                Text(
-                    text = tr("Notifications"),
-                    color = ConduitColors.TextPrimary,
-                    fontSize = 24.sp,
-                    lineHeight = 29.sp,
-                    fontWeight = FontWeight.Bold,
-                )
             }
+            if (idx < PushTransportPreference.entries.lastIndex) {
+                ConduitHairlineDivider(insetStart = 14.dp, insetEnd = 14.dp)
+            }
+        }
+    }
+}
 
-            PairingSection(
-                title = "This phone",
-                icon = Icons.Outlined.Notifications,
-                tint = ConduitColors.Aura,
+@Composable
+private fun UnifiedPushDistributorsContent(
+    state: PairingUiState,
+    onSelectDistributor: (String?) -> Unit,
+    onRefresh: () -> Unit,
+) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        if (state.distributors.isEmpty()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = tr("Notifications"),
-                            color = ConduitColors.TextPrimary,
-                            fontSize = 15.sp,
-                            lineHeight = 19.sp,
-                        )
-                        Text(
-                            text = when {
-                                state.working -> tr("Updating")
-                                state.isRegistered -> tr("Enabled")
-                                else -> tr("Off")
-                            },
-                            color = if (state.isRegistered) ConduitColors.Success else ConduitColors.TextSecondary,
-                            fontSize = 12.sp,
-                            lineHeight = 15.sp,
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .background(ConduitColors.Accent.copy(alpha = 0.14f)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Hub,
+                            contentDescription = null,
+                            tint = ConduitColors.Accent,
+                            modifier = Modifier.size(18.dp),
                         )
                     }
-                    Switch(
-                        checked = state.isRegistered,
-                        onCheckedChange = onSwitch,
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = tr("No UnifiedPush distributor installed"),
+                            style = MaterialTheme.typography.titleSmall,
+                            color = ConduitColors.TextPrimary,
+                        )
+                        Text(
+                            text = tr("Install a UnifiedPush app such as ntfy, NextPush, or Sunup to receive self-hosted pushes without Google Play Services, then tap Refresh."),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = ConduitColors.TextSecondary,
+                        )
+                    }
+                }
+                ConduitAccentButton(
+                    label = tr("Refresh distributors"),
+                    icon = Icons.Rounded.Refresh,
+                    style = AccentButtonStyle.TONAL,
+                    enabled = !state.working,
+                    onClick = onRefresh,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        } else {
+            state.distributors.forEachIndexed { idx, distributor ->
+                UnifiedPushDistributorRow(
+                    distributor = distributor,
+                    selected = state.selectedDistributor == distributor.packageName,
+                    hasEndpoint = state.selectedDistributor == distributor.packageName &&
+                        !state.unifiedPushEndpoint.isNullOrBlank(),
+                    enabled = !state.working,
+                    onClick = { onSelectDistributor(distributor.packageName) },
+                )
+                if (idx < state.distributors.lastIndex) {
+                    ConduitHairlineDivider(insetStart = 14.dp, insetEnd = 14.dp)
+                }
+            }
+            if (!state.selectedDistributor.isNullOrBlank()) {
+                ConduitHairlineDivider(insetStart = 14.dp, insetEnd = 14.dp)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = if (!state.unifiedPushEndpoint.isNullOrBlank()) {
+                            tr("Endpoint active")
+                        } else {
+                            tr("Waiting for distributor endpoint…")
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = ConduitColors.TextSecondary,
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(
                         enabled = !state.working,
-                    )
-                }
-                state.notificationsError?.let { message ->
-                    NoteLine(text = message, icon = ConduitIcons.WarningTriangle, tint = ConduitColors.Attention)
-                }
-            }
-
-            if (state.isRegistered) {
-                PairingSection(
-                    title = tr("Show in notifications"),
-                    icon = Icons.Outlined.Notifications,
-                    tint = ConduitColors.Aura,
-                ) {
-                    DetailPicker(selected = state.detail, onSelect = vm::setDetail)
-                }
-
-                PairingSection(
-                    title = tr("Connect a Hermes profile"),
-                    icon = Icons.Outlined.Link,
-                    tint = ConduitColors.Aura,
-                ) {
-                    ConnectProfile(state = state, profile = profile, onPair = vm::pair, onRetry = vm::loadStatus)
-                }
-
-                PairingSection(
-                    title = tr("Verify pairing"),
-                    icon = Icons.Outlined.CheckCircle,
-                    tint = ConduitColors.Accent,
-                ) {
-                    Text(
-                        text = "After pairing, run these on the same Hermes profile. First confirm the local relay credential, then send a test. You should receive the test notification on this phone within a few seconds.",
-                        color = ConduitColors.TextSecondary,
-                        fontSize = 13.sp,
-                        lineHeight = 17.sp,
-                    )
-                    SetupCommand(step = 4, title = tr("Check pairing status"), command = "hermes conduit-push status")
-                    SetupCommand(step = 5, title = tr("Send a test notification"), command = "hermes conduit-push test")
-                }
-
-                PairingSection(
-                    title = tr("How it works"),
-                    icon = Icons.Outlined.Info,
-                    tint = ConduitColors.Aura,
-                ) {
-                    Text(
-                        text = tr("The notifier receives a revocable credential for this phone. Your gateway never needs the phone’s push token, and you can turn notifications off here at any time."),
-                        color = ConduitColors.TextSecondary,
-                        fontSize = 13.sp,
-                        lineHeight = 17.sp,
-                    )
+                        onClick = { onSelectDistributor(null) },
+                    ) {
+                        Text(
+                            text = tr("Disconnect"),
+                            color = ConduitColors.Destructive,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
                 }
             }
-
-            // Always shown (iOS #255): the relay has no default, and notifications
-            // can't turn on without one.
-            PairingSection(
-                title = tr("Push relay"),
-                icon = Icons.Outlined.Link,
-                tint = ConduitColors.Aura,
-            ) {
-                RelayField(
-                    state = state,
-                    onChange = vm::setRelayDraft,
-                    onSave = vm::saveRelay,
-                )
+        }
+        state.distributorError?.let { error ->
+            Box(modifier = Modifier.padding(start = 14.dp, end = 14.dp, bottom = 12.dp)) {
+                SettingsNoticeBanner(message = error, isError = true)
             }
         }
     }
 }
 
-/**
- * A Settings card: a small glyph and its title over a rounded glass panel,
- * as [ProfileSettingsScreen] and the Settings home draw their sections.
- */
 @Composable
-private fun PairingSection(
-    title: String,
-    icon: ImageVector,
-    tint: Color,
-    content: @Composable () -> Unit,
+private fun UnifiedPushDistributorRow(
+    distributor: UnifiedPushDistributor,
+    selected: Boolean,
+    hasEndpoint: Boolean,
+    enabled: Boolean,
+    onClick: () -> Unit,
 ) {
-    Column {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.padding(horizontal = 16.dp),
-        ) {
-            Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(12.dp))
-            Spacer(Modifier.width(6.dp))
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Icon(
+            imageVector = if (selected) Icons.Rounded.RadioButtonChecked else Icons.Rounded.RadioButtonUnchecked,
+            contentDescription = null,
+            tint = if (selected) ConduitColors.Accent else ConduitColors.TextTertiary,
+            modifier = Modifier.size(20.dp),
+        )
+        Column(modifier = Modifier.weight(1f)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(
+                    text = distributor.label,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = ConduitColors.TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (selected) {
+                    SettingsStatusPill(
+                        label = if (hasEndpoint) tr("Connected") else tr("Pending"),
+                        color = if (hasEndpoint) ConduitColors.Success else ConduitColors.Attention,
+                    )
+                }
+            }
             Text(
-                text = tr(title),
+                text = distributor.packageName,
+                style = MaterialTheme.typography.bodySmall,
                 color = ConduitColors.TextSecondary,
-                fontSize = 13.sp,
-                lineHeight = 16.sp,
-                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
         }
-        Spacer(Modifier.height(8.dp))
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(ConduitColors.overlay(0.05f), RoundedCornerShape(20.dp))
-                .border(0.5.dp, ConduitColors.overlay(0.07f), RoundedCornerShape(20.dp))
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            content()
+        if (selected) {
+            Icon(
+                imageVector = Icons.Rounded.Check,
+                contentDescription = tr("Selected"),
+                tint = ConduitColors.Accent,
+                modifier = Modifier.size(20.dp),
+            )
         }
     }
 }
 
-/** iOS `notificationDetailPicker`: the three levels and what the chosen one shows. */
 @Composable
-private fun DetailPicker(selected: NotificationDetail, onSelect: (NotificationDetail) -> Unit) {
-    NotificationDetail.entries.forEach { detail ->
+private fun E2EEStatusContent(
+    state: PairingUiState,
+    onRotateKeys: () -> Unit,
+) {
+    val e2e = state.e2eStatus
+    val rotating = state.rotatingKeys || e2e.isRotating
+    val canRotate = !rotating && !state.working && (
+        e2e.hasKeys ||
+            state.pairingStatus == ProfilePairing.ThisDevice ||
+            state.pairedGateways.any { it.isThisDevice }
+        )
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
         Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 40.dp)
-                .clip(RoundedCornerShape(10.dp))
-                .clickable { onSelect(detail) },
         ) {
-            Text(
-                text = tr(detail.title),
-                color = ConduitColors.TextPrimary,
-                fontSize = 15.sp,
-                modifier = Modifier.weight(1f),
-            )
-            if (detail == selected) {
-                Icon(
-                    ConduitIcons.Checkmark,
-                    contentDescription = tr("Selected"),
-                    tint = ConduitColors.Accent,
-                    modifier = Modifier.size(16.dp),
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(32.dp)
+                        .clip(CircleShape)
+                        .background(
+                            (if (e2e.hasKeys) ConduitColors.Success else ConduitColors.Accent).copy(alpha = 0.14f),
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Security,
+                        contentDescription = null,
+                        tint = if (e2e.hasKeys) ConduitColors.Success else ConduitColors.Accent,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+                Text(
+                    text = "conduit-e2e/1",
+                    style = MaterialTheme.typography.titleSmall.copy(fontFamily = FontFamily.Monospace),
+                    color = ConduitColors.TextPrimary,
                 )
             }
+            SettingsStatusPill(
+                label = when {
+                    e2e.hasKeys -> trf("Sealed · %d active", e2e.activeKeyCount)
+                    state.activeTransport == ActivePushTransport.DIRECT -> tr("Direct TLS")
+                    else -> tr("Not provisioned")
+                },
+                color = when {
+                    e2e.hasKeys -> ConduitColors.Success
+                    state.activeTransport == ActivePushTransport.DIRECT -> ConduitColors.Accent
+                    else -> ConduitColors.Attention
+                },
+            )
+        }
+
+        if (e2e.hasKeys) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                e2e.currentKid?.takeIf { it.isNotBlank() }?.let { kid ->
+                    Text(
+                        text = trf("Key ID: %s", kid.take(12)),
+                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                        color = ConduitColors.TextSecondary,
+                    )
+                }
+                val timestampText = e2e.lastRotatedAtMs?.let { ms ->
+                    trf("Last rotated: %s", formatTimestamp(ms))
+                } ?: e2e.currentKeyCreatedAtMs?.let { ms ->
+                    trf("Provisioned: %s", formatTimestamp(ms))
+                }
+                if (timestampText != null) {
+                    Text(
+                        text = timestampText,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = ConduitColors.TextSecondary,
+                    )
+                }
+            }
+        } else {
+            Footnote(
+                if (state.activeTransport == ActivePushTransport.DIRECT) {
+                    tr("Direct Connection fetches alerts over your encrypted dashboard session. Relay E2EE keys are provisioned automatically if you pair with a push relay.")
+                } else {
+                    tr("Sealed push encryption keys are provisioned automatically when you pair this phone with your Hermes profile.")
+                },
+            )
+        }
+
+        ConduitAccentButton(
+            label = if (rotating) tr("Rotating Keys…") else tr("Rotate Keys Now"),
+            icon = Icons.Rounded.Key,
+            style = AccentButtonStyle.TONAL,
+            enabled = canRotate,
+            onClick = onRotateKeys,
+            modifier = Modifier.fillMaxWidth(),
+        )
+
+        state.e2eFeedback?.let { feedback ->
+            SettingsNoticeBanner(
+                message = feedback.message,
+                isPositive = feedback.isPositive,
+                isError = feedback.isError,
+            )
         }
     }
-    Text(text = tr(selected.caption), color = ConduitColors.TextSecondary, fontSize = 13.sp, lineHeight = 17.sp)
 }
 
-/** iOS `oneTapPairing`: the Pair button, what it did, and the devices notified. */
 @Composable
-private fun ConnectProfile(
+private fun PairedGatewaysContent(
     state: PairingUiState,
     profile: String,
-    onPair: () -> Unit,
     onRetry: () -> Unit,
+    onSetMain: (PairedGatewayInfo) -> Unit,
+    onRequestRemove: (PairedGatewayInfo) -> Unit,
 ) {
-    GlassButton(
-        text = if (state.pairing) tr("Pairing…") else "Pair $profile with this phone",
-        icon = ConduitIcons.Link,
-        enabled = !state.pairDisabled,
-        onClick = onPair,
-    )
-    if (state.pairingStatus == ProfilePairing.OtherDevice) {
-        Text(
-            text = "Another phone is paired. Pairing here moves its notifications to this one.",
-            color = ConduitColors.TextSecondary,
-            fontSize = 13.sp,
-            lineHeight = 17.sp,
-        )
-    }
-    if (state.outcomeShownFor(profile)) {
-        val error = state.pairingError
-        if (error != null) {
-            NoteLine(text = error, icon = ConduitIcons.WarningTriangle, tint = ConduitColors.Attention)
-        } else {
-            NoteLine(
-                text = "Paired. Notifications and calls from $profile now come to this phone.",
-                icon = ConduitIcons.CheckCircle,
-                tint = ConduitColors.Success,
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        if (state.pairingStatus == ProfilePairing.OtherDevice) {
+            SettingsNoticeBanner(
+                message = tr("Another phone is paired. Pairing here moves its notifications to this one."),
             )
         }
-    }
-    DevicesNotified(state = state, onRetry = onRetry)
-}
-
-/** The devices a profile's notifications go to, from `status().devices`; read-only. */
-@Composable
-private fun DevicesNotified(state: PairingUiState, onRetry: () -> Unit) {
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        state.statusError?.let { message ->
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    ConduitIcons.WarningTriangle,
-                    contentDescription = null,
-                    tint = ConduitColors.TextSecondary,
-                    modifier = Modifier.size(13.dp),
-                )
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    text = tr(message),
-                    color = ConduitColors.TextSecondary,
-                    fontSize = 13.sp,
-                    lineHeight = 17.sp,
-                    modifier = Modifier.weight(1f),
-                )
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    text = tr("Try Again"),
-                    color = ConduitColors.Accent,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable(enabled = !state.readingStatus) { onRetry() }
-                        .padding(horizontal = 8.dp, vertical = 4.dp),
+        if (state.outcomeShownFor(profile)) {
+            val error = state.pairingError
+            if (error != null) {
+                SettingsNoticeBanner(message = error, isError = true)
+            } else {
+                SettingsNoticeBanner(
+                    message = trf("Paired. Notifications and calls from %s now come to this phone.", profile),
+                    isPositive = true,
                 )
             }
         }
-        if (state.devices.isNotEmpty()) {
-            Text(
-                text = tr("Devices notified"),
-                color = ConduitColors.TextSecondary,
-                fontSize = 13.sp,
-                lineHeight = 16.sp,
-                fontWeight = FontWeight.SemiBold,
+        state.statusError?.let { message ->
+            SettingsNoticeBanner(
+                message = tr(message),
+                isError = true,
+                trailing = {
+                    TextButton(enabled = !state.readingStatus, onClick = onRetry) {
+                        Text(tr("Try Again"), color = ConduitColors.Accent, fontWeight = FontWeight.SemiBold)
+                    }
+                },
             )
-            state.devices.forEach { device -> PairedDeviceRow(device) }
+        }
+        state.gatewayFeedback?.let { feedback ->
+            SettingsNoticeBanner(
+                message = feedback.message,
+                isPositive = feedback.isPositive,
+                isError = feedback.isError,
+            )
+        }
+
+        when {
+            state.pairedGateways.isNotEmpty() -> {
+                state.pairedGateways.forEachIndexed { idx, gateway ->
+                    if (idx > 0) ConduitHairlineDivider(insetStart = 0.dp, insetEnd = 0.dp)
+                    PairedGatewayRow(
+                        gateway = gateway,
+                        busy = state.gatewayActionId != null || state.working,
+                        isActing = state.gatewayActionId == gateway.gatewayId,
+                        onSetMain = { onSetMain(gateway) },
+                        onRequestRemove = { onRequestRemove(gateway) },
+                    )
+                }
+            }
+            state.devices.isNotEmpty() -> {
+                state.devices.forEachIndexed { idx, device ->
+                    if (idx > 0) ConduitHairlineDivider(insetStart = 0.dp, insetEnd = 0.dp)
+                    PairedDeviceRow(device)
+                }
+            }
+            else -> {
+                Footnote(
+                    if (state.activeTransport == ActivePushTransport.DIRECT && state.isRegistered) {
+                        tr("Direct Connection is active — no relay gateway pairing is required. Expand Advanced below if you want to pair with a push relay.")
+                    } else {
+                        tr("No paired gateways yet. Pair your active profile to receive encrypted push alerts and incoming calls.")
+                    },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PairedGatewayRow(
+    gateway: PairedGatewayInfo,
+    busy: Boolean,
+    isActing: Boolean,
+    onSetMain: () -> Unit,
+    onRequestRemove: () -> Unit,
+) {
+    val tint = if (gateway.isMain) ConduitColors.Accent else ConduitColors.TextSecondary
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(CircleShape)
+                    .background(tint.copy(alpha = 0.14f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = if (gateway.isMain) Icons.Rounded.Smartphone else Icons.Rounded.NotificationsActive,
+                    contentDescription = null,
+                    tint = tint,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        text = gateway.deviceName?.takeIf { it.isNotBlank() } ?: tr("Unnamed device"),
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium,
+                        color = ConduitColors.TextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (gateway.isMain) {
+                        SettingsStatusPill(label = tr("MAIN"), color = ConduitColors.Accent)
+                    }
+                    if (gateway.isThisDevice) {
+                        SettingsStatusPill(label = tr("This phone"), color = ConduitColors.Success)
+                    }
+                }
+                Text(
+                    text = gateway.gatewayId.take(16),
+                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                    color = ConduitColors.TextSecondary,
+                )
+                if (gateway.isMain) {
+                    Text(
+                        text = tr("Incoming calls ring here"),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = ConduitColors.TextSecondary,
+                    )
+                }
+                if (gateway.relayRejected) {
+                    Text(
+                        text = tr("The relay no longer knows this device. Pair it again."),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = ConduitColors.Attention,
+                    )
+                }
+            }
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            if (!gateway.isMain) {
+                ConduitAccentButton(
+                    label = if (isActing) tr("Updating…") else tr("Set as Main"),
+                    icon = Icons.Rounded.Star,
+                    style = AccentButtonStyle.TONAL,
+                    enabled = !busy,
+                    onClick = onSetMain,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            ConduitAccentButton(
+                label = tr("Remove"),
+                icon = Icons.Rounded.Delete,
+                style = AccentButtonStyle.DESTRUCTIVE,
+                enabled = !busy,
+                onClick = onRequestRemove,
+                modifier = if (gateway.isMain) Modifier.fillMaxWidth() else Modifier.weight(1f),
+            )
         }
     }
 }
 
 @Composable
 private fun PairedDeviceRow(device: PairedDevice) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Box(modifier = Modifier.width(22.dp)) {
+    val tint = if (device.isMain) ConduitColors.Accent else ConduitColors.TextSecondary
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(32.dp)
+                .clip(CircleShape)
+                .background(tint.copy(alpha = 0.14f)),
+            contentAlignment = Alignment.Center,
+        ) {
             Icon(
-                if (device.isMain) ConduitIcons.Phone else Icons.Outlined.Notifications,
+                imageVector = if (device.isMain) Icons.Rounded.Smartphone else Icons.Rounded.NotificationsActive,
                 contentDescription = null,
-                tint = ConduitColors.TextSecondary,
-                modifier = Modifier.size(14.dp),
+                tint = tint,
+                modifier = Modifier.size(16.dp),
             )
         }
-        Spacer(Modifier.width(10.dp))
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(
-                text = device.name ?: "Unnamed device",
-                color = ConduitColors.TextPrimary,
-                fontSize = 15.sp,
-                lineHeight = 18.sp,
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(
+                    text = device.name ?: tr("Unnamed device"),
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium,
+                    color = ConduitColors.TextPrimary,
+                )
+                if (device.isMain) {
+                    SettingsStatusPill(label = tr("MAIN"), color = ConduitColors.Accent)
+                }
+            }
             if (device.isMain) {
-                Text(text = tr("Calls ring here"), color = ConduitColors.TextSecondary, fontSize = 12.sp, lineHeight = 15.sp)
+                Text(
+                    text = tr("Incoming calls ring here"),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = ConduitColors.TextSecondary,
+                )
             }
             if (device.relayRejected) {
-                // The relay refused its last push: it gets nothing until paired again.
                 Text(
                     text = tr("The relay no longer knows this device. Pair it again."),
+                    style = MaterialTheme.typography.bodySmall,
                     color = ConduitColors.Attention,
-                    fontSize = 12.sp,
-                    lineHeight = 15.sp,
                 )
             }
         }
     }
 }
 
-/** iOS's Push relay card: a draft URL, saved on Done or Save relay. */
+@Composable
+private fun AdvancedRelayContent(
+    state: PairingUiState,
+    profile: String,
+    onRelayChange: (String) -> Unit,
+    onRelaySave: () -> Unit,
+    onPair: () -> Unit,
+    onDisable: () -> Unit,
+    onRequestRemoveThisDevice: (PairedGatewayInfo) -> Unit,
+) {
+    val thisDeviceGateway = state.pairedGateways.firstOrNull { it.isThisDevice }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        RelayField(
+            state = state,
+            onChange = onRelayChange,
+            onSave = onRelaySave,
+        )
+        ConduitHairlineDivider(insetStart = 0.dp, insetEnd = 0.dp)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            ConduitAccentButton(
+                label = if (state.pairing) tr("Pairing…") else trf("Pair %s", profile),
+                icon = Icons.Rounded.Link,
+                style = AccentButtonStyle.PRIMARY,
+                enabled = !state.pairDisabled,
+                onClick = onPair,
+                modifier = Modifier.weight(1f),
+            )
+            if (thisDeviceGateway != null) {
+                ConduitAccentButton(
+                    label = tr("Unpair"),
+                    icon = Icons.Rounded.LinkOff,
+                    style = AccentButtonStyle.DESTRUCTIVE,
+                    enabled = !state.working && state.gatewayActionId == null,
+                    onClick = { onRequestRemoveThisDevice(thisDeviceGateway) },
+                    modifier = Modifier.weight(1f),
+                )
+            } else if (state.isRegistered) {
+                ConduitAccentButton(
+                    label = tr("Turn off"),
+                    icon = Icons.Rounded.LinkOff,
+                    style = AccentButtonStyle.DESTRUCTIVE,
+                    enabled = !state.working,
+                    onClick = onDisable,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
+        if (state.relayUrl.isNotBlank() && state.isRegistered) {
+            ConduitHairlineDivider(insetStart = 0.dp, insetEnd = 0.dp)
+            Footnote(tr("After pairing with a push relay, run these on your Hermes host to verify delivery:"))
+            SetupCommand(step = 1, title = tr("Check pairing status"), command = "hermes conduit-push status")
+            SetupCommand(step = 2, title = tr("Send a test notification"), command = "hermes conduit-push test")
+        }
+    }
+}
+
 @Composable
 private fun RelayField(state: PairingUiState, onChange: (String) -> Unit, onSave: () -> Unit) {
     OutlinedTextField(
@@ -432,145 +1239,104 @@ private fun RelayField(state: PairingUiState, onChange: (String) -> Unit, onSave
         onValueChange = onChange,
         enabled = !state.working,
         singleLine = true,
+        shape = RoundedCornerShape(14.dp),
         placeholder = { Text("https://push.example.com", fontFamily = FontFamily.Monospace) },
         label = { Text(tr("Push relay URL")) },
-        textStyle = androidx.compose.ui.text.TextStyle(fontFamily = FontFamily.Monospace, fontSize = 14.sp),
+        textStyle = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 14.sp),
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Done),
         keyboardActions = KeyboardActions(onDone = { onSave() }),
         modifier = Modifier.fillMaxWidth(),
     )
     if (state.relayDraftInvalid) {
-        NoteLine(
-            text = tr("Enter a full HTTPS relay URL, like https://push.example.com."),
-            icon = ConduitIcons.WarningTriangle,
-            tint = ConduitColors.Attention,
+        SettingsNoticeBanner(
+            message = tr("Enter a full HTTPS relay URL, like https://push.example.com."),
+            isError = true,
         )
     }
     if (state.relayUrl.isBlank()) {
-        Text(
-            text = "No relay is set. Enter your push relay's URL to turn on notifications.",
-            color = ConduitColors.TextSecondary,
-            fontSize = 13.sp,
-            lineHeight = 17.sp,
-        )
+        Footnote(tr("Optional — only needed for Firebase (FCM) or relay-backed UnifiedPush. Direct Connection works without a push relay."))
     }
     if (state.relayDraftUnsaved) {
-        GlassButton(text = tr("Save relay"), icon = ConduitIcons.Checkmark, enabled = !state.working, onClick = onSave)
+        ConduitAccentButton(
+            label = tr("Save Relay URL"),
+            icon = Icons.Rounded.Check,
+            style = AccentButtonStyle.TONAL,
+            enabled = !state.working,
+            onClick = onSave,
+            modifier = Modifier.fillMaxWidth(),
+        )
     }
 }
 
-/**
- * iOS `NotificationSetupCommand`: a numbered step and its command in a card
- * that copies the whole command when tapped.
- */
 @Composable
 private fun SetupCommand(step: Int, title: String, command: String) {
-    val clipboard = LocalClipboardManager.current
+    val context = LocalContext.current
     var copied by remember(command) { mutableStateOf(false) }
     Column(
-        modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+        modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(
                 modifier = Modifier
                     .size(22.dp)
-                    .background(ConduitColors.UserBubble, CircleShape),
+                    .clip(CircleShape)
+                    .background(ConduitColors.UserBubble),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
                     text = "$step",
-                    color = Color.White,
-                    fontSize = 11.sp,
+                    color = ConduitColors.OnUserBubble,
+                    style = MaterialTheme.typography.labelSmall,
                     fontWeight = FontWeight.Bold,
                 )
             }
             Spacer(Modifier.width(8.dp))
             Text(
-                text = tr(title),
+                text = title,
+                style = MaterialTheme.typography.titleSmall,
                 color = ConduitColors.TextPrimary,
-                fontSize = 15.sp,
-                lineHeight = 19.sp,
-                fontWeight = FontWeight.SemiBold,
             )
         }
-        // Copying is the card's whole purpose: the card is the tap target,
-        // not just the command text inside it.
         Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(14.dp))
+                .clip(RoundedCornerShape(12.dp))
                 .background(ConduitColors.Accent.copy(alpha = 0.08f))
+                .border(0.5.dp, ConduitColors.Accent.copy(alpha = 0.25f), RoundedCornerShape(12.dp))
                 .clickable {
-                    clipboard.setText(AnnotatedString(command))
+                    context.getSystemService(ClipboardManager::class.java)
+                        ?.setPrimaryClip(ClipData.newPlainText(title, command))
                     copied = true
                 }
                 .padding(12.dp),
         ) {
             Text(
                 text = command,
+                style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
                 color = ConduitColors.TextPrimary,
-                fontSize = 12.sp,
-                lineHeight = 16.sp,
-                fontFamily = FontFamily.Monospace,
                 modifier = Modifier.weight(1f),
             )
             Spacer(Modifier.width(8.dp))
             Icon(
-                if (copied) ConduitIcons.Checkmark else ConduitIcons.Copy,
-                contentDescription = if (copied) "Copied $title command" else trf("Copy %s command", title),
-                tint = ConduitColors.TextSecondary,
-                modifier = Modifier.size(13.dp),
+                imageVector = if (copied) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
+                contentDescription = if (copied) trf("Copied %s command", title) else trf("Copy %s command", title),
+                tint = if (copied) ConduitColors.Success else ConduitColors.TextSecondary,
+                modifier = Modifier.size(16.dp),
             )
         }
     }
 }
 
-/** iOS `conduitGlassControl`: a full-width glass button with an accent wash. */
-@Composable
-private fun GlassButton(text: String, icon: ImageVector, enabled: Boolean, onClick: () -> Unit) {
-    Row(
-        horizontalArrangement = Arrangement.Center,
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 46.dp)
-            .clip(RoundedCornerShape(16.dp))
-            .background(ConduitColors.Accent.copy(alpha = if (enabled) 0.16f else 0.07f))
-            .border(0.5.dp, ConduitColors.overlay(0.10f), RoundedCornerShape(16.dp))
-            .clickable(enabled = enabled, onClick = onClick)
-            .padding(vertical = 6.dp),
-    ) {
-        Icon(
-            icon,
-            contentDescription = null,
-            tint = if (enabled) ConduitColors.Accent else ConduitColors.TextSecondary,
-            modifier = Modifier.size(16.dp),
-        )
-        Spacer(Modifier.width(8.dp))
-        Text(
-            text = text,
-            color = if (enabled) ConduitColors.TextPrimary else ConduitColors.TextSecondary,
-            fontSize = 15.sp,
-            lineHeight = 19.sp,
-            fontWeight = FontWeight.SemiBold,
-        )
-    }
-}
+private fun formatTimestamp(epochMs: Long): String =
+    DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT, formattingLocale())
+        .format(Date(epochMs))
 
-/** One line with a glyph, as iOS's footnote `Label`s draw a note or an error. */
-@Composable
-private fun NoteLine(text: String, icon: ImageVector, tint: Color) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(13.dp))
-        Spacer(Modifier.width(6.dp))
-        Text(
-            text = text,
-            color = tint,
-            fontSize = 13.sp,
-            lineHeight = 17.sp,
-            modifier = Modifier.weight(1f),
-        )
+private fun openAppNotificationSettings(context: Context) {
+    val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+        putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     }
+    runCatching { context.startActivity(intent) }
 }
