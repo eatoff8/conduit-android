@@ -101,6 +101,8 @@ class DashboardHttp(
     private val mode: AuthMode?,
     client: OkHttpClient,
     private val delayMs: suspend (Long) -> Unit = { kotlinx.coroutines.delay(it) },
+    /** Persist each rotated native grant before it is spent again (see [DashboardAuth.onTokensRotated]). */
+    onTokensRotated: (suspend (AuthMode.Bearer) -> Unit)? = null,
 ) {
     private val base: String = DashboardUrl.normalize(baseUrl)
 
@@ -110,7 +112,7 @@ class DashboardHttp(
         .addInterceptor(SameOriginRedirectInterceptor)
         .build()
 
-    private val auth = DashboardAuth(base, client)
+    private val auth = DashboardAuth(base, client).also { it.onTokensRotated = onTokensRotated }
 
     private val authMutex = Mutex()
 
@@ -163,6 +165,11 @@ class DashboardHttp(
             throw e.toDashboardHttpException()
         }
         val sentCookies = if (mode is AuthMode.Password) cookies else emptyList()
+        val sentBearerAccess = if (mode is AuthMode.Bearer) {
+            header?.second?.removePrefix("Bearer ")
+        } else {
+            null
+        }
         header?.let { (name, value) -> builder.header(name, value) }
         val normalizedMethod = method.uppercase()
         when (normalizedMethod) {
@@ -179,12 +186,21 @@ class DashboardHttp(
             throw DashboardHttpException(0, e.message ?: "")
         }
         var retryAuth = false
+        var retryAuthBearer = false
         var retryRateLimitDelayMs: Long? = null
         response.use {
             val text = readBody(it, maxResponseBytes)
             val retryAfterSeconds = if (it.code == 429) parseRetryAfterSeconds(it.header("Retry-After")) else null
             if (it.code == 401 && retryOn401 && mode is AuthMode.Password) {
                 retryAuth = true
+            } else if (
+                it.code == 401 && retryOn401 && mode is AuthMode.Bearer &&
+                (normalizedMethod == "GET" || normalizedMethod == "HEAD")
+            ) {
+                // A native grant Hermes refused: rotate once and replay the
+                // safe request with the fresh grant (mutations are not
+                // replayed, as on iOS).
+                retryAuthBearer = true
             } else if (
                 it.code == 429 &&
                 retryOn429 &&
@@ -198,6 +214,25 @@ class DashboardHttp(
             } else {
                 return@withContext parseObject(text)
             }
+        }
+        if (retryAuthBearer) {
+            val bearer = mode as? AuthMode.Bearer
+            if (bearer != null) {
+                try {
+                    auth.freshBearer(bearer, rejectedAccessToken = sentBearerAccess)
+                } catch (e: AuthError) {
+                    throw e.toDashboardHttpException()
+                }
+            }
+            return@withContext send(
+                method,
+                path,
+                query,
+                body,
+                maxResponseBytes,
+                retryOn401 = false,
+                retryOn429 = retryOn429,
+            )
         }
         if (retryAuth) {
             authMutex.withLock {
@@ -242,6 +277,7 @@ class DashboardHttp(
 
     private suspend fun authHeader(): Pair<String, String>? = when (val m = mode) {
         is AuthMode.Token -> HEADER_SESSION_TOKEN to m.token
+        is AuthMode.Bearer -> "Authorization" to "Bearer ${auth.freshBearer(m).accessToken}"
         is AuthMode.Password -> {
             val active = cookies.ifEmpty {
                 authMutex.withLock {

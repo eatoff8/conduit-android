@@ -49,6 +49,24 @@ class DashboardRegistryTest {
     }
 
     @Test
+    fun aBearerSignInSurvivesStorageAndSignOutClearsItsGrant() {
+        val r = registry()
+        val bearer = Credentials(
+            "https://oidc.example.com",
+            AuthMode.Bearer("at", "rt", 4_100_000_000L, "self-hosted", "dnny44"),
+        )
+        r.upsert(bearer)
+        assertEquals(bearer, r.active()?.credentials())
+
+        r.signOutActive()
+        val entry = r.entry("id1")!!
+        assertEquals("", entry.token)
+        assertEquals("", entry.oauthRefresh)
+        assertEquals(0L, entry.oauthExpiresAt)
+        assertNull(entry.credentials())
+    }
+
+    @Test
     fun signOutKeepsTheEntryWithoutItsSecrets() {
         val r = registry()
         r.upsert(home)

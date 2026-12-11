@@ -682,6 +682,7 @@
     <string name="l_59acfe5899da" formatted="false">"벨소리"</string>
     <string name="l_5a000ad7bd1b" formatted="false">"건너뜀"</string>
     <string name="l_5a20763adfb0" formatted="false">"다음 주"</string>
+    <string name="l_5a2c286b5b47" formatted="false">"로그인 응답이 유효하지 않았어요."</string>
     <string name="l_5a723b0fa07d" formatted="false">"답장 속도 표시"</string>
     <string name="l_5a7834eab78f" formatted="false">"%s 제거"</string>
     <string name="l_5aba73ef0c37" formatted="false">"Conduit은 연결하는 동안에도 바로 열 수 있도록 채팅 목록, 최근 대화, 각 화면에 마지막으로 표시된 내용을 이 기기에 저장해요. 대시보드마다 따로 저장되며, 로그아웃하거나 대시보드를 제거할 때까지 유지돼요."</string>
@@ -704,6 +705,7 @@
     <string name="l_5dc80069a64b" formatted="false">"켜면 응답할 때마다 Conduit이 자동으로 다시 듣고, 마이크를 일시 정지할 때까지 오래 조용해도 계속 들어요. 끄면 세션은 열린 채로 유지되고 다음 듣기 턴을 직접 시작해요. ‘마이크 일시 정지’, ‘중단’, ‘닫기’ 또는 호출어 설정은 바뀌지 않아요."</string>
     <string name="l_5df275689fa6" formatted="false">"이 Hermes 버전에서는 프로젝트 이름을 변경하거나 삭제할 수 없어요."</string>
     <string name="l_5e080b23571b" formatted="false">"계속하려면 %s에게 답변이 필요해요."</string>
+    <string name="l_5e5bbf1923ff" formatted="false">"로그인이 완료되지 않았어요. Conduit으로 돌아가도 돼요."</string>
     <string name="l_5eb007611152" formatted="false">"봇을 복제할 수 없습니다: %s"</string>
     <string name="l_5edc9ea7d3f7" formatted="false">"누군가가 %s에 초대했어요"</string>
     <string name="l_5ef41300d2c8" formatted="false">"내가 제어 중"</string>
@@ -777,6 +779,7 @@
     <string name="l_6a72085653e4" formatted="false">"전체"</string>
     <string name="l_6a76cd5e945e" formatted="false">"매시간"</string>
     <string name="l_6a978bb57a60" formatted="false">"작업이 종료됐어요."</string>
+    <string name="l_6ab595175cff" formatted="false">"로그인 응답이 보안 검사를 통과하지 못했어요."</string>
     <string name="l_6ac28c223408" formatted="false">"전체 미리보기"</string>
     <string name="l_6aea490895c1" formatted="false">"완료 해제"</string>
     <string name="l_6b068961c86c" formatted="false">"Hermes에게 대시보드 확인 요청"</string>
@@ -1328,6 +1331,7 @@
     <string name="l_b27374eb4ab6" formatted="false">"이 Hermes에는 미리 만들어진 작업이 없습니다."</string>
     <string name="l_b2ca916eebb9" formatted="false">"다시 시도"</string>
     <string name="l_b33472d106c5" formatted="false">"기본 제공 스킬 건너뛰기"</string>
+    <string name="l_b3631fc91291" formatted="false">"ID 제공자가 로그인을 완료하지 않았어요."</string>
     <string name="l_b372456bec6c" formatted="false">"짧은 모델 호출로 메시지가 누구에게 온 것인지 골라요. @멘션은 여전히 지정한 멤버에게 바로 가요."</string>
     <string name="l_b372f8bdbbfa" formatted="false">"화면을 중지할까요?"</string>
     <string name="l_b37554f695b1" formatted="false">"사람"</string>
@@ -1388,6 +1392,7 @@
     <string name="l_b9ef9a7dbdca" formatted="false">"통화 오브 애니메이션"</string>
     <string name="l_ba164282ffe9" formatted="false">"음성 서버에 연결할 수 없어요."</string>
     <string name="l_ba20f294bc39" formatted="false">"이 응답에 반응 남기기"</string>
+    <string name="l_ba36b00ab3d0" formatted="false">"GET 콜백만 허용돼요."</string>
     <string name="l_ba9081f084ad" formatted="false">"완료 및 정리됨으로 이동했습니다. Pulse는 이것에서 아무것도 학습하지 않았습니다."</string>
     <string name="l_bad3509736ea" formatted="false">"Hermes가 유효하지 않은 Qwen Live 토큰을 반환했어요."</string>
     <string name="l_bae15ef895e9" formatted="false">"안개"</string>
@@ -1766,6 +1771,7 @@
     <string name="l_edbd591abc5d" formatted="false">"마지막 전송: %s"</string>
     <string name="l_edcc011cd673" formatted="false">"다른 곳에서 설정한 대로 (%s)"</string>
     <string name="l_edd0631c500b" formatted="false">"스킬, 도구 또는 MCP 선택이 저장되지 않았습니다."</string>
+    <string name="l_edd26a2c940a" formatted="false">"예상치 못한 응답"</string>
     <string name="l_eddc813f35b1" formatted="false">"보관됨"</string>
     <string name="l_ede40d6d8adc" formatted="false">"작업 삭제"</string>
     <string name="l_edf95fb10ed1" formatted="false">"Hermes 웹 앱이 현재 실행 중인지 확인해 주세요. 게이트웨이의 웹 앱(config.yaml의 webapp.enabled)이나 독립 실행형 `hermes dashboard`입니다. 둘 중 하나가 실행 중이라면 계속 그것을 사용하고 어떤 포트를 사용하는지 알려 주세요. 둘 다 아니라면 별도의 `hermes dashboard`를 시작하지 말고 게이트웨이에서 웹 앱을 켜 주세요. 대시보드 인증은 계속 켜져 있도록 해 주세요."</string>

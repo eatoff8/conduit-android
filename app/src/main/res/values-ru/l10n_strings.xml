@@ -721,6 +721,7 @@
     <string name="l_59acfe5899da" formatted="false">"Рингтон"</string>
     <string name="l_5a000ad7bd1b" formatted="false">"Пропущено"</string>
     <string name="l_5a20763adfb0" formatted="false">"На следующей неделе"</string>
+    <string name="l_5a2c286b5b47" formatted="false">"Ответ на вход был недопустимым."</string>
     <string name="l_5a723b0fa07d" formatted="false">"Показывать скорость ответа"</string>
     <string name="l_5a7834eab78f" formatted="false">"Удалить %s"</string>
     <string name="l_5aba73ef0c37" formatted="false">"Conduit хранит списки чатов, недавние разговоры и то, что последним показывал каждый экран, на этом устройстве, чтобы сразу показывать их, пока идёт подключение. У каждого дашборда они свои и хранятся, пока вы не выйдете из него или не удалите его."</string>
@@ -743,6 +744,7 @@
     <string name="l_5dc80069a64b" formatted="false">"Если включено, Conduit автоматически снова слушает после каждого ответа и продолжает слушать во время долгих пауз, пока вы не поставите микрофон на паузу. Если выключено, сеанс остаётся открытым, а следующее прослушивание вы запускаете вручную. Это не влияет на «Пауза микрофона», «Прервать», «Закрыть» и настройки слов активации."</string>
     <string name="l_5df275689fa6" formatted="false">"Эта версия Hermes не умеет переименовывать и удалять проекты."</string>
     <string name="l_5e080b23571b" formatted="false">"%s нужен ваш ответ, чтобы продолжить."</string>
+    <string name="l_5e5bbf1923ff" formatted="false">"Вход не завершён. Можно вернуться в Conduit."</string>
     <string name="l_5eb007611152" formatted="false">"Не удалось дублировать бота: %s"</string>
     <string name="l_5edc9ea7d3f7" formatted="false">"Вас пригласили в «%s»"</string>
     <string name="l_5ef41300d2c8" formatted="false">"Управляете вы"</string>
@@ -816,6 +818,7 @@
     <string name="l_6a72085653e4" formatted="false">"Все"</string>
     <string name="l_6a76cd5e945e" formatted="false">"Каждый час"</string>
     <string name="l_6a978bb57a60" formatted="false">"Ваше задание завершилось."</string>
+    <string name="l_6ab595175cff" formatted="false">"Ответ на запрос входа не прошёл проверку безопасности."</string>
     <string name="l_6ac28c223408" formatted="false">"Полный предпросмотр"</string>
     <string name="l_6aea490895c1" formatted="false">"Снять отметку о завершении"</string>
     <string name="l_6b068961c86c" formatted="false">"Попросите Hermes проверить дашборд"</string>
@@ -1391,6 +1394,7 @@
     <string name="l_b27374eb4ab6" formatted="false">"Этот Hermes не предлагает готовых задач."</string>
     <string name="l_b2ca916eebb9" formatted="false">"ПОВТОРИТЕ"</string>
     <string name="l_b33472d106c5" formatted="false">"Без встроенных навыков"</string>
+    <string name="l_b3631fc91291" formatted="false">"Поставщик удостоверений не завершил вход."</string>
     <string name="l_b372456bec6c" formatted="false">"Быстрый запрос к модели выбирает, кому адресовано сообщение. @упоминания по-прежнему идут прямо названным участникам."</string>
     <string name="l_b372f8bdbbfa" formatted="false">"Остановить экран?"</string>
     <string name="l_b37554f695b1" formatted="false">"Люди"</string>
@@ -1451,6 +1455,7 @@
     <string name="l_b9ef9a7dbdca" formatted="false">"Анимировать сферу звонка"</string>
     <string name="l_ba164282ffe9" formatted="false">"Не удалось связаться с вашим речевым сервером."</string>
     <string name="l_ba20f294bc39" formatted="false">"Отреагировать на этот ответ"</string>
+    <string name="l_ba36b00ab3d0" formatted="false">"Принимаются только обратные вызовы GET."</string>
     <string name="l_ba9081f084ad" formatted="false">"Перемещено в «Готово и убрано». Pulse ничему из этого не научился."</string>
     <string name="l_bad3509736ea" formatted="false">"Hermes вернул недействительный токен Qwen Live."</string>
     <string name="l_bae15ef895e9" formatted="false">"Туман"</string>
@@ -1841,6 +1846,7 @@
     <string name="l_edbd591abc5d" formatted="false">"Последняя отправка: %s"</string>
     <string name="l_edcc011cd673" formatted="false">"Как задано в другом месте (%s)"</string>
     <string name="l_edd0631c500b" formatted="false">"Выбор навыков, инструментов или MCP не сохранён."</string>
+    <string name="l_edd26a2c940a" formatted="false">"Неожиданный ответ"</string>
     <string name="l_eddc813f35b1" formatted="false">"В архиве"</string>
     <string name="l_ede40d6d8adc" formatted="false">"Удалить задание"</string>
     <string name="l_edf95fb10ed1" formatted="false">"Проверь, пожалуйста, запущено ли сейчас веб-приложение Hermes: веб-приложение шлюза (webapp.enabled в config.yaml) или отдельный `hermes dashboard`. Если одно из них работает, продолжай пользоваться им и скажи, какой порт оно использует. Если ни одно не работает, включи веб-приложение в шлюзе вместо запуска отдельного `hermes dashboard`. Убедись, что аутентификация дашборда остаётся включённой."</string>

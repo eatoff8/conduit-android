@@ -695,6 +695,7 @@
     <string name="l_59acfe5899da" formatted="false">"Klingelton"</string>
     <string name="l_5a000ad7bd1b" formatted="false">"Übersprungen"</string>
     <string name="l_5a20763adfb0" formatted="false">"Nächste Woche"</string>
+    <string name="l_5a2c286b5b47" formatted="false">"Die Anmeldeantwort war ungültig."</string>
     <string name="l_5a723b0fa07d" formatted="false">"Antwortgeschwindigkeit anzeigen"</string>
     <string name="l_5a7834eab78f" formatted="false">"%s entfernen"</string>
     <string name="l_5aba73ef0c37" formatted="false">"Conduit speichert deine Chat-Listen, letzten Unterhaltungen und das, was jeder Bildschirm zuletzt gezeigt hat, auf diesem Gerät, damit sie beim Verbinden sofort da sind. Jedes Dashboard behält seine eigenen, bis du dich davon abmeldest oder es entfernst."</string>
@@ -717,6 +718,7 @@
     <string name="l_5dc80069a64b" formatted="false">"Wenn aktiviert, hört Conduit nach jeder Antwort automatisch wieder zu und hört auch bei längerer Stille weiter, bis du das Mikrofon pausierst. Wenn deaktiviert, bleibt die Sitzung geöffnet und du startest das nächste Zuhören manuell. Dies ändert nichts an „Mikrofon pausieren“, „Unterbrechen“, „Schließen“ oder den Einstellungen für Aktivierungswörter."</string>
     <string name="l_5df275689fa6" formatted="false">"Diese Hermes-Version kann Projekte nicht umbenennen oder löschen."</string>
     <string name="l_5e080b23571b" formatted="false">"%s braucht deine Antwort, um weiterzumachen."</string>
+    <string name="l_5e5bbf1923ff" formatted="false">"Die Anmeldung wurde nicht abgeschlossen. Du kannst zu Conduit zurückkehren."</string>
     <string name="l_5eb007611152" formatted="false">"Der Bot konnte nicht dupliziert werden: %s"</string>
     <string name="l_5edc9ea7d3f7" formatted="false">"Jemand hat dich zu %s eingeladen"</string>
     <string name="l_5ef41300d2c8" formatted="false">"Du hast die Kontrolle"</string>
@@ -790,6 +792,7 @@
     <string name="l_6a72085653e4" formatted="false">"Alle"</string>
     <string name="l_6a76cd5e945e" formatted="false">"Jede Stunde"</string>
     <string name="l_6a978bb57a60" formatted="false">"Dein Job ist beendet."</string>
+    <string name="l_6ab595175cff" formatted="false">"Die Anmeldeantwort hat die Sicherheitsprüfung nicht bestanden."</string>
     <string name="l_6ac28c223408" formatted="false">"Volle Vorschau"</string>
     <string name="l_6aea490895c1" formatted="false">"Als nicht erledigt markieren"</string>
     <string name="l_6b068961c86c" formatted="false">"Hermes das Dashboard prüfen lassen"</string>
@@ -1349,6 +1352,7 @@
     <string name="l_b27374eb4ab6" formatted="false">"Dieses Hermes bietet keine fertigen Jobs an."</string>
     <string name="l_b2ca916eebb9" formatted="false">"ERNEUT VERSUCHEN"</string>
     <string name="l_b33472d106c5" formatted="false">"Mitgelieferte Skills überspringen"</string>
+    <string name="l_b3631fc91291" formatted="false">"Der Identitätsanbieter hat die Anmeldung nicht abgeschlossen."</string>
     <string name="l_b372456bec6c" formatted="false">"Ein kurzer Modellaufruf wählt aus, für wen eine Nachricht ist. @Erwähnungen gehen weiter direkt an die genannten Mitglieder."</string>
     <string name="l_b372f8bdbbfa" formatted="false">"Bildschirm stoppen?"</string>
     <string name="l_b37554f695b1" formatted="false">"Personen"</string>
@@ -1409,6 +1413,7 @@
     <string name="l_b9ef9a7dbdca" formatted="false">"Anrufkugel animieren"</string>
     <string name="l_ba164282ffe9" formatted="false">"Dein Sprachserver ist nicht erreichbar."</string>
     <string name="l_ba20f294bc39" formatted="false">"Auf diese Antwort reagieren"</string>
+    <string name="l_ba36b00ab3d0" formatted="false">"Es werden nur GET-Callbacks akzeptiert."</string>
     <string name="l_ba9081f084ad" formatted="false">"Zu „Fertig und weggeräumt“ verschoben. Pulse hat daraus nichts gelernt."</string>
     <string name="l_bad3509736ea" formatted="false">"Hermes hat ein ungültiges Qwen-Live-Token zurückgegeben."</string>
     <string name="l_bae15ef895e9" formatted="false">"Nebel"</string>
@@ -1791,6 +1796,7 @@
     <string name="l_edbd591abc5d" formatted="false">"Zuletzt gesendet %s"</string>
     <string name="l_edcc011cd673" formatted="false">"Wie anderswo festgelegt (%s)"</string>
     <string name="l_edd0631c500b" formatted="false">"Die Auswahl für Skills, Tools oder MCP wurde nicht gespeichert."</string>
+    <string name="l_edd26a2c940a" formatted="false">"Unerwartete Antwort"</string>
     <string name="l_eddc813f35b1" formatted="false">"Archiviert"</string>
     <string name="l_ede40d6d8adc" formatted="false">"Job löschen"</string>
     <string name="l_edf95fb10ed1" formatted="false">"Bitte prüfe, ob die Web-App von Hermes gerade läuft: die Web-App des Gateways (webapp.enabled in config.yaml) oder ein eigenständiges `hermes dashboard`. Falls eine davon läuft, nutze sie weiter und sag mir, welchen Port sie verwendet. Falls keine läuft, schalte die Web-App im Gateway ein, statt ein separates `hermes dashboard` zu starten. Stelle sicher, dass die Dashboard-Authentifizierung aktiviert bleibt."</string>

@@ -695,6 +695,7 @@
     <string name="l_59acfe5899da" formatted="false">"Zil sesi"</string>
     <string name="l_5a000ad7bd1b" formatted="false">"Atlandı"</string>
     <string name="l_5a20763adfb0" formatted="false">"Gelecek hafta"</string>
+    <string name="l_5a2c286b5b47" formatted="false">"Giriş yanıtı geçersizdi."</string>
     <string name="l_5a723b0fa07d" formatted="false">"Yanıt hızını göster"</string>
     <string name="l_5a7834eab78f" formatted="false">"%s öğesini kaldır"</string>
     <string name="l_5aba73ef0c37" formatted="false">"Conduit, bağlanırken hemen açılabilmesi için sohbet listelerinizi, son konuşmalarınızı ve her ekranın en son gösterdiklerini bu cihazda saklar. Her panel kendi kopyalarını, oturumu kapatana ya da paneli kaldırana kadar tutar."</string>
@@ -717,6 +718,7 @@
     <string name="l_5dc80069a64b" formatted="false">"Açıkken Conduit her yanıttan sonra otomatik olarak yeniden dinler ve siz mikrofonu duraklatana kadar uzun sessizliklerde de dinlemeye devam eder. Kapalıyken oturum açık kalır ve sonraki dinleme turunu elle başlatırsınız. Bu ayar Mikrofonu duraklat, Yarıda Kes, Kapat veya uyandırma sözcüğü ayarlarını değiştirmez."</string>
     <string name="l_5df275689fa6" formatted="false">"Bu Hermes sürümü projeleri yeniden adlandıramaz veya silemez."</string>
     <string name="l_5e080b23571b" formatted="false">"%s devam edebilmek için yanıtınıza ihtiyaç duyuyor."</string>
+    <string name="l_5e5bbf1923ff" formatted="false">"Giriş tamamlanmadı. Conduit'e dönebilirsiniz."</string>
     <string name="l_5eb007611152" formatted="false">"Bot çoğaltılamadı: %s"</string>
     <string name="l_5edc9ea7d3f7" formatted="false">"Biri sizi %s odasına davet etti"</string>
     <string name="l_5ef41300d2c8" formatted="false">"Kontrol sizde"</string>
@@ -790,6 +792,7 @@
     <string name="l_6a72085653e4" formatted="false">"Tümü"</string>
     <string name="l_6a76cd5e945e" formatted="false">"Her saat"</string>
     <string name="l_6a978bb57a60" formatted="false">"İşiniz sona erdi."</string>
+    <string name="l_6ab595175cff" formatted="false">"Giriş yanıtı güvenlik denetiminden geçemedi."</string>
     <string name="l_6ac28c223408" formatted="false">"Tam önizleme"</string>
     <string name="l_6aea490895c1" formatted="false">"Bitmedi olarak işaretle"</string>
     <string name="l_6b068961c86c" formatted="false">"Hermes'ten paneli denetlemesini isteyin"</string>
@@ -1349,6 +1352,7 @@
     <string name="l_b27374eb4ab6" formatted="false">"Bu Hermes hazır görev sunmuyor."</string>
     <string name="l_b2ca916eebb9" formatted="false">"YENİDEN DENEYİN"</string>
     <string name="l_b33472d106c5" formatted="false">"Paketli becerileri atla"</string>
+    <string name="l_b3631fc91291" formatted="false">"Kimlik sağlayıcısı girişi tamamlamadı."</string>
     <string name="l_b372456bec6c" formatted="false">"Kısa bir model çağrısı mesajın kime olduğunu seçer. @bahsetmeler yine doğrudan adını verdiğin üyelere gider."</string>
     <string name="l_b372f8bdbbfa" formatted="false">"Ekran durdurulsun mu?"</string>
     <string name="l_b37554f695b1" formatted="false">"Kişiler"</string>
@@ -1409,6 +1413,7 @@
     <string name="l_b9ef9a7dbdca" formatted="false">"Arama küresini canlandır"</string>
     <string name="l_ba164282ffe9" formatted="false">"Konuşma sunucunuza ulaşılamadı."</string>
     <string name="l_ba20f294bc39" formatted="false">"Bu yanıta tepki ver"</string>
+    <string name="l_ba36b00ab3d0" formatted="false">"Yalnızca GET geri çağrıları kabul edilir."</string>
     <string name="l_ba9081f084ad" formatted="false">"Bitti ve temizlendi bölümüne taşındı. Pulse bundan bir şey öğrenmedi."</string>
     <string name="l_bad3509736ea" formatted="false">"Hermes geçersiz bir Qwen Live token'ı döndürdü."</string>
     <string name="l_bae15ef895e9" formatted="false">"Sis"</string>
@@ -1791,6 +1796,7 @@
     <string name="l_edbd591abc5d" formatted="false">"Son gönderim %s"</string>
     <string name="l_edcc011cd673" formatted="false">"Başka yerde ayarlandığı gibi (%s)"</string>
     <string name="l_edd0631c500b" formatted="false">"Beceri, araç veya MCP seçimleri kaydedilmedi."</string>
+    <string name="l_edd26a2c940a" formatted="false">"Beklenmeyen yanıt"</string>
     <string name="l_eddc813f35b1" formatted="false">"Arşivlendi"</string>
     <string name="l_ede40d6d8adc" formatted="false">"İşi sil"</string>
     <string name="l_edf95fb10ed1" formatted="false">"Lütfen Hermes web uygulamasının şu anda çalışıp çalışmadığını kontrol et: ağ geçidinin web uygulaması (config.yaml içinde webapp.enabled) ya da bağımsız bir `hermes dashboard`. Biri çalışıyorsa onu kullanmaya devam et ve hangi bağlantı noktasını kullandığını söyle. Hiçbiri çalışmıyorsa ayrı bir `hermes dashboard` başlatmak yerine web uygulamasını ağ geçidinde aç. Panel kimlik doğrulamasının etkin kaldığından emin ol."</string>

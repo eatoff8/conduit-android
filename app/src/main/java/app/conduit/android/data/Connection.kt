@@ -1745,7 +1745,11 @@ class Connection(
         rest?.let { return it }
         val c = credentials ?: store.load()
             ?: throw IllegalStateException(RECONNECT_NOTICE)
-        return DashboardHttp(c.baseUrl, c.mode, http).also { rest = it }
+        return DashboardHttp(c.baseUrl, c.mode, http, onTokensRotated = { rotated ->
+            val updated = c.copy(mode = rotated)
+            credentials = updated
+            store.save(updated)
+        }).also { rest = it }
     }
 
     /** The profile settings API over the current dashboard; one instance per sign-in. */
@@ -1946,6 +1950,15 @@ class Connection(
         // the credentials it actually uses.
         applyCloudflareAccess(c)
         val auth = DashboardAuth(c.baseUrl, http)
+        // A rotated native grant is saved before it is spent again, and
+        // becomes the credentials the next reconnect starts from.
+        auth.onTokensRotated = { rotated ->
+            val updated = c.copy(mode = rotated)
+            credentials = updated
+            store.save(updated)
+            rest = null
+            configApi = null
+        }
         // mode = c.mode ?: Token(loopbackToken() ?: throw NotHermes); loopback scraped fresh each connect
         val mode: AuthMode = c.mode ?: AuthMode.Token(auth.loopbackToken() ?: throw AuthError.NotHermes)
         val url = auth.socketUrl(mode)
@@ -2045,6 +2058,14 @@ class Connection(
                 log("reconnect not a hermes dashboard")
                 signedIn = false
                 _lastError.value = AuthError.BadCredentials
+                publishStatus()
+                return
+            } catch (e: AuthError.SessionExpired) {
+                // The native grant's refresh token is spent: retrying cannot
+                // revive it, so stop and let the sign-in screen take over.
+                log("reconnect session expired")
+                signedIn = false
+                _lastError.value = AuthError.SessionExpired
                 publishStatus()
                 return
             } catch (e: AuthError) {

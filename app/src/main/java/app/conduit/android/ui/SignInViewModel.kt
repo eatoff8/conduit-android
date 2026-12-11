@@ -8,20 +8,27 @@ import app.conduit.android.data.CredentialStore
 import app.conduit.android.data.Credentials
 import app.conduit.android.net.AuthError
 import app.conduit.android.net.AuthMode
+import app.conduit.android.net.BrowserSignInRejectedException
 import app.conduit.android.net.CloudflareAccessHolder
 import app.conduit.android.net.CloudflareAccessToken
+import app.conduit.android.net.DashboardSignInDecision
 import app.conduit.android.net.DashboardUrl
+import app.conduit.android.net.LoopbackCallbackServer
+import app.conduit.android.net.NativeOAuthFlow
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 /** One sign-in screen step. */
-enum class SignInStep { Url, Password, Token }
+enum class SignInStep { Url, Password, Token, Browser }
 
 /** UI state for [SignInViewModel]. */
 data class SignInUiState(
@@ -48,6 +55,14 @@ data class SignInUiState(
     /** Cloudflare Access service token Client ID for this dashboard (iOS `LoginFlowModel.typedCloudflare`). */
     val cfClientId: String = "",
     val cfClientSecret: String = "",
+    /** The password step also offers browser sign-in (discovery advertised a native provider). */
+    val browserOffer: Boolean = false,
+    /** The native provider discovery pinned (exactly one), or null for Hermes' own choice. */
+    val browserProvider: String? = null,
+    /** The dashboard's interactive provider predates native sign-in advertising. */
+    val browserLegacy: Boolean = false,
+    /** Set while the browser is open: the authorize URL the UI launches (and only launches). */
+    val browserAuthorizeUrl: String? = null,
 )
 
 /**
@@ -75,6 +90,13 @@ class SignInViewModel(
 
     /** The connect action withheld behind the public-http confirmation (issue #104). */
     private var pendingInsecureAction: (() -> Unit)? = null
+
+    /** The in-flight browser sign-in's loopback listener and bookkeeping. */
+    private var browserServer: LoopbackCallbackServer? = null
+    private var browserJob: Job? = null
+    private var browserCallbackReceived = false
+    private var browserLaunched = false
+    private var browserCancelled = false
 
     /**
      * The dashboard Sign Out kept (iOS `SavedDashboard`): its address, the
@@ -203,10 +225,43 @@ class SignInViewModel(
                     connect(baseUrl, mode = null, s.cfClientId, s.cfClientSecret)
                 } else if (s.token.isNotBlank()) {
                     connect(baseUrl, AuthMode.Token(s.token), s.cfClientId, s.cfClientSecret)
-                } else if (authSource.needsPassword(baseUrl)) {
-                    connect(baseUrl, AuthMode.Password(user = s.username, pass = s.password), s.cfClientId, s.cfClientSecret)
                 } else {
-                    connect(baseUrl, AuthMode.Token(s.token), s.cfClientId, s.cfClientSecret)
+                    when (val decision = authSource.discovery(baseUrl)) {
+                        DashboardSignInDecision.Password ->
+                            connect(baseUrl, AuthMode.Password(user = s.username, pass = s.password), s.cfClientId, s.cfClientSecret)
+                        is DashboardSignInDecision.PasswordOrBrowser -> {
+                            if (s.username.isNotBlank() && s.password.isNotBlank()) {
+                                connect(baseUrl, AuthMode.Password(user = s.username, pass = s.password), s.cfClientId, s.cfClientSecret)
+                            } else {
+                                _state.update {
+                                    it.copy(
+                                        step = SignInStep.Password, busy = false,
+                                        browserOffer = true, browserProvider = decision.provider,
+                                        browserLegacy = false,
+                                    )
+                                }
+                            }
+                        }
+                        is DashboardSignInDecision.Browser -> _state.update {
+                            it.copy(
+                                step = SignInStep.Browser, busy = false,
+                                browserProvider = decision.provider, browserLegacy = false,
+                            )
+                        }
+                        DashboardSignInDecision.LegacyBrowser -> _state.update {
+                            it.copy(
+                                step = SignInStep.Browser, busy = false,
+                                browserProvider = null, browserLegacy = true,
+                            )
+                        }
+                        DashboardSignInDecision.SessionTokenOnly -> _state.update {
+                            it.copy(step = SignInStep.Token, busy = false, browserOffer = false)
+                        }
+                        DashboardSignInDecision.InteractiveRequired -> _state.update {
+                            it.copy(busy = false, error = tr("This dashboard asks for sign-in through its sign-in service, which Conduit cannot open yet."))
+                        }
+                        DashboardSignInDecision.NoSignInMethod -> throw AuthError.NoSignInMethod
+                    }
                 }
             } catch (e: AuthError) {
                 restoreCloudflareAccess()
@@ -255,10 +310,38 @@ class SignInViewModel(
                 if (!authRequired) {
                     // loopback token scraped fresh on connect; mode = null
                     connect(baseUrl, mode = null, s.cfClientId, s.cfClientSecret)
-                } else if (authSource.needsPassword(baseUrl)) {
-                    _state.update { it.copy(step = SignInStep.Password, busy = false) }
                 } else {
-                    _state.update { it.copy(step = SignInStep.Token, busy = false) }
+                    when (val decision = authSource.discovery(baseUrl)) {
+                        DashboardSignInDecision.Password -> _state.update {
+                            it.copy(step = SignInStep.Password, busy = false, browserOffer = false)
+                        }
+                        is DashboardSignInDecision.PasswordOrBrowser -> _state.update {
+                            it.copy(
+                                step = SignInStep.Password, busy = false,
+                                browserOffer = true, browserProvider = decision.provider,
+                                browserLegacy = false,
+                            )
+                        }
+                        is DashboardSignInDecision.Browser -> _state.update {
+                            it.copy(
+                                step = SignInStep.Browser, busy = false,
+                                browserProvider = decision.provider, browserLegacy = false,
+                            )
+                        }
+                        DashboardSignInDecision.LegacyBrowser -> _state.update {
+                            it.copy(
+                                step = SignInStep.Browser, busy = false,
+                                browserProvider = null, browserLegacy = true,
+                            )
+                        }
+                        DashboardSignInDecision.SessionTokenOnly -> _state.update {
+                            it.copy(step = SignInStep.Token, busy = false, browserOffer = false)
+                        }
+                        DashboardSignInDecision.InteractiveRequired -> _state.update {
+                            it.copy(busy = false, error = tr("This dashboard asks for sign-in through its sign-in service, which Conduit cannot open yet."))
+                        }
+                        DashboardSignInDecision.NoSignInMethod -> throw AuthError.NoSignInMethod
+                    }
                 }
             } catch (e: AuthError) {
                 restoreCloudflareAccess()
@@ -304,9 +387,167 @@ class SignInViewModel(
         }
     }
 
+    /** Browser mode → Hermes' native sign-in in the system browser (#125). */
+    fun signInWithBrowser() {
+        val s = _state.value
+        if (gateInsecureConnection(s.url) { doSignInWithBrowser(s) }) return
+        doSignInWithBrowser(s)
+    }
+
+    private fun doSignInWithBrowser(s: SignInUiState) {
+        val baseUrl = normalizeOrNull(s.url) ?: run {
+            _state.update { it.copy(error = tr("Enter a valid dashboard URL.")) }; return
+        }
+        abortBrowserSignIn(error = null)
+        browserJob = viewModelScope.launch {
+            applyCloudflareAccess(baseUrl, s.cfClientId, s.cfClientSecret)
+            _state.update { it.copy(url = baseUrl, busy = true, error = null) }
+            try {
+                val pkce = NativeOAuthFlow.generatePkce()
+                val state = NativeOAuthFlow.randomState()
+                val server = LoopbackCallbackServer(expectedState = state)
+                browserServer = server
+                browserCallbackReceived = false
+                browserLaunched = false
+                browserCancelled = false
+                val port = server.start()
+                val authorizeUrl = NativeOAuthFlow.authorizeUrl(
+                    baseUrl = baseUrl,
+                    challenge = pkce.challenge,
+                    redirectUri = NativeOAuthFlow.redirectUri(port),
+                    state = state,
+                    provider = s.browserProvider,
+                )
+                _state.update { it.copy(browserAuthorizeUrl = authorizeUrl) }
+                val code = try {
+                    withTimeoutOrNull(BROWSER_SIGN_IN_TIMEOUT_MS) { server.awaitCode() }
+                } catch (e: CancellationException) {
+                    if (browserCancelled) {
+                        null
+                    } else {
+                        throw e
+                    }
+                }
+                server.stop()
+                if (code == null) {
+                    browserServer = null
+                    _state.update {
+                        it.copy(
+                            busy = false,
+                            browserAuthorizeUrl = null,
+                            error = if (browserCancelled) {
+                                tr("Browser sign-in was cancelled.")
+                            } else {
+                                tr("Browser sign-in timed out. Try again.")
+                            },
+                        )
+                    }
+                    return@launch
+                }
+                // The loopback page told the person to come back; closing the
+                // tab from here is expected and must not read as a cancel.
+                browserCallbackReceived = true
+                _state.update { it.copy(browserAuthorizeUrl = null) }
+                val tokens = authSource.exchangeCode(baseUrl, code, pkce.verifier)
+                browserServer = null
+                connect(baseUrl, tokens, s.cfClientId, s.cfClientSecret)
+            } catch (e: BrowserSignInRejectedException) {
+                restoreCloudflareAccess()
+                _state.update {
+                    it.copy(
+                        busy = false,
+                        browserAuthorizeUrl = null,
+                        error = tr("The identity provider did not complete sign-in."),
+                    )
+                }
+            } catch (e: AuthError) {
+                restoreCloudflareAccess()
+                _state.update { it.copy(busy = false, browserAuthorizeUrl = null, error = messageFor(e)) }
+            } catch (e: CancellationException) {
+                if (browserCancelled) {
+                    _state.update {
+                        it.copy(
+                            busy = false,
+                            browserAuthorizeUrl = null,
+                            error = tr("Browser sign-in was cancelled."),
+                        )
+                    }
+                } else {
+                    throw e
+                }
+            } catch (t: Throwable) {
+                restoreCloudflareAccess()
+                _state.update {
+                    it.copy(
+                        busy = false,
+                        browserAuthorizeUrl = null,
+                        error = tr("Browser sign-in failed. Try again."),
+                    )
+                }
+            } finally {
+                browserServer?.stop()
+                browserServer = null
+            }
+        }
+    }
+
+    /** The UI opened the browser tab (Custom Tab or a plain browser intent). */
+    fun onBrowserLaunched() {
+        browserLaunched = true
+    }
+
+    /** Neither a Custom Tab nor a browser could open the authorize URL. */
+    fun onBrowserLaunchFailed() {
+        cancelBrowserSignIn()
+        _state.update {
+            it.copy(
+                busy = false,
+                browserAuthorizeUrl = null,
+                error = tr("No browser is available to sign in with."),
+            )
+        }
+    }
+
+    /**
+     * The app came back to the foreground while the browser was open and no
+     * callback has arrived: the person closed the tab (or switched away),
+     * which Android cannot distinguish — the pending sign-in is cancelled
+     * and can be retried. Once the loopback callback landed, returning is
+     * the expected path and never cancels the exchange.
+     */
+    fun onBrowserHostResumed() {
+        if (browserLaunched && !browserCallbackReceived && browserServer != null) {
+            cancelBrowserSignIn()
+        }
+    }
+
+    /** Cancel the pending browser sign-in, if any. */
+    fun cancelBrowserSignIn() {
+        abortBrowserSignIn(error = tr("Browser sign-in was cancelled."))
+    }
+
+    private fun abortBrowserSignIn(error: String?) {
+        browserCancelled = true
+        browserServer?.stop()
+        browserServer = null
+        browserLaunched = false
+        if (!browserCallbackReceived) {
+            browserJob?.cancel()
+        }
+        browserJob = null
+        _state.update {
+            it.copy(
+                busy = false,
+                browserAuthorizeUrl = null,
+                error = error ?: it.error,
+            )
+        }
+    }
+
     /** Back to URL entry. */
     fun backToUrl() {
         clearPendingInsecure()
+        abortBrowserSignIn(error = null)
         _state.update { it.copy(step = SignInStep.Url, error = null, busy = false) }
     }
 
@@ -326,12 +567,17 @@ class SignInViewModel(
             .forEach { cache?.wipeDashboard(it) }
         credentialStore?.forgetDashboard()
         pendingInsecureAction = null
+        abortBrowserSignIn(error = null)
         _state.update {
             it.copy(
                 url = "",
                 username = "",
                 password = "",
                 token = "",
+                browserOffer = false,
+                browserProvider = null,
+                browserLegacy = false,
+                browserAuthorizeUrl = null,
                 confirmHost = null,
                 pendingInsecureHost = null,
                 error = null,
@@ -404,7 +650,13 @@ class SignInViewModel(
             AuthError.NotHermes -> "That address isn't a Hermes dashboard."
             is AuthError.Network -> "Couldn't reach that address. Check the URL and your network."
             is AuthError.Server -> "The dashboard returned an error (HTTP ${e.status})."
+            AuthError.SessionExpired -> tr("Your sign-in expired. Sign in again.")
+            AuthError.NoSignInMethod -> tr("This dashboard offers no sign-in Conduit can use.")
+            AuthError.UnexpectedResponse -> tr("The dashboard answered unexpectedly. Try again.")
         }
+
+        /** How long the browser sign-in waits for Hermes' loopback redirect (iOS: five minutes). */
+        const val BROWSER_SIGN_IN_TIMEOUT_MS = 5 * 60 * 1000L
 
         /**
          * Insecure-transport warning: `http://` AND host not private. No warning

@@ -708,6 +708,7 @@
     <string name="l_59acfe5899da" formatted="false">"Tono de llamada"</string>
     <string name="l_5a000ad7bd1b" formatted="false">"Omitido"</string>
     <string name="l_5a20763adfb0" formatted="false">"La semana que viene"</string>
+    <string name="l_5a2c286b5b47" formatted="false">"La respuesta del inicio de sesión no era válida."</string>
     <string name="l_5a723b0fa07d" formatted="false">"Mostrar velocidad de respuesta"</string>
     <string name="l_5a7834eab78f" formatted="false">"Quitar %s"</string>
     <string name="l_5aba73ef0c37" formatted="false">"Conduit guarda tus listas de chats, conversaciones recientes y lo que cada pantalla mostró por última vez en este dispositivo para abrirlos al instante mientras se conecta. Cada panel conserva los suyos hasta que cierres sesión en él o lo quites."</string>
@@ -730,6 +731,7 @@
     <string name="l_5dc80069a64b" formatted="false">"Si está activado, Conduit vuelve a escuchar automáticamente tras cada respuesta y sigue escuchando durante los silencios largos hasta que pauses el micrófono. Si está desactivado, la sesión sigue abierta y tú inicias el siguiente turno de escucha manualmente. Esto no cambia los ajustes de Pausar micrófono, Interrumpir, Cerrar ni de la palabra de activación."</string>
     <string name="l_5df275689fa6" formatted="false">"Esta versión de Hermes no puede cambiar el nombre de los proyectos ni eliminarlos."</string>
     <string name="l_5e080b23571b" formatted="false">"%s necesita tu respuesta para continuar."</string>
+    <string name="l_5e5bbf1923ff" formatted="false">"No se completó el inicio de sesión. Puedes volver a Conduit."</string>
     <string name="l_5eb007611152" formatted="false">"No se pudo duplicar el bot: %s"</string>
     <string name="l_5edc9ea7d3f7" formatted="false">"Alguien te invitó a %s"</string>
     <string name="l_5ef41300d2c8" formatted="false">"Tienes el control"</string>
@@ -803,6 +805,7 @@
     <string name="l_6a72085653e4" formatted="false">"Todos"</string>
     <string name="l_6a76cd5e945e" formatted="false">"Cada hora"</string>
     <string name="l_6a978bb57a60" formatted="false">"Tu trabajo finalizó."</string>
+    <string name="l_6ab595175cff" formatted="false">"La respuesta de inicio de sesión no superó su comprobación de seguridad."</string>
     <string name="l_6ac28c223408" formatted="false">"Vista previa completa"</string>
     <string name="l_6aea490895c1" formatted="false">"Marcar como no terminado"</string>
     <string name="l_6b068961c86c" formatted="false">"Pide a Hermes que compruebe el panel"</string>
@@ -1370,6 +1373,7 @@
     <string name="l_b27374eb4ab6" formatted="false">"Este Hermes no ofrece tareas predefinidas."</string>
     <string name="l_b2ca916eebb9" formatted="false">"REINTENTAR"</string>
     <string name="l_b33472d106c5" formatted="false">"Omitir habilidades incluidas"</string>
+    <string name="l_b3631fc91291" formatted="false">"El proveedor de identidad no completó el inicio de sesión."</string>
     <string name="l_b372456bec6c" formatted="false">"Una llamada rápida a un modelo elige para quién es un mensaje. Las @menciones siguen yendo directamente a los miembros que nombres."</string>
     <string name="l_b372f8bdbbfa" formatted="false">"¿Detener la pantalla?"</string>
     <string name="l_b37554f695b1" formatted="false">"Personas"</string>
@@ -1430,6 +1434,7 @@
     <string name="l_b9ef9a7dbdca" formatted="false">"Animar el orbe de la llamada"</string>
     <string name="l_ba164282ffe9" formatted="false">"No se pudo acceder a tu servidor de voz."</string>
     <string name="l_ba20f294bc39" formatted="false">"Reaccionar a esta respuesta"</string>
+    <string name="l_ba36b00ab3d0" formatted="false">"Solo se aceptan devoluciones de llamada GET."</string>
     <string name="l_ba9081f084ad" formatted="false">"Movido a Hecho y despejado. Pulse no aprendió nada de esto."</string>
     <string name="l_bad3509736ea" formatted="false">"Hermes devolvió un token de Qwen Live no válido."</string>
     <string name="l_bae15ef895e9" formatted="false">"Niebla"</string>
@@ -1816,6 +1821,7 @@
     <string name="l_edbd591abc5d" formatted="false">"Último envío %s"</string>
     <string name="l_edcc011cd673" formatted="false">"Como se configuró en otro lugar (%s)"</string>
     <string name="l_edd0631c500b" formatted="false">"No se guardaron las opciones de habilidades, herramientas o MCP."</string>
+    <string name="l_edd26a2c940a" formatted="false">"Respuesta inesperada"</string>
     <string name="l_eddc813f35b1" formatted="false">"Archivado"</string>
     <string name="l_ede40d6d8adc" formatted="false">"Eliminar trabajo"</string>
     <string name="l_edf95fb10ed1" formatted="false">"Comprueba si la aplicación web de Hermes está en marcha: la del gateway (webapp.enabled en config.yaml) o un `hermes dashboard` independiente. Si una lo está, sigue usándola y dime qué puerto usa. Si ninguna lo está, activa la aplicación web en el gateway en lugar de iniciar un `hermes dashboard` aparte. Asegúrate de que la autenticación del panel siga activada."</string>
