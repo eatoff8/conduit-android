@@ -59,6 +59,15 @@ android {
         compose = true
     }
 
+    lint {
+        // Untranslated strings intentionally stay in English until iOS has a translation (tools/l10n/l10n.py).
+        disable += "MissingTranslation"
+        // Keep PR lint fast by focusing on shipping code/resources rather than test fixtures.
+        ignoreTestSources = true
+        // Track pre-existing findings so PRs fail only on newly introduced lint errors.
+        baseline = file("lint-baseline.xml")
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17

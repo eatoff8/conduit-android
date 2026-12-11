@@ -122,6 +122,17 @@ Needs JDK 17 and the Android SDK (`ANDROID_HOME`):
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
+### Testing & pull requests
+
+Run the same automated checks CI runs before opening a PR:
+
+```sh
+./tools/check.sh            # repo/l10n/manifest checks + relay tests + Android unit tests, lint & debug build
+./tools/check.sh --quick    # fast checks only (repo/l10n + relay, no Gradle)
+```
+
+Pull requests run path-filtered GitHub Actions checks (docs-only, `relay/`-only, and tooling PRs skip the Android build automatically).
+
 Signed release builds (GitHub Releases now, Play later) are documented in
 [docs/RELEASE-GITHUB.md](docs/RELEASE-GITHUB.md) and
 [docs/PLAY-RELEASE.md](docs/PLAY-RELEASE.md).
