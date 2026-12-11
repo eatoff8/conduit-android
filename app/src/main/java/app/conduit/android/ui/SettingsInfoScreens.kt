@@ -23,10 +23,12 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -41,6 +43,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -263,9 +267,11 @@ private fun statusOf(state: SocketState): Pair<String, Color> = when (state) {
 
 /**
  * Settings > Connection (iOS `GatewaySettingsDetail`, the parts that need no
- * Hermes call): the server and live status, Reconnect, and signing out of
- * this dashboard. Restart Gateway, diagnostics, Cloudflare Access and extra
- * headers are not built yet.
+ * Hermes call): the server and live status, Reconnect, the optional
+ * Cloudflare Access service token, and signing out of this dashboard.
+ * Restart Gateway, diagnostics and extra headers are not built yet; the
+ * token here is the same one the sign-in screen takes, and interactive
+ * (email-OTP) Access sign-in is not built.
  */
 @Composable
 fun ConnectionSettingsScreen(
@@ -277,8 +283,15 @@ fun ConnectionSettingsScreen(
     /** Null when the phone has no screen lock or biometric to guard with. */
     useBiometrics: Boolean? = null,
     onUseBiometrics: (Boolean) -> Unit = {},
+    /** The saved Cloudflare Access Client ID for this dashboard, and whether a secret is saved. */
+    cfClientId: String = "",
+    cfHasSecret: Boolean = false,
+    onSaveCloudflareAccess: (clientId: String, clientSecret: String) -> Unit = { _, _ -> },
+    onClearCloudflareAccess: () -> Unit = {},
 ) {
     val (statusText, statusColor) = statusOf(socketState)
+    var cfId by remember(cfClientId) { mutableStateOf(cfClientId) }
+    var cfSecret by remember(cfClientId) { mutableStateOf("") }
     InfoPage(tr("Connection"), onBack) {
         if (useBiometrics != null) {
             InfoSection(tr("Sign-in")) {
@@ -295,6 +308,44 @@ fun ConnectionSettingsScreen(
                 onClick = onReconnect,
             )
             Footnote("Reconnect only reconnects Conduit.")
+        }
+        InfoSection(tr("Cloudflare Access")) {
+            Footnote(
+                tr("Only for a dashboard behind Cloudflare Access. Create a service token in Cloudflare Zero Trust and paste its Client ID and secret; the secret stays on this device, bound to this dashboard's address."),
+            )
+            OutlinedTextField(
+                value = cfId,
+                onValueChange = { cfId = it },
+                label = { Text(tr("Cloudflare Client ID")) },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            OutlinedTextField(
+                value = cfSecret,
+                onValueChange = { cfSecret = it },
+                label = { Text(tr("Cloudflare Client Secret")) },
+                placeholder = if (cfHasSecret) {
+                    { Text(tr("Saved — leave blank to keep it")) }
+                } else {
+                    null
+                },
+                singleLine = true,
+                visualTransformation = PasswordVisualTransformation(),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            ActionButton(tr("Save Cloudflare Access Token"), ConduitColors.Aura) {
+                onSaveCloudflareAccess(cfId, cfSecret)
+                cfSecret = ""
+            }
+            if (cfClientId.isNotBlank() || cfHasSecret) {
+                ActionButton(tr("Clear Cloudflare Access Token"), Color(0xFFFF453A)) {
+                    cfId = ""
+                    cfSecret = ""
+                    onClearCloudflareAccess()
+                }
+            }
+            Footnote(tr("Reconnect if sign-in was refused."))
         }
         ActionButton(tr("Sign Out of This Dashboard"), Color(0xFFFF453A), onClick = onSignOut)
     }

@@ -18,6 +18,8 @@ import app.conduit.android.data.RegistryCredentialStore
 import app.conduit.android.data.InstallationId
 import app.conduit.android.data.PinnedReplies
 import app.conduit.android.data.ReplySpeedSetting
+import app.conduit.android.net.CloudflareAccessHolder
+import app.conduit.android.net.CloudflareAccessInterceptor
 import app.conduit.android.push.DashboardRequest
 import app.conduit.android.push.EncryptedPushStore
 import app.conduit.android.push.FileSeenStore
@@ -240,6 +242,9 @@ class ConduitApp : Application() {
         httpClient = OkHttpClient.Builder()
             .pingInterval(25, TimeUnit.SECONDS)   // websocket protocol pings: one slow pong must not drop the socket
             .readTimeout(0, TimeUnit.MILLISECONDS)    // no read timeout for the socket
+            // A dashboard behind Cloudflare Access hears its service token on
+            // every request: probe, login, ticket, REST and the socket handshake.
+            .addInterceptor(CloudflareAccessInterceptor { CloudflareAccessHolder.current })
             .build()
 
         dashboardRegistry = DashboardRegistry(EncryptedRegistryStorage(this))

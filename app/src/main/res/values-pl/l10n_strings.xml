@@ -542,6 +542,7 @@
     <string name="l_45ddf4aabf44_many" formatted="false">"Pominięto jeszcze %s plików."</string>
     <string name="l_45ddf4aabf44_one" formatted="false">"Pominięto jeszcze %s plik."</string>
     <string name="l_45ddf4aabf44_other" formatted="false">"Pominięto jeszcze %s pliku."</string>
+    <string name="l_45dfa907c938" formatted="false">"ID klienta Cloudflare"</string>
     <string name="l_45e118d0563e" formatted="false">"Normalny"</string>
     <string name="l_45e36dd93e0f" formatted="false">"Pomocna"</string>
     <string name="l_468011883f77" formatted="false">"Usunięto z kalendarza"</string>
@@ -1687,6 +1688,7 @@
     <string name="l_dd12f30b1d90" formatted="false">"Pokaż lub przywróć punkty kontrolne plików"</string>
     <string name="l_dd1966fadfe0" formatted="false">"Nowy czat grupowy"</string>
     <string name="l_dd396f235460" formatted="false">"Kompresuj starszy kontekst, gdy okno się zapełnia."</string>
+    <string name="l_dd4e998b70e8" formatted="false">"Klucz tajny klienta Cloudflare"</string>
     <string name="l_dd8a4502f45d" formatted="false">"Kiedy karty „%s” wysyłają powiadomienia"</string>
     <string name="l_ddb64ed3b1df" formatted="false">"Jak dyktowanie"</string>
     <string name="l_de00d27f4bc5" formatted="false">"Nieprawidłowe dane uwierzytelniające Qwen Live."</string>

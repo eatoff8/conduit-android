@@ -528,6 +528,7 @@
     <string name="l_45c956871393" formatted="false">"Paylaşımı aç"</string>
     <string name="l_45ddf4aabf44_one" formatted="false">"%s dosya daha dışarıda bırakıldı."</string>
     <string name="l_45ddf4aabf44_other" formatted="false">"%s dosya daha dışarıda bırakıldı."</string>
+    <string name="l_45dfa907c938" formatted="false">"Cloudflare İstemci Kimliği"</string>
     <string name="l_45e118d0563e" formatted="false">"Normal"</string>
     <string name="l_45e36dd93e0f" formatted="false">"Yardımsever"</string>
     <string name="l_468011883f77" formatted="false">"Takviminizden kaldırıldı"</string>
@@ -1645,6 +1646,7 @@
     <string name="l_dd12f30b1d90" formatted="false">"Dosya kontrol noktalarını listele veya geri yükle"</string>
     <string name="l_dd1966fadfe0" formatted="false">"Yeni Grup Sohbeti"</string>
     <string name="l_dd396f235460" formatted="false">"Pencere dolmaya başladığında eski bağlamı sıkıştır."</string>
+    <string name="l_dd4e998b70e8" formatted="false">"Cloudflare İstemci Gizli Anahtarı"</string>
     <string name="l_dd8a4502f45d" formatted="false">"“%s” kartlarının bildirim zamanı"</string>
     <string name="l_ddb64ed3b1df" formatted="false">"Dikte ile aynı"</string>
     <string name="l_de00d27f4bc5" formatted="false">"Geçersiz Qwen Live kimlik bilgisi."</string>

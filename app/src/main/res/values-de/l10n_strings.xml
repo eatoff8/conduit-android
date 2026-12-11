@@ -528,6 +528,7 @@
     <string name="l_45c956871393" formatted="false">"Teilen einschalten"</string>
     <string name="l_45ddf4aabf44_one" formatted="false">"%s weitere Datei wurde weggelassen."</string>
     <string name="l_45ddf4aabf44_other" formatted="false">"%s weitere Dateien wurden weggelassen."</string>
+    <string name="l_45dfa907c938" formatted="false">"Cloudflare-Client-ID"</string>
     <string name="l_45e118d0563e" formatted="false">"Normal"</string>
     <string name="l_45e36dd93e0f" formatted="false">"Hilfsbereit"</string>
     <string name="l_468011883f77" formatted="false">"Aus deinem Kalender entfernt"</string>
@@ -1645,6 +1646,7 @@
     <string name="l_dd12f30b1d90" formatted="false">"Datei-Checkpoints anzeigen oder wiederherstellen"</string>
     <string name="l_dd1966fadfe0" formatted="false">"Neuer Gruppenchat"</string>
     <string name="l_dd396f235460" formatted="false">"Älteren Kontext komprimieren, wenn das Fenster voll wird."</string>
+    <string name="l_dd4e998b70e8" formatted="false">"Cloudflare-Client-Secret"</string>
     <string name="l_dd8a4502f45d" formatted="false">"Wann „%s“-Karten dich benachrichtigen"</string>
     <string name="l_ddb64ed3b1df" formatted="false">"Wie Diktat"</string>
     <string name="l_de00d27f4bc5" formatted="false">"Ungültige Qwen Live-Zugangsdaten."</string>
