@@ -10,6 +10,7 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.RecordedRequest
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -152,7 +153,7 @@ class RelayClientTest {
     // 43 base64url chars, the relay's nonce shape (see TokenProofTest).
     private val proofNonce = "AbC123_-".repeat(5) + "AbC"
 
-    private fun bodyOf(recorded: okhttp3.RecordedRequest) =
+    private fun bodyOf(recorded: RecordedRequest) =
         Json.parseToJsonElement(recorded.body.readUtf8()).jsonObject
 
     @Test
