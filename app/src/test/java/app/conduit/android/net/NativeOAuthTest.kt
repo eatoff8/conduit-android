@@ -3,6 +3,7 @@ package app.conduit.android.net
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -49,10 +50,12 @@ class NativeOAuthTest {
         assertTrue(url.contains("code_challenge_method=S256"))
         assertTrue(url.contains("state=state-value"))
         assertTrue(url.contains("provider=self-hosted"))
-        assertTrue(url.contains("redirect_uri="))
-        assertTrue(url.contains("127.0.0.1"))
-        assertTrue(url.contains("53123"))
-        assertTrue(url.contains("/callback"))
+        // OkHttp percent-encodes the redirect_uri value in the raw URL, so
+        // assert on the decoded query parameter a server would read.
+        assertEquals(
+            "http://127.0.0.1:53123/callback",
+            url.toHttpUrl().queryParameter("redirect_uri"),
+        )
     }
 
     @Test
