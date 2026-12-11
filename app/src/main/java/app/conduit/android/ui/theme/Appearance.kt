@@ -91,11 +91,22 @@ enum class BotFaceStyle(val key: String, private val titleEn: String, val corner
     }
 }
 
+/**
+ * Corner size equal to [ratio] times the shape's shorter side (`0.2857f` for a squircle, `0.5f` for a circle).
+ * Compose's `CornerSize(Float)` factory interprets floats as raw pixels rather than percentages, so using a
+ * proportional [CornerSize] keeps clipped bot avatars strictly aligned with [BotFaceStyle.cornerRatio] at
+ * every size and display density.
+ */
+private data class FractionalCornerSize(val ratio: Float) : androidx.compose.foundation.shape.CornerSize {
+    override fun toPx(
+        shapeSize: androidx.compose.ui.geometry.Size,
+        density: androidx.compose.ui.unit.Density,
+    ): Float = shapeSize.minDimension * ratio
+}
+
 /** The outline of every bot face and group icon in the picked [BotFaceStyle]. Reads Compose state, so it redraws on a change. */
-fun botFaceShape(): androidx.compose.ui.graphics.Shape =
-    androidx.compose.foundation.shape.RoundedCornerShape(
-        androidx.compose.foundation.shape.CornerSize(AppearanceSettings.faceStyle.cornerRatio * 100f),
-    )
+fun botFaceShape(style: BotFaceStyle = AppearanceSettings.faceStyle): androidx.compose.ui.graphics.Shape =
+    androidx.compose.foundation.shape.RoundedCornerShape(FractionalCornerSize(style.cornerRatio))
 
 /**
  * The appearance choices, read by [ConduitColors] and [app.conduit.android.ui.ConduitTheme].

@@ -266,15 +266,13 @@ private fun roleStyle(role: CardTextRole): TextStyle = when (role) {
     CardTextRole.Mono -> TextStyle(fontSize = 12.sp, fontFamily = FontFamily.Monospace)
 }
 
-private val BadRed = Color(0xFFFF453A)
-
 /** The tone's color (`RichToneColor`, `RichComposedCardViews.swift:221-231`). */
 private fun toneColor(tone: CardTone): Color = when (tone) {
     CardTone.Neutral -> ConduitColors.TextPrimary
     CardTone.Accent -> ConduitColors.Accent
     CardTone.Good -> ConduitColors.Success
     CardTone.Warning -> ConduitColors.Attention
-    CardTone.Bad -> BadRed
+    CardTone.Bad -> ConduitColors.Destructive
 }
 
 /**
@@ -333,9 +331,9 @@ private fun ComposedFieldView(field: CardField, inRow: Boolean, value: String, o
                 // The host takes only a number in range, so a tap waits for one.
                 if (field.numberText(value) == null) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(ConduitIcons.InfoCircle, null, Modifier.size(12.dp), tint = BadRed)
+                        Icon(ConduitIcons.InfoCircle, null, Modifier.size(12.dp), tint = ConduitColors.Destructive)
                         Spacer(Modifier.width(4.dp))
-                        Text(field.numberRange, color = BadRed, fontSize = 12.sp)
+                        Text(field.numberRange, color = ConduitColors.Destructive, fontSize = 12.sp)
                     }
                 }
             }
@@ -661,7 +659,7 @@ internal fun ComposedButtonRow(card: ComposedCard, buttons: List<CardButton>, va
                 }) {
                     Text(
                         tr(button.label),
-                        color = if (button.style == CardButtonStyle.Destructive) BadRed else ConduitColors.Accent,
+                        color = if (button.style == CardButtonStyle.Destructive) ConduitColors.Destructive else ConduitColors.Accent,
                     )
                 }
             },
@@ -673,6 +671,6 @@ internal fun ComposedButtonRow(card: ComposedCard, buttons: List<CardButton>, va
 /** A button's text color and fill (`RichComposedCardViews.swift:482-499`). */
 private fun buttonColors(style: CardButtonStyle): Pair<Color, Color> = when (style) {
     CardButtonStyle.Primary -> Color.White to ConduitColors.Accent
-    CardButtonStyle.Destructive -> BadRed to BadRed.copy(alpha = 0.12f)
+    CardButtonStyle.Destructive -> ConduitColors.Destructive to ConduitColors.Destructive.copy(alpha = 0.12f)
     CardButtonStyle.Plain -> ConduitColors.Accent to ConduitColors.Accent.copy(alpha = 0.12f)
 }

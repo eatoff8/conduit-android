@@ -38,7 +38,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
@@ -273,7 +272,7 @@ private fun BlueprintForm(
                 )
             }
             failure?.let {
-                Text(it, color = BlueprintDestructive, fontSize = 13.sp, lineHeight = 17.sp)
+                Text(it, color = ConduitColors.Destructive, fontSize = 13.sp, lineHeight = 17.sp)
             }
             Column(
                 modifier = Modifier
@@ -514,4 +513,3 @@ private fun blueprintOptionTitle(option: String, field: CronBlueprint.Field, tar
 /** Hermes' reason for a failed read or write, as iOS `UserFacingError.message`. */
 private fun describe(e: Throwable): String = dashboardErrorMessage(e)
 
-private val BlueprintDestructive = Color(0xFFFF453A)

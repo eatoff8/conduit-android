@@ -1,12 +1,35 @@
 package app.conduit.android.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Bedtime
+import androidx.compose.material.icons.rounded.CalendarMonth
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.automirrored.rounded.DirectionsRun
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FitnessCenter
+import androidx.compose.material.icons.rounded.Group
+import androidx.compose.material.icons.rounded.MonitorHeart
+import androidx.compose.material.icons.rounded.MonitorWeight
+import androidx.compose.material.icons.rounded.Restaurant
+import androidx.compose.material.icons.rounded.Science
+import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.Sync
+import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -18,9 +41,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.health.connect.client.PermissionController
 import app.conduit.android.ConduitApp
 import app.conduit.android.data.tr
@@ -30,7 +55,18 @@ import app.conduit.android.health.HealthCategory
 import app.conduit.android.health.HealthConnectSource
 import app.conduit.android.health.HealthHistoryDepth
 import app.conduit.android.location.SyncPause
+import app.conduit.android.ui.theme.AccentButtonStyle
+import app.conduit.android.ui.theme.ConduitAccentButton
 import app.conduit.android.ui.theme.ConduitColors
+import app.conduit.android.ui.theme.ConduitHairlineDivider
+import app.conduit.android.ui.theme.ConduitSectionHeader
+import app.conduit.android.ui.theme.ConduitSettingsCard
+import app.conduit.android.ui.theme.SettingsInfoRow
+import app.conduit.android.ui.theme.SettingsNoticeBanner
+import app.conduit.android.ui.theme.SettingsSegmentedBar
+import app.conduit.android.ui.theme.SettingsStatusPill
+import app.conduit.android.ui.theme.SettingsSubpageScaffold
+import app.conduit.android.ui.theme.SettingsToggleRow
 import java.text.DateFormat
 import java.util.Date
 
@@ -92,9 +128,9 @@ internal object HealthSettingsText {
 }
 
 /**
- * Settings > Health, after iOS `HealthSettingsViews`: share what Health Connect holds with
- * Hermes, by group, with a history depth. Written in a cloud sandbox without an Android SDK:
- * not compiled.
+ * Settings > Health: share what Health Connect holds with Hermes, by group, with a history depth.
+ * Preserves Play prominent disclosure consent (`HealthSettingsText.consent`) and Health Connect
+ * permission flow untouched.
  */
 @Composable
 fun HealthSettingsScreen(onBack: () -> Unit) {
@@ -123,77 +159,236 @@ fun HealthSettingsScreen(onBack: () -> Unit) {
     val profile = destination?.profile ?: "default"
     val host = destination?.host.orEmpty()
 
-    InfoPage(tr("Health data for Hermes"), onBack) {
+    BackHandler(onBack = onBack)
+    SettingsSubpageScaffold(
+        title = tr("Health data for Hermes"),
+        subtitle = if (prefs.isOn) trf("Sharing with %s", profile) else tr("Off by default"),
+        onBack = onBack,
+        actions = {
+            SettingsStatusPill(
+                label = if (prefs.isOn) tr("Sharing") else tr("Off"),
+                color = if (prefs.isOn) ConduitColors.Success else ConduitColors.TextSecondary,
+            )
+        },
+    ) {
+        // E2EE privacy summary banner
+        item(key = "health-e2ee") {
+            ConduitSettingsCard(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.Top,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .background(ConduitColors.Accent.copy(alpha = 0.14f)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.VerifiedUser,
+                            contentDescription = null,
+                            tint = ConduitColors.Accent,
+                            modifier = Modifier.size(19.dp),
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            text = tr("Sealed end to end"),
+                            style = MaterialTheme.typography.titleSmall,
+                            color = ConduitColors.TextPrimary,
+                        )
+                        Text(
+                            text = HealthSettingsText.consent(profile, host.ifBlank { tr("your Hermes host") }),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = ConduitColors.TextSecondary,
+                        )
+                    }
+                }
+            }
+        }
+
         if (ui.availability != HealthAvailability.AVAILABLE) {
-            InfoSection(tr("Health Connect")) {
-                Footnote(
-                    if (ui.availability == HealthAvailability.NEEDS_INSTALL_OR_UPDATE) tr("Install or update Health Connect from Google Play to share health data.")
-                    else tr("Health Connect isn't available on this phone."),
+            item(key = "health-unavailable") {
+                SettingsNoticeBanner(
+                    message = if (ui.availability == HealthAvailability.NEEDS_INSTALL_OR_UPDATE) {
+                        tr("Install or update Health Connect from Google Play to share health data.")
+                    } else {
+                        tr("Health Connect isn't available on this phone.")
+                    },
                 )
             }
         }
 
         if (prefs.isOn) {
-            InfoSection(tr("Sharing")) {
-                Footnote(trf("Sharing with %s on %s", profile, host))
-                ui.sync.lastSyncMillis?.let {
-                    Footnote(trf("Last synced %s", DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(it))))
-                }
-                ui.pause?.let { Text(HealthSettingsText.pause(it), color = ConduitColors.Attention, fontSize = 13.sp, lineHeight = 17.sp) }
-                ui.lastError?.let { Text(it, color = ConduitColors.Attention, fontSize = 13.sp, lineHeight = 17.sp) }
-                ui.sync.backfillCursorMillis?.let { cursor ->
-                    val target = ui.sync.historyStartMillis
-                    if (target != null && cursor > target) {
-                        Footnote(trf("Bringing in history: back to %s so far.", DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(cursor))))
+            item(key = "health-sharing-status") {
+                ConduitSectionHeader(title = tr("Sharing"), horizontalPadding = 0.dp)
+                ConduitSettingsCard(modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        SettingsInfoRow(
+                            label = tr("Destination"),
+                            value = trf("%s on %s", profile, host.ifBlank { "—" }),
+                        )
+                        ui.sync.lastSyncMillis?.let {
+                            ConduitHairlineDivider(insetStart = 14.dp)
+                            SettingsInfoRow(
+                                label = tr("Last synced"),
+                                value = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(it)),
+                            )
+                        }
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            ui.pause?.let {
+                                SettingsNoticeBanner(message = HealthSettingsText.pause(it))
+                            }
+                            ui.lastError?.let {
+                                SettingsNoticeBanner(message = it, isError = true)
+                            }
+                            ui.sync.backfillCursorMillis?.let { cursor ->
+                                val target = ui.sync.historyStartMillis
+                                if (target != null && cursor > target) {
+                                    Footnote(
+                                        trf(
+                                            "Bringing in history: back to %s so far.",
+                                            DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(cursor)),
+                                        ),
+                                    )
+                                }
+                            }
+                            ConduitAccentButton(
+                                label = if (ui.syncing) tr("Syncing…") else tr("Sync now"),
+                                icon = Icons.Rounded.Sync,
+                                style = AccentButtonStyle.TONAL,
+                                enabled = !ui.syncing,
+                                onClick = { controller.sync(force = true) },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
                     }
                 }
-                ActionButton(if (ui.syncing) tr("Syncing…") else tr("Sync now"), ConduitColors.Accent, enabled = !ui.syncing) { controller.sync(force = true) }
             }
         }
 
-        InfoSection(tr("What to share")) {
-            HealthSettingsText.shown.forEach { category ->
-                SharingSwitchRow(HealthSettingsText.title(category), category in draft, enabled = ui.availability == HealthAvailability.AVAILABLE) { on ->
-                    draft = if (on) draft + category else draft - category
-                    // Already sharing: a change applies at once (turning every group off stops sharing).
-                    if (prefs.isOn) {
-                        if (draft.isEmpty()) controller.setCategories(draft) else askAndApply()
+        item(key = "health-categories") {
+            ConduitSectionHeader(
+                title = tr("What to share"),
+                count = draft.size,
+                horizontalPadding = 0.dp,
+            )
+            ConduitSettingsCard(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    HealthSettingsText.shown.forEachIndexed { index, category ->
+                        if (index > 0) ConduitHairlineDivider()
+                        SettingsToggleRow(
+                            title = HealthSettingsText.title(category),
+                            subtitle = HealthSettingsText.detail(category),
+                            icon = healthCategoryIcon(category),
+                            iconTint = ConduitColors.Accent,
+                            checked = category in draft,
+                            enabled = ui.availability == HealthAvailability.AVAILABLE,
+                            onCheckedChange = { on ->
+                                draft = if (on) draft + category else draft - category
+                                // Already sharing: a change applies at once (turning every group off stops sharing).
+                                if (prefs.isOn) {
+                                    if (draft.isEmpty()) controller.setCategories(draft) else askAndApply()
+                                }
+                            },
+                        )
+                    }
+                    ConduitHairlineDivider(insetStart = 14.dp)
+                    Box(modifier = Modifier.padding(14.dp)) {
+                        Footnote(tr("Health Connect has no mobility, symptom or hearing data, and sends no detailed readings, so those groups from the iPhone app aren't here."))
                     }
                 }
-                Footnote(HealthSettingsText.detail(category))
             }
-            Footnote(tr("Health Connect has no mobility, symptom or hearing data, and sends no detailed readings, so those groups from the iPhone app aren't here."))
         }
 
-        InfoSection(tr("History")) {
-            SharingChoiceRow(tr("History"), HealthSettingsText.depth(prefs.history), HealthHistoryDepth.entries.map { HealthSettingsText.depth(it) }) {
-                controller.setHistory(HealthHistoryDepth.entries[it])
+        item(key = "health-history") {
+            ConduitSectionHeader(title = tr("History"), horizontalPadding = 0.dp)
+            ConduitSettingsCard(modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    SettingsSegmentedBar(
+                        options = HealthHistoryDepth.entries,
+                        selectedOption = prefs.history,
+                        labelOf = { depth ->
+                            when (depth) {
+                                HealthHistoryDepth.DAYS_30 -> tr("30d")
+                                HealthHistoryDepth.DAYS_90 -> tr("90d")
+                                HealthHistoryDepth.YEAR -> tr("1y")
+                                HealthHistoryDepth.ALL -> tr("All")
+                            }
+                        },
+                        descriptionOf = { HealthSettingsText.depth(it) },
+                        onSelect = { controller.setHistory(it) },
+                    )
+                    Footnote(tr("How far back Conduit sends. Older than 30 days needs Health Connect's history permission."))
+                }
             }
-            Footnote(tr("How far back Conduit sends. Older than 30 days needs Health Connect's history permission."))
         }
 
         if (prefs.isOn) {
-            InfoSection(tr("Other profiles")) {
-                SharingSwitchRow(tr("Other profiles"), prefs.otherProfiles) { controller.setOtherProfiles(it) }
-                Footnote(trf("When this is on, other Hermes profiles on %s that are paired with this phone can read your health data.", host.ifBlank { tr("this host") }))
+            item(key = "health-other-profiles") {
+                ConduitSectionHeader(title = tr("Other profiles"), horizontalPadding = 0.dp)
+                ConduitSettingsCard(modifier = Modifier.fillMaxWidth()) {
+                    SettingsToggleRow(
+                        title = tr("Other profiles"),
+                        subtitle = trf(
+                            "When this is on, other Hermes profiles on %s that are paired with this phone can read your health data.",
+                            host.ifBlank { tr("this host") },
+                        ),
+                        icon = Icons.Rounded.Group,
+                        iconTint = ConduitColors.AuraText,
+                        checked = prefs.otherProfiles,
+                        onCheckedChange = { controller.setOtherProfiles(it) },
+                    )
+                }
             }
         }
 
-        if (!prefs.isOn) {
-            InfoSection(tr("Sharing")) {
-                ActionButton(
-                    tr("Turn on sharing"), ConduitColors.Accent,
-                    enabled = draft.isNotEmpty() && ui.availability == HealthAvailability.AVAILABLE && destination != null,
-                ) { consent = true }
-                if (ui.deletePending) {
-                    Footnote(tr("Sharing is off. The host couldn't be reached, so Conduit deletes the data there the next time it connects."))
-                } else {
-                    Footnote(tr("Sharing is off."))
+        item(key = "health-toggle-action") {
+            if (!prefs.isOn) {
+                ConduitSettingsCard(modifier = Modifier.fillMaxWidth()) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        ConduitAccentButton(
+                            label = tr("Turn on sharing"),
+                            icon = Icons.Rounded.Favorite,
+                            style = AccentButtonStyle.PRIMARY,
+                            enabled = draft.isNotEmpty() && ui.availability == HealthAvailability.AVAILABLE && destination != null,
+                            onClick = { consent = true },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        if (ui.deletePending) {
+                            Footnote(tr("Sharing is off. The host couldn't be reached, so Conduit deletes the data there the next time it connects."))
+                        } else {
+                            Footnote(tr("Sharing is off."))
+                        }
+                    }
                 }
-            }
-        } else {
-            InfoSection(tr("Turn off")) {
-                ActionButton(tr("Turn off sharing"), ConduitColors.Attention) { confirmOff = true }
+            } else {
+                ConduitAccentButton(
+                    label = tr("Turn off sharing"),
+                    icon = Icons.Rounded.Close,
+                    style = AccentButtonStyle.DESTRUCTIVE,
+                    onClick = { confirmOff = true },
+                    modifier = Modifier.fillMaxWidth(),
+                )
             }
         }
     }
@@ -201,29 +396,82 @@ fun HealthSettingsScreen(onBack: () -> Unit) {
     if (consent) {
         AlertDialog(
             onDismissRequest = { consent = false },
-            title = { Text(tr("Health data for Hermes")) },
-            text = { Text(HealthSettingsText.consent(profile, host.ifBlank { tr("your Hermes host") })) },
-            confirmButton = { TextButton(onClick = { consent = false; askAndApply() }) { Text(tr("Turn on")) } },
-            dismissButton = { TextButton(onClick = { consent = false }) { Text(tr("Not now")) } },
+            shape = RoundedCornerShape(24.dp),
+            containerColor = MaterialTheme.colorScheme.surface,
+            title = {
+                Text(
+                    text = tr("Health data for Hermes"),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = ConduitColors.TextPrimary,
+                )
+            },
+            text = {
+                Text(
+                    text = HealthSettingsText.consent(profile, host.ifBlank { tr("your Hermes host") }),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = ConduitColors.TextSecondary,
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { consent = false; askAndApply() }) {
+                    Text(tr("Turn on"), color = ConduitColors.Accent, fontWeight = FontWeight.SemiBold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { consent = false }) {
+                    Text(tr("Not now"), color = ConduitColors.TextSecondary)
+                }
+            },
         )
     }
 
     if (confirmOff) {
         AlertDialog(
             onDismissRequest = { confirmOff = false },
-            title = { Text(tr("Turn off sharing")) },
-            text = { Text(tr("Conduit stops sending health data. Delete what the host already has too?")) },
+            shape = RoundedCornerShape(24.dp),
+            containerColor = MaterialTheme.colorScheme.surface,
+            title = {
+                Text(
+                    text = tr("Turn off sharing"),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = ConduitColors.TextPrimary,
+                )
+            },
+            text = {
+                Text(
+                    text = tr("Conduit stops sending health data. Delete what the host already has too?"),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = ConduitColors.TextSecondary,
+                )
+            },
             confirmButton = {
                 TextButton(onClick = { confirmOff = false; controller.turnOff(deleteFromHost = true) }) {
-                    Text(tr("Turn off and delete"), color = ConduitColors.Attention)
+                    Text(tr("Turn off and delete"), color = ConduitColors.Destructive, fontWeight = FontWeight.SemiBold)
                 }
             },
             dismissButton = {
                 Row {
-                    TextButton(onClick = { confirmOff = false; controller.turnOff(deleteFromHost = false) }) { Text(tr("Turn off, keep it")) }
-                    TextButton(onClick = { confirmOff = false }) { Text(tr("Cancel")) }
+                    TextButton(onClick = { confirmOff = false; controller.turnOff(deleteFromHost = false) }) {
+                        Text(tr("Turn off, keep it"), color = ConduitColors.Accent)
+                    }
+                    TextButton(onClick = { confirmOff = false }) {
+                        Text(tr("Cancel"), color = ConduitColors.TextSecondary)
+                    }
                 }
             },
         )
     }
+}
+
+private fun healthCategoryIcon(category: HealthCategory): ImageVector = when (category) {
+    HealthCategory.ACTIVITY -> Icons.AutoMirrored.Rounded.DirectionsRun
+    HealthCategory.HEART -> Icons.Rounded.Favorite
+    HealthCategory.SLEEP -> Icons.Rounded.Bedtime
+    HealthCategory.WORKOUTS -> Icons.Rounded.FitnessCenter
+    HealthCategory.BODY -> Icons.Rounded.MonitorWeight
+    HealthCategory.VITALS -> Icons.Rounded.MonitorHeart
+    HealthCategory.FITNESS -> Icons.Rounded.Speed
+    HealthCategory.CYCLE -> Icons.Rounded.CalendarMonth
+    HealthCategory.NUTRITION -> Icons.Rounded.Restaurant
+    else -> Icons.Rounded.Science
 }

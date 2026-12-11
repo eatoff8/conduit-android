@@ -1,15 +1,13 @@
 package app.conduit.android.ui
 
-import app.conduit.android.data.tr
-import app.conduit.android.data.trf
-import app.conduit.android.proto.BotMode
-import app.conduit.android.proto.BotProfile
-import android.content.Context
 import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -21,15 +19,20 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -37,20 +40,34 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Chat
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Description
-import androidx.compose.material.icons.filled.Layers
-import androidx.compose.material.icons.filled.Photo
-import androidx.compose.material.icons.filled.PhotoCamera
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.outlined.Mic
+import androidx.compose.material.icons.automirrored.rounded.CallSplit
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.rounded.AttachFile
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.ChatBubbleOutline
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentPaste
+import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.FlashOn
+import androidx.compose.material.icons.rounded.FormatQuote
+import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.OpenInFull
+import androidx.compose.material.icons.rounded.PhotoCamera
+import androidx.compose.material.icons.rounded.PhotoLibrary
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.WorkHistory
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
@@ -62,21 +79,30 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.conduit.android.data.Attachment
 import app.conduit.android.data.AttachmentKind
@@ -89,31 +115,32 @@ import app.conduit.android.data.ComposerSendChoice
 import app.conduit.android.data.PastedText
 import app.conduit.android.data.StageResult
 import app.conduit.android.data.composerSendChoices
+import app.conduit.android.data.tr
+import app.conduit.android.data.trf
+import app.conduit.android.proto.BotMode
+import app.conduit.android.proto.BotProfile
+import app.conduit.android.ui.theme.AccentButtonStyle
+import app.conduit.android.ui.theme.ClampedFontScale
+import app.conduit.android.ui.theme.ConduitAccentButton
+import app.conduit.android.ui.theme.ConduitBackdrop
 import app.conduit.android.ui.theme.ConduitColors
+import app.conduit.android.ui.theme.ConduitMotion
+import app.conduit.android.ui.theme.ConduitRadius
+import app.conduit.android.ui.theme.ConduitSheetHeader
+import app.conduit.android.ui.theme.conduitPressable
+import app.conduit.android.ui.theme.rememberReduceMotion
 import app.conduit.android.voice.ComposerDictation
-import app.conduit.android.voice.ComposerDictationService
-import app.conduit.android.voice.DictationCustomWords
 import coil3.compose.AsyncImage
 import java.io.File
+import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** iOS `composerFoundation` (`ComposerBar.swift:561`): near black on dark, white on light. */
-private val ComposerFoundation: Color get() = if (app.conduit.android.ui.theme.AppearanceSettings.isDark) Color(0xFF12141B) else Color.White
-private val ComposerStroke: Color get() = ConduitColors.overlay(0.14f)
-
 /**
- * The agent the composer's placeholder names: the bot whose chat is open, as
- * iOS `AppState+BotMode.swift composerPlaceholder` does with the chat's own
- * profile.
+ * The agent the composer's placeholder names: the bot whose chat is open.
  */
 internal object ComposerPlaceholder {
-    /**
-     * The chat's profile in the roster names it, else its profile name
-     * capitalized. The default profile stays "Hermes", the name this app's
-     * transcript header shows.
-     */
     fun agentName(profile: String?, roster: List<BotProfile>): String {
         val shown = profile?.trim().orEmpty()
         if (shown.isEmpty() || BotMode.isDefaultProfile(shown)) {
@@ -138,6 +165,28 @@ internal object ComposerPlaceholder {
         if (!BotMode.isDefaultProfile(bot.name)) return bot.displayLabel
         return ChatViewModel.AGENT_NAME
     }
+}
+
+/**
+ * How the composer lays itself out: resting, the field and its controls share one row;
+ * in use, the field spans the card and the controls wait in a row below.
+ */
+internal object ComposerLayoutPolicy {
+    /** The visual gap between two 32 pt round controls. */
+    val CONTROL_SPACING = 12.dp
+
+    fun rests(
+        hasText: Boolean,
+        hasFocus: Boolean,
+        hasReply: Boolean,
+        action: ComposerAction,
+        hasAttachments: Boolean = false,
+        isDictating: Boolean = false,
+    ): Boolean =
+        !hasText && !hasFocus && !hasReply && !hasAttachments && !isDictating &&
+            action != ComposerAction.Steer &&
+            action != ComposerAction.Interrupt &&
+            action != ComposerAction.Queue
 }
 
 /**
@@ -206,51 +255,12 @@ internal class ComposerTextFieldSync(initialText: String) {
 }
 
 /**
- * How the composer lays itself out, copied from iOS V2
- * (`Conduit/Views/Components/ComposerBar.swift:900-950, 1155-1170,
- * 1251-1268`): resting, the field and its controls share one row; in use,
- * the field spans the card and the controls wait in a row below. The round
- * controls keep iOS' 12 pt visual gap (`controlSpacing`,
- * ComposerBar.swift:1245-1248).
+ * Full-width frosted/opaque floating composer capsule:
+ * integrates `+` attach menu, `ModelChip`, `ContextRing`, `Mic` (tap = dictation, long-press = live voice),
+ * `OpenInFull` full-screen editor dialog, frosted quote/attachment chips, and rounded Send/Stop/Busy-mode
+ * controls without any separate external floating Voice FAB.
  */
-internal object ComposerLayoutPolicy {
-    /** The visual gap between two 32 pt round controls (`controlSpacing`, ComposerBar.swift:1247). */
-    val CONTROL_SPACING = 12.dp
-
-    /**
-     * iOS V2 `rests` (`ComposerBar.swift:1155-1158`) with its
-     * `composerInUse` rule (`ComposerBar.swift:1146-1153`): a focus, a
-     * draft, a staged attachment, a quoted reply, or a
-     * steer/queue/interrupt action expands the composer; Send, Stop and
-     * Unavailable rest (`turnControlExpandsComposer`,
-     * ComposerBar.swift:1174-1178).
-     */
-    fun rests(
-        hasText: Boolean,
-        hasFocus: Boolean,
-        hasReply: Boolean,
-        action: ComposerAction,
-        hasAttachments: Boolean = false,
-        /** A dictation is starting or running: iOS counts it as the composer in use (ComposerBar.swift:1142). */
-        isDictating: Boolean = false,
-    ): Boolean =
-        !hasText && !hasFocus && !hasReply && !hasAttachments && !isDictating &&
-            action != ComposerAction.Steer &&
-            action != ComposerAction.Interrupt &&
-            action != ComposerAction.Queue
-}
-
-/**
- * The chat composer, copied from iOS V2 (`ComposerBar.swift:900-950`): one
- * capsule with the attach "+" inside it, the field, the dictation mic and the
- * one round action button, then the gold voice circle beside it
- * (`V2VoiceButton.diameter`, V2VoiceButton.swift:77). While in use the field
- * takes the card's width and the controls move to a row below.
- *
- * Photos, camera shots, documents and long pastes stage as chips above the
- * field (iOS `attachmentStrip`, ComposerBar.swift:1590-1625): a thumbnail or
- * type icon, the name, its type and size, and a remove ×.
- */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun Composer(
     text: String,
@@ -271,14 +281,20 @@ fun Composer(
     onOpenAttachment: (Attachment) -> Unit = {},
     /** How full this chat's context window is, shown in the composer's ring. */
     contextPercent: Double = 0.0,
-    /** Tapping the ring opens the Context sheet; null hides it (a chat that isn't open). */
+    /** Tapping the ring opens the Context sheet; null hides it. */
     onOpenContext: (() -> Unit)? = null,
-    /** The gold voice circle: opens the voice conversation in this chat. */
+    /** Long-pressing Mic opens the live voice conversation in this chat. */
     onVoice: () -> Unit = { comingSoon() },
     modifier: Modifier = Modifier,
+    /** Active model name shown in the expanded composer's ModelChip when available. */
+    modelName: String? = null,
+    /** Tapping the ModelChip opens the model & reasoning picker; null disables the chip. */
+    onOpenModelPicker: (() -> Unit)? = null,
 ) {
     var focused by remember { mutableStateOf(false) }
+    var fullEditorOpen by remember { mutableStateOf(false) }
     val context = LocalContext.current
+    val view = LocalView.current
     val device by ChatDeviceSettings.values.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     val stagePaste: (String) -> Unit = { pasted ->
@@ -305,7 +321,19 @@ fun Composer(
         action = action,
         hasAttachments = attachments.isNotEmpty(),
     )
+    val showExpandEditorIcon = text.length >= 180 || text.count { it == '\n' } >= 3
 
+    val pickers = rememberAttachmentPickers(
+        onAttachmentAdded = onAttachmentAdded,
+        onAttachmentFailed = onAttachmentFailed,
+    )
+    val reduceMotion = rememberReduceMotion()
+    val horizontalPad by animateDpAsState(
+        targetValue = if (rests) 16.dp else 12.dp,
+        animationSpec = ConduitMotion.responseSpec(reduceMotion),
+        label = "composerHorizontalPadding",
+    )
+    val composerShape = RoundedCornerShape(ConduitRadius.Composer)
     val textSync = remember { ComposerTextFieldSync(text) }
     var textFieldValue by remember {
         mutableStateOf(TextFieldValue(text = text, selection = TextRange(text.length)))
@@ -318,16 +346,15 @@ fun Composer(
         }
     }
 
-    // The field keeps one fixed slot in the tree so it never detaches: the
-    // resting and in-use layouts differ only in the padding around it and in
-    // which controls sit beside it, never in where the field itself lives.
+    // Keep one fixed BasicTextField slot in the tree so focus never drops on resting/expanded morph.
     val field: @Composable (Modifier) -> Unit = { fieldModifier ->
         BasicTextField(
             value = syncedTextFieldValue,
             onValueChange = { next ->
-                val previousText = syncedTextFieldValue.text
-                if (next.text != previousText) {
-                    // Typed here: a dictation ends there, keeping its words.
+                val previousText = textFieldValue.text
+                if (next.text == previousText) {
+                    textFieldValue = next
+                } else {
                     dictation.service.yieldToTyping()
                     val inserted = PastedText.inserted(previousText, next.text)
                     if (inserted != null && PastedText.becomesAttachment(inserted)) {
@@ -337,18 +364,15 @@ fun Composer(
                         textFieldValue = next
                         onTextChange(next.text)
                     }
-                } else {
-                    textFieldValue = next
                 }
             },
             modifier = fieldModifier.onFocusChanged { focused = it.isFocused },
             textStyle = TextStyle(
                 color = ConduitColors.TextPrimary,
-                fontSize = 17.sp,
+                fontSize = 16.sp,
                 lineHeight = 22.sp,
             ),
-            // Settings › Chat's typing choices: Return sends when asked to,
-            // else it starts a new line in this multi-line field.
+            cursorBrush = SolidColor(ConduitColors.Accent),
             keyboardOptions = KeyboardOptions(
                 capitalization = if (device.autocorrect) {
                     KeyboardCapitalization.Sentences
@@ -362,132 +386,154 @@ fun Composer(
             maxLines = 6,
             decorationBox = { inner ->
                 Box(
-                    Modifier.padding(end = 8.dp),
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(end = 6.dp),
                     contentAlignment = Alignment.CenterStart,
                 ) {
                     if (text.isEmpty()) {
                         Text(
                             text = tr(placeholder),
-                            color = ConduitColors.TextSecondary,
-                            fontSize = 17.sp,
+                            color = ConduitColors.TextTertiary,
+                            fontSize = 16.sp,
                             lineHeight = 22.sp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
-                    // The 8dp end padding above is trailing slack inside the
-                    // text layout: when a line exactly fills the field width,
-                    // the last glyph's ink and the caret at its end are
-                    // clipped at the layout edge (iOS' text container
-                    // reserves fragment padding there).
                     inner()
                 }
             },
         )
     }
 
-    val pickers = rememberAttachmentPickers(
-        onAttachmentAdded = onAttachmentAdded,
-        onAttachmentFailed = onAttachmentFailed,
-    )
-
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .navigationBarsPadding()
-            .imePadding()
-            .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 10.dp),
+            .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
+            .padding(horizontal = horizontalPad)
+            .padding(top = 6.dp, bottom = 10.dp),
     ) {
-        Box(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                // iOS gives the gold voice button its spot only beside the
-                // resting bar (`trailingInset`, ComposerBar.swift:595-601,
-                // 1217-1221); an in-use composer takes the full width.
-                .then(if (rests) Modifier.padding(end = 68.dp) else Modifier)
-                .background(ComposerFoundation, RoundedCornerShape(30.dp))
-                .border(1.dp, ComposerStroke, RoundedCornerShape(30.dp)),
+                .clip(composerShape)
+                .background(ConduitColors.ComposerSurface, composerShape)
+                .border(1.dp, ConduitColors.ComposerStroke, composerShape)
+                .animateContentSize(animationSpec = ConduitMotion.responseSpec(reduceMotion)),
         ) {
+            // Stable chip container slot above the field so focus is preserved when chips change.
             Column {
-                // The reply chip and the attachment strip share one always
-                // present slot, so the field below never moves between
-                // parents when they appear or go (it lost focus before).
-                Column {
-                    if (replyReference != null) {
-                        ReplyReferenceChip(
-                            reference = replyReference,
-                            onRemove = onRemoveReply,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                        )
-                    }
-                    if (attachments.isNotEmpty()) {
-                        AttachmentStrip(
-                            attachments = attachments,
-                            onRemove = onAttachmentRemoved,
-                            onOpen = onOpenAttachment,
+                if (replyReference != null) {
+                    ReplyReferenceChip(
+                        reference = replyReference,
+                        onRemove = onRemoveReply,
+                        modifier = Modifier.padding(start = 10.dp, end = 10.dp, top = 10.dp),
+                    )
+                }
+                if (attachments.isNotEmpty()) {
+                    AttachmentStrip(
+                        attachments = attachments,
+                        onRemove = onAttachmentRemoved,
+                        onOpen = onOpenAttachment,
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .then(if (rests) Modifier.padding(horizontal = 6.dp, vertical = 4.dp) else Modifier),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = if (rests) Arrangement.spacedBy(2.dp) else Arrangement.Start,
+            ) {
+                Box {
+                    if (rests) {
+                        AttachButton(
+                            onCamera = pickers.takePhoto,
+                            onPhotoLibrary = pickers.pickPhotos,
+                            onDocument = pickers.pickDocument,
                         )
                     }
                 }
-                // iOS' resting row (ComposerBar.swift:906-944): attach, the
-                // field, then its trailing controls. In use, the same row keeps
-                // only the full-width field and the controls drop below
-                // (ComposerBar.swift:894-948); the field itself never moves.
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .then(
-                            if (rests) {
-                                Modifier.padding(start = 6.dp, end = 6.dp, top = 6.dp, bottom = 6.dp)
-                            } else {
-                                Modifier
-                            },
-                        ),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    // Leading and trailing slots are always emitted, empty
-                    // when in use: the field's index in the row never changes.
-                    Box {
-                        if (rests) {
-                            AttachButton(
-                                onCamera = pickers.takePhoto,
-                                onPhotoLibrary = pickers.pickPhotos,
-                                onDocument = pickers.pickDocument,
-                            )
-                        }
-                    }
+                Box(modifier = Modifier.weight(1f)) {
                     field(
                         Modifier
-                            .weight(1f)
+                            .fillMaxWidth()
                             .then(
                                 if (rests) {
-                                    Modifier.padding(horizontal = 10.dp, vertical = 12.dp)
+                                    Modifier.padding(vertical = 8.dp, horizontal = 4.dp)
                                 } else {
-                                    Modifier.padding(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 2.dp)
+                                    Modifier.padding(
+                                        start = 18.dp,
+                                        end = if (showExpandEditorIcon) 48.dp else 18.dp,
+                                        top = 14.dp,
+                                        bottom = 6.dp,
+                                    )
                                 },
                             ),
                     )
-                    Box {
-                        if (rests) {
-                            TrailingControls(
-                                action = action,
-                                isSlashCommand = isSlashCommand,
-                                onSend = onSend,
-                                onStop = onStop,
-                                onSubmitMode = onSubmitMode,
-                                onPickChoice = onPickChoice,
-                                contextPercent = contextPercent,
-                                onOpenContext = onOpenContext,
-                                dictation = dictation,
+                    if (!rests && showExpandEditorIcon) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(top = 4.dp, end = 4.dp)
+                                .size(44.dp)
+                                .clip(CircleShape)
+                                .clickable(role = Role.Button) {
+                                    Haptics.tap(view)
+                                    fullEditorOpen = true
+                                }
+                                .semantics { contentDescription = tr("Expand full-screen editor") },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.OpenInFull,
+                                contentDescription = null,
+                                tint = ConduitColors.TextSecondary,
+                                modifier = Modifier.size(18.dp),
                             )
                         }
                     }
                 }
-                if (!rests) {
-                    // In use, every control sits in the row below the field.
+                Box {
+                    if (rests) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            ComposerMicButton(
+                                onTap = {
+                                    Haptics.tap(view)
+                                    dictation.onMicTap()
+                                },
+                                onLongPress = {
+                                    Haptics.longPress(view)
+                                    onVoice()
+                                },
+                            )
+                            if (onOpenContext != null) {
+                                ComposerContextRing(
+                                    percent = contextPercent,
+                                    onClick = onOpenContext,
+                                )
+                            }
+                            if (action == ComposerAction.Stop) {
+                                ComposerActionButton(
+                                    action = action,
+                                    isSlashCommand = isSlashCommand,
+                                    onTap = onStop,
+                                    onPickChoice = onPickChoice,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (!rests) {
+                ClampedFontScale(maxFontScale = 1.25f) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(start = 10.dp, end = 10.dp, top = 8.dp, bottom = 10.dp),
+                            .padding(start = 6.dp, end = 6.dp, top = 2.dp, bottom = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         AttachButton(
@@ -495,46 +541,94 @@ fun Composer(
                             onPhotoLibrary = pickers.pickPhotos,
                             onDocument = pickers.pickDocument,
                         )
-                        Spacer(Modifier.weight(1f))
-                        TrailingControls(
-                            action = action,
-                            isSlashCommand = isSlashCommand,
-                            onSend = onSend,
-                            onStop = onStop,
-                            onSubmitMode = onSubmitMode,
-                            onPickChoice = onPickChoice,
-                            contextPercent = contextPercent,
-                            onOpenContext = onOpenContext,
-                            dictation = dictation,
-                        )
+
+                        // Single weighted slot absorbs all free width between "+" and the trailing
+                        // actions so ContextRing, Mic, and Send stay flush-right on wide screens
+                        // while long model names ellipsize cleanly without pushing actions off.
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(horizontal = 4.dp),
+                            contentAlignment = Alignment.CenterStart,
+                        ) {
+                            if (!modelName.isNullOrBlank()) {
+                                ModelChip(
+                                    modelName = modelName,
+                                    onClick = { onOpenModelPicker?.invoke() },
+                                    enabled = onOpenModelPicker != null,
+                                )
+                            }
+                        }
+
+                        if (onOpenContext != null) {
+                            ComposerContextRing(
+                                percent = contextPercent,
+                                onClick = onOpenContext,
+                            )
+                        }
+
+                        if (!dictationHoldsSlot) {
+                            ComposerMicButton(
+                                onTap = {
+                                    Haptics.tap(view)
+                                    dictation.onMicTap()
+                                },
+                                onLongPress = {
+                                    Haptics.longPress(view)
+                                    onVoice()
+                                },
+                            )
+                        }
+
+                        if (dictationHoldsSlot) {
+                            Spacer(Modifier.width(4.dp))
+                            DictationStopButton(service = dictation.service)
+                        } else {
+                            ComposerActionButton(
+                                action = action,
+                                isSlashCommand = isSlashCommand,
+                                onTap = {
+                                    when (action) {
+                                        ComposerAction.Send -> {
+                                            Haptics.tap(view)
+                                            onSend()
+                                        }
+                                        ComposerAction.Stop -> onStop()
+                                        ComposerAction.Steer -> onSubmitMode(BusyInputMode.Steer)
+                                        ComposerAction.Interrupt -> onSubmitMode(BusyInputMode.Interrupt)
+                                        ComposerAction.Queue -> onSubmitMode(BusyInputMode.Queue)
+                                        ComposerAction.Unavailable -> Unit
+                                    }
+                                },
+                                onPickChoice = onPickChoice,
+                            )
+                        }
                     }
                 }
             }
         }
-        // Beside the resting bar only, as V2 keeps it; the in-use composer's
-        // mic and action live in their own row below the field.
-        if (rests) {
-            VoiceButton(
-                onClick = onVoice,
-                modifier = Modifier.align(Alignment.BottomEnd),
-            )
-        }
+    }
+
+    if (fullEditorOpen) {
+        FullScreenComposerDialog(
+            text = text,
+            canSend = text.isNotBlank() || attachments.isNotEmpty(),
+            onTextChange = onTextChange,
+            onSend = {
+                fullEditorOpen = false
+                onSend()
+            },
+            onDismiss = { fullEditorOpen = false },
+        )
     }
 }
 
-/** The picker launchers one composer keeps across its resting/in-use layouts. */
 private class AttachmentPickers(
     val pickPhotos: () -> Unit,
     val takePhoto: () -> Unit,
     val pickDocument: () -> Unit,
 )
 
-/**
- * One photo picker for both attach buttons (iOS `photosPicker`,
- * ComposerBar.swift:615-625: ten at most, pictures and videos), the system
- * camera writing into the app's cache through its FileProvider, and the
- * document picker for any file.
- */
 @Composable
 private fun rememberAttachmentPickers(
     onAttachmentAdded: (Attachment) -> Unit,
@@ -606,18 +700,17 @@ private fun rememberAttachmentPickers(
     )
 }
 
-/** The staged files' chip strip (iOS `attachmentStrip`, ComposerBar.swift:1590-1625). */
 @Composable
 private fun AttachmentStrip(
     attachments: List<Attachment>,
     onRemove: (String) -> Unit,
     onOpen: (Attachment) -> Unit,
 ) {
-    Box(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(30.dp))) {
+    Box(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(ConduitRadius.Composer))) {
         Row(
             modifier = Modifier
                 .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 12.dp, vertical = 7.dp),
+                .padding(horizontal = 12.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             attachments.forEach { attachment ->
@@ -632,9 +725,9 @@ private fun AttachmentStrip(
 }
 
 /**
- * One staged attachment: a thumbnail (or type icon), the real file name or
- * "Pasted text", its type and size, and × (iOS `ComposerAttachmentChip`,
- * ComposerAttachments.swift:468-670).
+ * One staged attachment chip for the composer attachment strip:
+ * `14.dp` radius, `accent@9%` fill, `1.dp cardStroke`, `36.dp` thumbnail/icon tile, title + detail,
+ * and `Icons.Rounded.Close`.
  */
 @Composable
 fun ComposerAttachmentChip(
@@ -642,51 +735,61 @@ fun ComposerAttachmentChip(
     onRemove: () -> Unit,
     onOpen: () -> Unit,
 ) {
+    val chipShape = RoundedCornerShape(ConduitRadius.AttachmentChip)
+    val isPasted = attachment.preview != null
     Row(
         modifier = Modifier
-            .background(ConduitColors.Accent.copy(alpha = 0.09f), RoundedCornerShape(14.dp))
-            .border(1.dp, ConduitColors.overlay(0.08f), RoundedCornerShape(14.dp))
-            .padding(start = 5.dp, end = 2.dp, top = 5.dp, bottom = 5.dp),
+            .clip(chipShape)
+            .background(ConduitColors.Accent.copy(alpha = 0.09f), chipShape)
+            .border(1.dp, ConduitColors.CardStroke, chipShape)
+            .padding(start = 6.dp, end = 4.dp, top = 5.dp, bottom = 5.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Row(
-            modifier = Modifier.clickable(onClick = onOpen),
+            modifier = Modifier.clickable(role = Role.Button, onClick = onOpen),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(
                 modifier = Modifier
-                    .size(40.dp)
-                    .clip(RoundedCornerShape(9.dp))
-                    .background(ConduitColors.overlay(0.06f)),
+                    .size(36.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(ConduitColors.Accent.copy(alpha = 0.14f)),
                 contentAlignment = Alignment.Center,
             ) {
-                when (attachment.kind) {
-                    AttachmentKind.Image -> AsyncImage(
+                when {
+                    isPasted -> Icon(
+                        imageVector = Icons.Rounded.ContentPaste,
+                        contentDescription = null,
+                        tint = ConduitColors.Accent,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    attachment.kind == AttachmentKind.Image -> AsyncImage(
                         model = attachment.uri,
                         contentDescription = null,
                         contentScale = ContentScale.Crop,
-                        modifier = Modifier.size(40.dp),
+                        modifier = Modifier.size(36.dp),
                     )
-                    AttachmentKind.Video -> Icon(
-                        Icons.Filled.PlayArrow,
+                    attachment.kind == AttachmentKind.Video -> Icon(
+                        imageVector = Icons.Rounded.PlayArrow,
                         contentDescription = null,
-                        tint = ConduitColors.TextSecondary,
+                        tint = ConduitColors.Accent,
                         modifier = Modifier.size(18.dp),
                     )
-                    AttachmentKind.Document -> Icon(
-                        Icons.Filled.Description,
+                    else -> Icon(
+                        imageVector = Icons.Rounded.Description,
                         contentDescription = null,
-                        tint = ConduitColors.TextSecondary,
+                        tint = ConduitColors.Accent,
                         modifier = Modifier.size(18.dp),
                     )
                 }
             }
             Spacer(Modifier.width(8.dp))
-            Column(modifier = Modifier.widthIn(max = 140.dp)) {
+            Column(modifier = Modifier.widthIn(max = 152.dp)) {
                 Text(
                     text = AttachmentTypePolicy.displayName(attachment),
                     color = ConduitColors.TextPrimary,
                     style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Medium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -701,17 +804,14 @@ fun ComposerAttachmentChip(
         }
         Box(
             modifier = Modifier
-                .size(36.dp)
-                .combinedClickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = onRemove,
-                ),
+                .size(32.dp)
+                .clip(CircleShape)
+                .clickable(role = Role.Button, onClick = onRemove),
             contentAlignment = Alignment.Center,
         ) {
             Icon(
-                Icons.Filled.Close,
-                contentDescription = "Remove " + AttachmentTypePolicy.displayName(attachment),
+                imageVector = Icons.Rounded.Close,
+                contentDescription = trf("Remove %s", AttachmentTypePolicy.displayName(attachment)),
                 tint = ConduitColors.TextSecondary,
                 modifier = Modifier.size(15.dp),
             )
@@ -719,79 +819,6 @@ fun ComposerAttachmentChip(
     }
 }
 
-/** The dictate mic and the one action button, 12 pt apart as iOS' round controls. */
-@Composable
-private fun TrailingControls(
-    action: ComposerAction,
-    isSlashCommand: Boolean,
-    onSend: () -> Unit,
-    onStop: () -> Unit,
-    onSubmitMode: (BusyInputMode) -> Unit,
-    onPickChoice: (ComposerSendChoice) -> Unit,
-    contextPercent: Double,
-    onOpenContext: (() -> Unit)?,
-    dictation: ComposerDictationController,
-) {
-    val service = dictation.service
-    val view = LocalView.current
-    val holdsSlot = ComposerDictation.holdsSendSlot(service.isDictating, service.isStarting)
-    Row(horizontalArrangement = Arrangement.spacedBy(ComposerLayoutPolicy.CONTROL_SPACING)) {
-        if (onOpenContext != null) {
-            Box(
-                modifier = Modifier
-                    .size(32.dp)
-                    .combinedClickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = onOpenContext,
-                    ),
-                contentAlignment = Alignment.Center,
-            ) {
-                ContextRing(percent = contextPercent)
-            }
-        }
-        // Send and the mic give way to dictation's Stop, and come back
-        // (iOS ComposerBar.swift:958, 1106-1110).
-        if (!holdsSlot) {
-            RoundComposerControl(
-                icon = Icons.Outlined.Mic,
-                contentDescription = tr("Dictate"),
-                tint = ConduitColors.TextSecondary,
-                background = ConduitColors.Aura.copy(alpha = 0.14f),
-                onClick = dictation.onMicTap,
-            )
-        }
-        if (holdsSlot) {
-            DictationStopButton(service = service)
-        } else if (action != ComposerAction.Unavailable) {
-            ComposerActionButton(
-                action = action,
-                isSlashCommand = isSlashCommand,
-                onTap = {
-                    when (action) {
-                        ComposerAction.Send -> {
-                            Haptics.tap(view)
-                            onSend()
-                        }
-                        ComposerAction.Stop -> onStop()
-                        ComposerAction.Steer -> onSubmitMode(BusyInputMode.Steer)
-                        ComposerAction.Interrupt -> onSubmitMode(BusyInputMode.Interrupt)
-                        ComposerAction.Queue -> onSubmitMode(BusyInputMode.Queue)
-                        ComposerAction.Unavailable -> Unit
-                    }
-                },
-                onPickChoice = onPickChoice,
-            )
-        }
-    }
-}
-
-/**
- * The "+" inside the capsule (`attachmentButton`, ComposerBar.swift:1636):
- * Camera (where the device has one), Photo Library and Document. iOS lists
- * Mention a Bot only when there are other bots to name, so it is absent
- * here.
- */
 @Composable
 private fun AttachButton(
     onCamera: () -> Unit,
@@ -800,79 +827,233 @@ private fun AttachButton(
 ) {
     var open by remember { mutableStateOf(false) }
     val context = LocalContext.current
+    val view = LocalView.current
+    val reduceMotion = rememberReduceMotion()
     val hasCamera = remember(context) {
         context.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY)
     }
+    val interactionSource = remember { MutableInteractionSource() }
     Box {
         Box(
             modifier = Modifier
-                .size(32.dp)
-                .background(ConduitColors.Accent.copy(alpha = 0.08f), CircleShape)
-                .border(1.dp, ConduitColors.overlay(0.16f), CircleShape)
-                .combinedClickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = { open = true },
-                    onLongClick = { open = true },
-                ),
+                .size(44.dp)
+                .conduitPressable(interactionSource = interactionSource, reduceMotion = reduceMotion)
+                .clip(CircleShape)
+                .clickable(
+                    interactionSource = interactionSource,
+                    indication = ripple(bounded = true, color = ConduitColors.Accent.copy(alpha = 0.16f)),
+                    role = Role.Button,
+                    onClick = {
+                        Haptics.tap(view)
+                        open = true
+                    },
+                )
+                .semantics { contentDescription = tr("Add attachment") },
             contentAlignment = Alignment.Center,
         ) {
-            Icon(
-                Icons.Filled.Add,
-                contentDescription = tr("Attach"),
-                tint = ConduitColors.TextPrimary,
-                modifier = Modifier.size(17.dp),
-            )
+            Box(
+                modifier = Modifier
+                    .size(32.dp)
+                    .clip(CircleShape)
+                    .background(ConduitColors.Accent.copy(alpha = 0.12f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Add,
+                    contentDescription = null,
+                    tint = ConduitColors.Accent,
+                    modifier = Modifier.size(19.dp),
+                )
+            }
         }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-            // iOS V2's attach menu (ComposerBar.swift:1638-1686).
+            DropdownMenuItem(
+                text = { Text(tr("Photo library")) },
+                leadingIcon = { Icon(Icons.Rounded.PhotoLibrary, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                onClick = { open = false; onPhotoLibrary() },
+            )
             if (hasCamera) {
                 DropdownMenuItem(
                     text = { Text(tr("Camera")) },
-                    leadingIcon = { Icon(Icons.Filled.PhotoCamera, contentDescription = null) },
+                    leadingIcon = { Icon(Icons.Rounded.PhotoCamera, contentDescription = null, modifier = Modifier.size(18.dp)) },
                     onClick = { open = false; onCamera() },
                 )
             }
             DropdownMenuItem(
-                text = { Text(tr("Photo Library")) },
-                leadingIcon = { Icon(Icons.Filled.Photo, contentDescription = null) },
-                onClick = { open = false; onPhotoLibrary() },
-            )
-            DropdownMenuItem(
-                text = { Text(tr("Document")) },
-                leadingIcon = { Icon(Icons.Filled.Description, contentDescription = null) },
+                text = { Text(tr("Document or file")) },
+                leadingIcon = { Icon(Icons.Rounded.AttachFile, contentDescription = null, modifier = Modifier.size(18.dp)) },
                 onClick = { open = false; onDocument() },
             )
         }
     }
 }
 
-/** One 32 pt round face (iOS `controlSize`, ComposerBar.swift:1242). */
 @Composable
-private fun RoundComposerControl(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    contentDescription: String,
-    tint: Color,
-    background: Color = ConduitColors.overlay(0.04f),
+private fun ModelChip(
+    modelName: String,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
 ) {
-    Box(
-        modifier = Modifier
-            .size(32.dp)
-            .background(background, CircleShape)
-            .border(1.dp, ConduitColors.overlay(0.16f), CircleShape)
-            .combinedClickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = onClick,
-            ),
-        contentAlignment = Alignment.Center,
+    val view = LocalView.current
+    val reduceMotion = rememberReduceMotion()
+    val interaction = remember { MutableInteractionSource() }
+    val shortName = remember(modelName) { modelName.substringAfterLast('/') }
+    val shape = RoundedCornerShape(50)
+
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+        modifier = modifier
+            .conduitPressable(interactionSource = interaction, enabled = enabled, reduceMotion = reduceMotion)
+            .defaultMinSize(minHeight = 32.dp)
+            .clip(shape)
+            .background(ConduitColors.CardFill, shape)
+            .border(0.5.dp, ConduitColors.CardStroke, shape)
+            .clickable(
+                interactionSource = interaction,
+                indication = ripple(bounded = true, color = ConduitColors.TextPrimary.copy(alpha = 0.12f)),
+                enabled = enabled,
+                role = Role.Button,
+                onClick = {
+                    Haptics.tap(view)
+                    onClick()
+                },
+            )
+            .semantics { contentDescription = trf("Model: %s", shortName) }
+            .padding(horizontal = 10.dp, vertical = 5.dp),
     ) {
-        Icon(icon, contentDescription = contentDescription, tint = tint, modifier = Modifier.size(15.dp))
+        Icon(
+            imageVector = Icons.Rounded.AutoAwesome,
+            contentDescription = null,
+            tint = ConduitColors.Accent,
+            modifier = Modifier.size(14.dp),
+        )
+        Text(
+            text = shortName,
+            style = MaterialTheme.typography.labelMedium,
+            color = ConduitColors.TextSecondary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 
-/** The single action button; touch and hold offers the other busy modes. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun ComposerMicButton(
+    onTap: () -> Unit,
+    onLongPress: (() -> Unit)?,
+) {
+    val reduceMotion = rememberReduceMotion()
+    val interaction = remember { MutableInteractionSource() }
+
+    Box(
+        modifier = Modifier
+            .size(44.dp)
+            .conduitPressable(interactionSource = interaction, reduceMotion = reduceMotion)
+            .clip(CircleShape)
+            .combinedClickable(
+                interactionSource = interaction,
+                indication = ripple(bounded = true, color = ConduitColors.TextPrimary.copy(alpha = 0.12f)),
+                role = Role.Button,
+                onClick = onTap,
+                onLongClick = onLongPress,
+            )
+            .semantics { contentDescription = tr("Voice and dictation") },
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(32.dp)
+                .clip(CircleShape)
+                .background(ConduitColors.CardFill),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Mic,
+                contentDescription = null,
+                tint = ConduitColors.TextSecondary,
+                modifier = Modifier.size(18.dp),
+            )
+        }
+    }
+}
+
+/**
+ * `44.dp` touch target wrapping a `32.dp` context arc ring
+ * (`accent` normal, `attention` >= 80%, `error` >= 95%, `9.sp` bold tabular percent).
+ */
+@Composable
+private fun ComposerContextRing(
+    percent: Double,
+    onClick: () -> Unit,
+) {
+    val view = LocalView.current
+    val reduceMotion = rememberReduceMotion()
+    val interaction = remember { MutableInteractionSource() }
+    val clamped = percent.coerceIn(0.0, 100.0)
+    val fraction = (clamped / 100.0).toFloat()
+    val rounded = clamped.roundToInt()
+    val arcColor = when {
+        rounded >= 95 -> ConduitColors.Error
+        rounded >= 80 -> ConduitColors.Attention
+        else -> ConduitColors.Accent
+    }
+    val trackColor = ConduitColors.overlay(0.18f)
+
+    Box(
+        modifier = Modifier
+            .size(44.dp)
+            .conduitPressable(interactionSource = interaction, reduceMotion = reduceMotion)
+            .clip(CircleShape)
+            .clickable(
+                interactionSource = interaction,
+                indication = ripple(bounded = true, color = ConduitColors.TextPrimary.copy(alpha = 0.12f)),
+                role = Role.Button,
+                onClick = {
+                    Haptics.tap(view)
+                    onClick()
+                },
+            )
+            .semantics { contentDescription = trf("Context usage, %s percent", rounded) },
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(modifier = Modifier.size(32.dp), contentAlignment = Alignment.Center) {
+            Canvas(modifier = Modifier.size(32.dp)) {
+                val stroke = 3.dp.toPx()
+                val radius = (size.minDimension - stroke) / 2f
+                drawCircle(
+                    color = trackColor,
+                    radius = radius,
+                    style = Stroke(width = stroke),
+                )
+                if (fraction > 0f) {
+                    drawArc(
+                        color = arcColor,
+                        startAngle = -90f,
+                        sweepAngle = fraction * 360f,
+                        useCenter = false,
+                        topLeft = Offset(stroke / 2f, stroke / 2f),
+                        size = Size(size.width - stroke, size.height - stroke),
+                        style = Stroke(width = stroke, cap = StrokeCap.Round),
+                    )
+                }
+            }
+            Text(
+                text = "$rounded%",
+                style = MaterialTheme.typography.labelSmall.tabularNumbers(),
+                fontSize = 9.sp,
+                fontWeight = FontWeight.Bold,
+                color = ConduitColors.TextPrimary,
+                maxLines = 1,
+            )
+        }
+    }
+}
+
+/** Trailing Send / Stop / Busy-mode action button (`44.dp` hit / `32.dp` circle) with long-press mode menu. */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ComposerActionButton(
     action: ComposerAction,
@@ -882,57 +1063,147 @@ private fun ComposerActionButton(
 ) {
     val choices = composerSendChoices(action, isSlashCommand)
     var menuOpen by remember(action) { mutableStateOf(false) }
-    val (tint, icon, label) = when (action) {
-        ComposerAction.Stop ->
-            Triple(Color(0xFFFF453A), ConduitIcons.Stop, tr("Stop"))
-        ComposerAction.Steer ->
-            Triple(ConduitColors.Aura, MessageActionIcons.Steer, BusyInputMode.Steer.title)
-        ComposerAction.Interrupt ->
-            Triple(ConduitColors.Attention, MessageActionIcons.Interrupt, BusyInputMode.Interrupt.title)
-        ComposerAction.Queue ->
-            Triple(ConduitColors.Aura, MessageActionIcons.Queue, BusyInputMode.Queue.title)
-        ComposerAction.Send ->
-            Triple(ConduitColors.Accent, ConduitIcons.ArrowUp, tr("Send"))
-        ComposerAction.Unavailable ->
-            Triple(ConduitColors.TextSecondary.copy(alpha = 0.48f), ConduitIcons.ArrowUp, tr("Send"))
+    val reduceMotion = rememberReduceMotion()
+    val interactionSource = remember { MutableInteractionSource() }
+    val enabled = action != ComposerAction.Unavailable
+
+    val fill: Color
+    val iconColor: Color
+    val icon: ImageVector
+    val label: String
+
+    when (action) {
+        ComposerAction.Stop -> {
+            fill = ConduitColors.Error
+            iconColor = Color.White
+            icon = Icons.Rounded.Stop
+            label = tr("Stop")
+        }
+        ComposerAction.Steer -> {
+            fill = ConduitColors.Aura
+            iconColor = Color.White
+            icon = Icons.AutoMirrored.Rounded.CallSplit
+            label = BusyInputMode.Steer.title
+        }
+        ComposerAction.Interrupt -> {
+            fill = ConduitColors.Attention
+            iconColor = Color.White
+            icon = Icons.Rounded.FlashOn
+            label = BusyInputMode.Interrupt.title
+        }
+        ComposerAction.Queue -> {
+            fill = ConduitColors.Aura
+            iconColor = Color.White
+            icon = Icons.Rounded.Schedule
+            label = BusyInputMode.Queue.title
+        }
+        ComposerAction.Send -> {
+            fill = ConduitColors.Accent
+            iconColor = ConduitColors.OnAccent
+            icon = Icons.Rounded.ArrowUpward
+            label = tr("Send")
+        }
+        ComposerAction.Unavailable -> {
+            fill = ConduitColors.TextPrimary.copy(alpha = 0.14f)
+            iconColor = ConduitColors.TextTertiary
+            icon = Icons.Rounded.ArrowUpward
+            label = tr("Send")
+        }
     }
+
+    val activeBusyMode = when (action) {
+        ComposerAction.Steer -> BusyInputMode.Steer
+        ComposerAction.Interrupt -> BusyInputMode.Interrupt
+        ComposerAction.Queue -> BusyInputMode.Queue
+        else -> null
+    }
+    val modeChoices = choices.filterIsInstance<ComposerSendChoice.Mode>()
+    val slashChoices = choices.filterNot { it is ComposerSendChoice.Mode }
+
     Box {
         Box(
             modifier = Modifier
-                .size(32.dp)
-                .background(tint, CircleShape)
-                .border(1.dp, ConduitColors.overlay(0.16f), CircleShape)
+                .size(44.dp)
+                .conduitPressable(interactionSource = interactionSource, enabled = enabled, reduceMotion = reduceMotion)
+                .clip(CircleShape)
                 .combinedClickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
+                    interactionSource = interactionSource,
+                    indication = ripple(bounded = true, color = iconColor.copy(alpha = 0.20f)),
+                    enabled = enabled,
+                    role = Role.Button,
                     onClick = onTap,
                     onLongClick = { if (choices.isNotEmpty()) menuOpen = true },
-                ),
+                )
+                .semantics { contentDescription = label },
             contentAlignment = Alignment.Center,
         ) {
-            Icon(
-                icon,
-                contentDescription = label,
-                tint = if (action == ComposerAction.Unavailable) ConduitColors.TextSecondary else Color.White,
-                modifier = Modifier.size(18.dp),
-            )
+            Box(
+                modifier = Modifier
+                    .size(32.dp)
+                    .clip(CircleShape)
+                    .background(fill),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = iconColor,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
         }
         DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-            choices.forEach { choice ->
+            modeChoices.forEach { choice ->
+                val selected = choice.mode == activeBusyMode
+                val choiceIcon = when (choice.mode) {
+                    BusyInputMode.Steer -> Icons.AutoMirrored.Rounded.CallSplit
+                    BusyInputMode.Interrupt -> Icons.Rounded.FlashOn
+                    BusyInputMode.Queue -> Icons.Rounded.Schedule
+                }
                 DropdownMenuItem(
                     text = { Text(tr(choice.title)) },
                     leadingIcon = {
                         Icon(
-                            when (choice) {
-                                is ComposerSendChoice.Mode -> when (choice.mode) {
-                                    BusyInputMode.Steer -> MessageActionIcons.Steer
-                                    BusyInputMode.Interrupt -> MessageActionIcons.Interrupt
-                                    BusyInputMode.Queue -> MessageActionIcons.Queue
-                                }
-                                ComposerSendChoice.Background -> Icons.Filled.Layers
-                                ComposerSendChoice.Btw -> Icons.AutoMirrored.Filled.Chat
-                            },
+                            imageVector = choiceIcon,
                             contentDescription = null,
+                            tint = if (selected) ConduitColors.Accent else ConduitColors.TextSecondary,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    },
+                    trailingIcon = if (selected) {
+                        {
+                            Icon(
+                                imageVector = Icons.Rounded.Check,
+                                contentDescription = null,
+                                tint = ConduitColors.Accent,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                    } else {
+                        null
+                    },
+                    onClick = {
+                        menuOpen = false
+                        onPickChoice(choice)
+                    },
+                )
+            }
+            if (modeChoices.isNotEmpty() && slashChoices.isNotEmpty()) {
+                HorizontalDivider(thickness = 0.5.dp, color = ConduitColors.Divider)
+            }
+            slashChoices.forEach { choice ->
+                val choiceIcon = when (choice) {
+                    ComposerSendChoice.Background -> Icons.Rounded.WorkHistory
+                    ComposerSendChoice.Btw -> Icons.Rounded.ChatBubbleOutline
+                    is ComposerSendChoice.Mode -> Icons.Rounded.Schedule
+                }
+                DropdownMenuItem(
+                    text = { Text(tr(choice.title)) },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = choiceIcon,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
                         )
                     },
                     onClick = {
@@ -946,8 +1217,7 @@ private fun ComposerActionButton(
 }
 
 /**
- * The composer's "Replying to…" chip (`replyReferenceChip`,
- * ComposerBar.swift:2797): a removable card above the field.
+ * Frosted "Replying to…" chip above the composer field.
  */
 @Composable
 fun ReplyReferenceChip(
@@ -955,32 +1225,36 @@ fun ReplyReferenceChip(
     onRemove: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val shape = RoundedCornerShape(ConduitRadius.ReplyChip)
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .background(ConduitColors.overlay(0.05f), RoundedCornerShape(16.dp))
-            .padding(start = 12.dp, top = 6.dp, bottom = 6.dp, end = 2.dp),
+            .clip(shape)
+            .background(ConduitColors.TextPrimary.copy(alpha = 0.05f), shape)
+            .border(0.5.dp, ConduitColors.CardStroke, shape)
+            .padding(start = 12.dp, top = 6.dp, bottom = 6.dp, end = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Icon(
-            MessageActionIcons.Quote,
+            imageVector = Icons.Rounded.FormatQuote,
             contentDescription = null,
             tint = ConduitColors.Accent,
-            modifier = Modifier.size(14.dp),
+            modifier = Modifier.size(18.dp),
         )
-        Spacer(Modifier.width(8.dp))
-        Column(modifier = Modifier.weight(1f)) {
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
             Text(
                 text = trf("Replying to %s", reference.authorName),
                 color = ConduitColors.TextPrimary,
-                style = MaterialTheme.typography.labelSmall,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
-                text = reference.excerpt,
+                text = reference.excerpt.replace('\n', ' '),
                 color = ConduitColors.TextSecondary,
-                style = MaterialTheme.typography.labelSmall,
+                style = MaterialTheme.typography.labelMedium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -988,15 +1262,12 @@ fun ReplyReferenceChip(
         Box(
             modifier = Modifier
                 .size(36.dp)
-                .combinedClickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = onRemove,
-                ),
+                .clip(CircleShape)
+                .clickable(role = Role.Button, onClick = onRemove),
             contentAlignment = Alignment.Center,
         ) {
             Icon(
-                Icons.Filled.Close,
+                imageVector = Icons.Rounded.Close,
                 contentDescription = tr("Remove quoted reply"),
                 tint = ConduitColors.TextSecondary,
                 modifier = Modifier.size(16.dp),
@@ -1005,38 +1276,80 @@ fun ReplyReferenceChip(
     }
 }
 
-/**
- * The gold voice circle (`V2VoiceButton.diameter` 56, five waveform bars),
- * beside the composer as on iOS (V2VoiceButton.swift:840-870).
- */
 @Composable
-fun VoiceButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
-    Box(
-        modifier = modifier
-            .size(56.dp)
-            .background(ConduitColors.Accent, CircleShape)
-            .combinedClickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = onClick,
-            ),
-        contentAlignment = Alignment.Center,
+private fun FullScreenComposerDialog(
+    text: String,
+    canSend: Boolean,
+    onTextChange: (String) -> Unit,
+    onSend: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val view = LocalView.current
+    val editorSync = remember { ComposerTextFieldSync(text) }
+    var editorValue by remember {
+        mutableStateOf(TextFieldValue(text = text, selection = TextRange(text.length)))
+    }
+    val syncedEditorValue = editorSync.preview(editorValue, text)
+    SideEffect {
+        val committed = editorSync.commitExternal(editorValue, text)
+        if (committed !== editorValue) {
+            editorValue = committed
+        }
+    }
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
     ) {
-        Canvas(modifier = Modifier.size(width = 30.dp, height = 22.dp)) {
-            val barWidth = 3.5.dp.toPx()
-            val gap = 3.dp.toPx()
-            val percentages = listOf(0.34f, 0.62f, 0.9f, 0.62f, 0.34f)
-            val total = percentages.size * barWidth + (percentages.size - 1) * gap
-            var x = (size.width - total) / 2f
-            percentages.forEach { fraction ->
-                val barHeight = size.height * fraction
-                drawRoundRect(
-                    color = Color.Black.copy(alpha = 0.82f),
-                    topLeft = Offset(x, (size.height - barHeight) / 2f),
-                    size = Size(barWidth, barHeight),
-                    cornerRadius = CornerRadius(barWidth / 2f, barWidth / 2f),
+        ConduitBackdrop(drifts = false) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding()
+                    .navigationBarsPadding(),
+            ) {
+                ConduitSheetHeader(
+                    title = tr("Message"),
+                    subtitle = trf("%s characters", text.length),
+                    onDismiss = onDismiss,
+                    dismissLabel = tr("Done"),
                 )
-                x += barWidth + gap
+                OutlinedTextField(
+                    value = syncedEditorValue,
+                    onValueChange = { next ->
+                        val previousText = editorValue.text
+                        if (next.text != previousText) {
+                            editorSync.recordLocalEdit(next.text)
+                        }
+                        editorValue = next
+                        if (next.text != previousText) {
+                            onTextChange(next.text)
+                        }
+                    },
+                    placeholder = { Text(tr("Write your message…")) },
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                )
+                HorizontalDivider(thickness = 0.5.dp, color = ConduitColors.Divider)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    horizontalArrangement = Arrangement.End,
+                ) {
+                    ConduitAccentButton(
+                        label = tr("Send"),
+                        icon = Icons.Rounded.ArrowUpward,
+                        style = AccentButtonStyle.PRIMARY,
+                        enabled = canSend,
+                        onClick = {
+                            Haptics.tap(view)
+                            onSend()
+                        },
+                    )
+                }
             }
         }
     }
