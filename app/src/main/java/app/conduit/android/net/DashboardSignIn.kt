@@ -39,7 +39,9 @@ sealed interface DashboardSignInDecision {
 
     /**
      * Discovery was answered by a redirect to a sign-in service: nothing
-     * past it is visible yet (the Cloudflare-edge shape, issue #124).
+     * past it is visible yet (the Cloudflare-edge shape, issue #124). The
+     * sign-in flow opens its embedded edge browser here, harvests the
+     * `CF_Authorization` cookie, and re-runs discovery past the edge.
      */
     object InteractiveRequired : DashboardSignInDecision
 

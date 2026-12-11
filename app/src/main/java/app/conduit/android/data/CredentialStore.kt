@@ -5,6 +5,7 @@ import android.content.SharedPreferences
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 import app.conduit.android.net.AuthMode
+import app.conduit.android.net.CloudflareAccessCookies
 import app.conduit.android.net.originOf
 import java.io.IOException
 import java.security.GeneralSecurityException
@@ -27,6 +28,12 @@ data class Credentials(
     val cfClientId: String = "",
     /** That token's secret; blank when no token is saved. Never logged. */
     val cfClientSecret: String = "",
+    /**
+     * The interactive Cloudflare Access session cookie(s) (`CF_Authorization=…`)
+     * harvested by the edge browser sign-in (#124), bound to this dashboard's
+     * origin like the service token; blank when none is saved. Never logged.
+     */
+    val cfCookieHeader: String = "",
 )
 
 /**
@@ -202,6 +209,13 @@ class EncryptedCredentialStore(context: Context) : CredentialStore {
                 remove(KEY_CF_CLIENT_ID)
                 remove(KEY_CF_CLIENT_SECRET)
             }
+            // The interactive Access cookie belongs to its origin exactly as
+            // the service token does (#124): another host starts with none.
+            if (sameOrigin || c.cfCookieHeader.isNotBlank()) {
+                putString(KEY_CF_COOKIE, CloudflareAccessCookies.sanitize(c.cfCookieHeader))
+            } else {
+                remove(KEY_CF_COOKIE)
+            }
             // mode type + token or user/pass as separate keys
             remove(KEY_OAUTH_ACCESS)
             remove(KEY_OAUTH_REFRESH)
@@ -265,6 +279,7 @@ class EncryptedCredentialStore(context: Context) : CredentialStore {
             requireBiometric = prefs.getBoolean(KEY_BIOMETRIC, false),
             cfClientId = prefs.getString(KEY_CF_CLIENT_ID, null).orEmpty(),
             cfClientSecret = prefs.getString(KEY_CF_CLIENT_SECRET, null).orEmpty(),
+            cfCookieHeader = prefs.getString(KEY_CF_COOKIE, null).orEmpty(),
         )
     }
 
@@ -282,6 +297,9 @@ class EncryptedCredentialStore(context: Context) : CredentialStore {
             // The secret goes with the sign-in; the Client ID stays like the
             // username (iOS clears the token, not its id).
             remove(KEY_CF_CLIENT_SECRET)
+            // The interactive Access cookie is a session credential (#124):
+            // Sign Out wipes it with the rest of the sign-in.
+            remove(KEY_CF_COOKIE)
             putBoolean(KEY_SIGNED_IN, false)
             apply()
         }
@@ -312,11 +330,13 @@ class EncryptedCredentialStore(context: Context) : CredentialStore {
                 remove(KEY_USER)
                 remove(KEY_CF_CLIENT_ID)
                 remove(KEY_CF_CLIENT_SECRET)
+                remove(KEY_CF_COOKIE)
             } else {
                 // A token belongs to its address: another one starts without it.
                 if (originOf(prefs.getString(KEY_BASE_URL, null).orEmpty()) != originOf(d.baseUrl)) {
                     remove(KEY_CF_CLIENT_ID)
                     remove(KEY_CF_CLIENT_SECRET)
+                    remove(KEY_CF_COOKIE)
                 }
                 putString(KEY_BASE_URL, d.baseUrl)
                 putString(KEY_USER, d.username)
@@ -348,6 +368,7 @@ class EncryptedCredentialStore(context: Context) : CredentialStore {
         private const val KEY_BIOMETRIC = "require_biometric"
         private const val KEY_CF_CLIENT_ID = "cf_client_id"
         private const val KEY_CF_CLIENT_SECRET = "cf_client_secret"
+        private const val KEY_CF_COOKIE = "cf_cookie"
         private const val MODE_TOKEN = "token"
         private const val MODE_PASSWORD = "password"
         private const val MODE_NATIVE_OAUTH = "native_oauth"

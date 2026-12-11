@@ -228,6 +228,252 @@ class SignInViewModelTest {
         assertTrue(vm.state.value.browserLegacy)
     }
 
+    // --- Cloudflare edge browser sign-in (#124) ---
+
+    @Test
+    fun `interactive discovery routes to the browser step in edge mode`() = runTest {
+        val conn = FakeConnection()
+        val auth = FakeAuthSource(
+            authRequired = true,
+            decision = DashboardSignInDecision.InteractiveRequired,
+        )
+        val vm = SignInViewModel(conn, auth)
+        vm.onUrlChange("https://dash.example"); vm.checkUrl(); advanceUntilIdle()
+
+        assertEquals(SignInStep.Browser, vm.state.value.step)
+        assertTrue(vm.state.value.browserEdge)
+        assertFalse(vm.state.value.browserLegacy)
+        assertFalse(vm.state.value.busy)
+        assertNull(vm.state.value.error)
+        assertNull(vm.state.value.edgeBrowserUrl)
+        assertEquals(0, conn.signInCalls)
+    }
+
+    @Test
+    fun `connect link interactive discovery routes to the edge browser step`() = runTest {
+        val conn = FakeConnection()
+        val auth = FakeAuthSource(
+            authRequired = true,
+            decision = DashboardSignInDecision.InteractiveRequired,
+        )
+        val vm = SignInViewModel(conn, auth)
+        vm.applyConnectLink(
+            ConnectLink(url = "https://dash.example", username = null, password = null, token = null),
+        )
+        vm.connectConfirmed(); advanceUntilIdle()
+
+        assertEquals(SignInStep.Browser, vm.state.value.step)
+        assertTrue(vm.state.value.browserEdge)
+        assertNull(vm.state.value.error)
+        assertEquals(0, conn.signInCalls)
+    }
+
+    @Test
+    fun `edge sign-in opens the sheet for the dashboard url`() = runTest {
+        val conn = FakeConnection()
+        val auth = FakeAuthSource(
+            authRequired = true,
+            decision = DashboardSignInDecision.InteractiveRequired,
+        )
+        val vm = SignInViewModel(conn, auth)
+        vm.onUrlChange("https://dash.example"); vm.checkUrl(); advanceUntilIdle()
+
+        vm.signInWithEdgeBrowser(); runCurrent()
+
+        assertEquals("https://dash.example", vm.state.value.edgeBrowserUrl)
+        assertEquals(SignInStep.Browser, vm.state.value.step)
+        assertTrue(vm.state.value.browserEdge)
+        assertFalse(vm.state.value.busy)
+    }
+
+    @Test
+    fun `edge harvest re-runs discovery and the cookie rides the sign-in`() = runTest {
+        val conn = FakeConnection()
+        val auth = FakeAuthSource(authRequired = true, password = true).apply {
+            decisionQueue += listOf(
+                DashboardSignInDecision.InteractiveRequired,
+                DashboardSignInDecision.Password,
+            )
+        }
+        val vm = SignInViewModel(conn, auth)
+        vm.onUrlChange("https://dash.example"); vm.checkUrl(); advanceUntilIdle()
+        assertTrue(vm.state.value.browserEdge)
+
+        vm.signInWithEdgeBrowser(); runCurrent()
+        vm.onEdgeBrowserFinished(
+            "hermes_session=not-the-edge; CF_Authorization=edge-jwt; CF_Authorization_001=chunk",
+        )
+        advanceUntilIdle()
+
+        // Discovery past the edge now names a password dashboard; only the
+        // Access pairs were kept, junk ignored, and the holder carries them.
+        assertEquals(SignInStep.Password, vm.state.value.step)
+        assertFalse(vm.state.value.browserEdge)
+        assertNull(vm.state.value.edgeBrowserUrl)
+        assertEquals(
+            "CF_Authorization=edge-jwt; CF_Authorization_001=chunk",
+            vm.state.value.cfCookieHeader,
+        )
+        assertEquals(
+            "CF_Authorization=edge-jwt; CF_Authorization_001=chunk",
+            CloudflareAccessHolder.current?.cfCookieHeader,
+        )
+
+        vm.onUsernameChange("owner"); vm.onPasswordChange("secret")
+        vm.signInWithPassword(); advanceUntilIdle()
+
+        assertTrue(vm.state.value.signedIn)
+        assertEquals(
+            "CF_Authorization=edge-jwt; CF_Authorization_001=chunk",
+            conn.lastCredentials!!.cfCookieHeader,
+        )
+    }
+
+    @Test
+    fun `edge harvest without an authorization cookie does not sign in`() = runTest {
+        val conn = FakeConnection()
+        val auth = FakeAuthSource(
+            authRequired = true,
+            decision = DashboardSignInDecision.InteractiveRequired,
+        )
+        val vm = SignInViewModel(conn, auth)
+        vm.onUrlChange("https://dash.example"); vm.checkUrl(); advanceUntilIdle()
+        vm.signInWithEdgeBrowser(); runCurrent()
+
+        vm.onEdgeBrowserFinished("hermes_session=abc; theme=dark")
+
+        assertNull(vm.state.value.edgeBrowserUrl)
+        assertFalse(vm.state.value.busy)
+        assertEquals(SignInStep.Browser, vm.state.value.step)
+        assertEquals("Cloudflare sign-in did not complete. Try again.", vm.state.value.error)
+        assertEquals("", vm.state.value.cfCookieHeader)
+        assertEquals(0, conn.signInCalls)
+    }
+
+    @Test
+    fun `edge harvest still refused by the edge clears the cookie and says so`() = runTest {
+        val conn = FakeConnection()
+        val auth = FakeAuthSource(authRequired = true).apply {
+            decisionQueue += listOf(
+                DashboardSignInDecision.InteractiveRequired,
+                DashboardSignInDecision.InteractiveRequired,
+            )
+        }
+        val vm = SignInViewModel(conn, auth)
+        vm.onUrlChange("https://dash.example"); vm.checkUrl(); advanceUntilIdle()
+        vm.signInWithEdgeBrowser(); runCurrent()
+
+        vm.onEdgeBrowserFinished("CF_Authorization=edge-jwt")
+        advanceUntilIdle()
+
+        assertEquals(SignInStep.Browser, vm.state.value.step)
+        assertTrue(vm.state.value.browserEdge)
+        assertEquals("", vm.state.value.cfCookieHeader)
+        assertEquals("Cloudflare sign-in did not complete. Try again.", vm.state.value.error)
+        assertEquals(0, conn.signInCalls)
+    }
+
+    @Test
+    fun `cancelling the edge sheet ends the wait with the cancelled message`() = runTest {
+        val conn = FakeConnection()
+        val auth = FakeAuthSource(
+            authRequired = true,
+            decision = DashboardSignInDecision.InteractiveRequired,
+        )
+        val vm = SignInViewModel(conn, auth)
+        vm.onUrlChange("https://dash.example"); vm.checkUrl(); advanceUntilIdle()
+        vm.signInWithEdgeBrowser(); runCurrent()
+
+        vm.cancelEdgeBrowserSignIn()
+
+        assertNull(vm.state.value.edgeBrowserUrl)
+        assertFalse(vm.state.value.busy)
+        assertEquals("Browser sign-in was cancelled.", vm.state.value.error)
+        assertEquals(0, conn.signInCalls)
+    }
+
+    @Test
+    fun `edge sign-in times out when the sheet never finishes`() = runTest {
+        val conn = FakeConnection()
+        val auth = FakeAuthSource(
+            authRequired = true,
+            decision = DashboardSignInDecision.InteractiveRequired,
+        )
+        val vm = SignInViewModel(conn, auth)
+        vm.onUrlChange("https://dash.example"); vm.checkUrl(); advanceUntilIdle()
+        vm.signInWithEdgeBrowser(); advanceUntilIdle()
+
+        assertNull(vm.state.value.edgeBrowserUrl)
+        assertFalse(vm.state.value.busy)
+        assertEquals("Browser sign-in timed out. Try again.", vm.state.value.error)
+        assertEquals(0, conn.signInCalls)
+    }
+
+    @Test
+    fun `an unavailable edge WebView keeps the old explanation`() = runTest {
+        val conn = FakeConnection()
+        val auth = FakeAuthSource(
+            authRequired = true,
+            decision = DashboardSignInDecision.InteractiveRequired,
+        )
+        val vm = SignInViewModel(conn, auth)
+        vm.onUrlChange("https://dash.example"); vm.checkUrl(); advanceUntilIdle()
+        vm.signInWithEdgeBrowser(); runCurrent()
+
+        vm.onEdgeWebViewUnavailable()
+
+        assertNull(vm.state.value.edgeBrowserUrl)
+        assertEquals(
+            "This dashboard asks for sign-in through its sign-in service, which Conduit cannot open yet.",
+            vm.state.value.error,
+        )
+    }
+
+    @Test
+    fun `a stale saved edge cookie is cleared when discovery refuses it again`() = runTest {
+        val store = InMemoryCredentialStore().apply {
+            save(
+                Credentials(
+                    "https://dash.example",
+                    AuthMode.Password("owner", "pw"),
+                    cfCookieHeader = "CF_Authorization=stale",
+                ),
+            )
+        }
+        val conn = FakeConnection()
+        val auth = FakeAuthSource(
+            authRequired = true,
+            decision = DashboardSignInDecision.InteractiveRequired,
+        )
+        val vm = SignInViewModel(conn, auth, store)
+        assertEquals("CF_Authorization=stale", vm.state.value.cfCookieHeader)
+
+        vm.checkUrl(); advanceUntilIdle()
+
+        assertTrue(vm.state.value.browserEdge)
+        assertEquals("", vm.state.value.cfCookieHeader)
+        assertEquals("", store.load()?.cfCookieHeader)
+    }
+
+    @Test
+    fun `typing another dashboard drops the held edge cookie`() {
+        val store = InMemoryCredentialStore().apply {
+            save(
+                Credentials(
+                    "https://dash.example",
+                    AuthMode.Password("owner", "pw"),
+                    cfCookieHeader = "CF_Authorization=jwt",
+                ),
+            )
+        }
+        val vm = SignInViewModel(FakeConnection(), FakeAuthSource(), store)
+        assertEquals("CF_Authorization=jwt", vm.state.value.cfCookieHeader)
+
+        vm.onUrlChange("https://other.example")
+
+        assertEquals("", vm.state.value.cfCookieHeader)
+    }
+
     @Test
     fun `no sign-in method discovery surfaces an error`() = runTest {
         val conn = FakeConnection()
@@ -658,6 +904,8 @@ class SignInViewModelTest {
         var exchangeCalls = 0
         var lastExchangeCode: String? = null
         var lastExchangeVerifier: String? = null
+        /** Decisions handed out in order before [decision]; an edge harvest re-runs discovery. */
+        val decisionQueue = mutableListOf<DashboardSignInDecision>()
         override suspend fun status(baseUrl: String): JsonObject {
             statusCalls++
             statusThrows?.let { throw it }
@@ -668,10 +916,14 @@ class SignInViewModelTest {
             return password
         }
         override suspend fun discovery(baseUrl: String): DashboardSignInDecision =
-            decision ?: if (password) {
-                DashboardSignInDecision.Password
+            if (decisionQueue.isNotEmpty()) {
+                decisionQueue.removeAt(0)
             } else {
-                DashboardSignInDecision.SessionTokenOnly
+                decision ?: if (password) {
+                    DashboardSignInDecision.Password
+                } else {
+                    DashboardSignInDecision.SessionTokenOnly
+                }
             }
         override suspend fun exchangeCode(baseUrl: String, code: String, verifier: String): AuthMode.Bearer {
             exchangeCalls++

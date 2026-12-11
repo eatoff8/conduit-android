@@ -429,6 +429,7 @@
     <string name="l_27b03160d8db" formatted="false">"Saved — leave blank to keep it"</string>
     <string name="l_27b42150e42a" formatted="false">"Choose the language Conduit’s interface uses. Speech, transcription, and provider language settings are unaffected."</string>
     <string name="l_280576578484" formatted="false">"Reconnected to Hermes."</string>
+    <string name="l_282097feb492" formatted="false">"Cloudflare sign-in did not complete. Try again."</string>
     <string name="l_28254abbae41" formatted="false">"Advanced · Push relay"</string>
     <string name="l_283aec408bab" formatted="false">"Run it with two pipelines so it can listen and speak at once."</string>
     <string name="l_283fd3e5c97f" formatted="false">"Pulse's cards in general"</string>
@@ -867,6 +868,7 @@
     <string name="l_4f9c19de5974" formatted="false">"Show tool steps as"</string>
     <string name="l_4fa8cc860c52" formatted="false">"Tools"</string>
     <string name="l_4fb49ebf7155" formatted="false">"Compression threshold"</string>
+    <string name="l_4fba03bced84" formatted="false">"This dashboard sits behind Cloudflare Access. Sign in through its sign-in page here, and Conduit will keep the session on this device."</string>
     <string name="l_4ffc67b62aae" formatted="false">"Weekdays"</string>
     <string name="l_50050d5b621c" formatted="false">"Ultra"</string>
     <string name="l_5005f7557ce2" formatted="false">"Every minute"</string>
@@ -1219,6 +1221,7 @@
     <string name="l_73798216544f" formatted="false">"Wrap Lines"</string>
     <string name="l_738fd1d2452f" formatted="false">"Large"</string>
     <string name="l_73989d9c5926" formatted="false">"Running"</string>
+    <string name="l_73a75e775a09" formatted="false">"I've finished signing in"</string>
     <string name="l_73adb0275495" formatted="false">"Model changed"</string>
     <string name="l_73eeb9dde539" formatted="false">"Couldn't branch this chat: %s"</string>
     <string name="l_73ffe89c9642" formatted="false">"Search tasks"</string>
@@ -1565,6 +1568,7 @@
     <string name="l_973146b3acf7" formatted="false">"Your voice is recognized by a server you run, such as Hugging Face speech-to-speech or the one Hermes Live Voice starts. Hermes connects to it for Conduit, so it can run on another machine on your network."</string>
     <string name="l_97379502368d" formatted="false">"How to use calls"</string>
     <string name="l_976d8457a79e" formatted="false">"Phrases with a single word are ignored."</string>
+    <string name="l_9771f73ae8bf" formatted="false">"Sign in through Cloudflare"</string>
     <string name="l_97876b8380ad" formatted="false">"Checking"</string>
     <string name="l_9787b3bcff64" formatted="false">"Hide Typing"</string>
     <string name="l_978afcb7a6f0" formatted="false">"%s m"</string>
@@ -1696,6 +1700,7 @@
     <string name="l_a2bb9d34b8a1" formatted="false">"End"</string>
     <string name="l_a2beb53096da" formatted="false">"Not connected to Hermes."</string>
     <string name="l_a2bf9b614b31" formatted="false">"Made %s, a full copy of %s, but its picture was not copied."</string>
+    <string name="l_a3183dc8e9f6" formatted="false">"Cloudflare Access sign-in"</string>
     <string name="l_a3385d327853" formatted="false">"Save Cloudflare Access Token"</string>
     <string name="l_a36ef8aba229" formatted="false">"Light"</string>
     <string name="l_a3730f192a1f" formatted="false">"Gemini Live"</string>
@@ -1938,6 +1943,7 @@
     <string name="l_b7b01a856b23" formatted="false">"Has it"</string>
     <string name="l_b7ba994b98a0" formatted="false">"Throw them away"</string>
     <string name="l_b7caebb3a0d2" formatted="false">"No photo"</string>
+    <string name="l_b7f766f4cdc7" formatted="false">"Sign in with the account your Cloudflare Access policy allows."</string>
     <string name="l_b8004e353250" formatted="false">"Could not load plugins: %s"</string>
     <string name="l_b83031b76e0a" formatted="false">"· passed"</string>
     <string name="l_b8499d467d11" formatted="false">"Voice call"</string>
@@ -2366,6 +2372,7 @@
     <string name="l_df637f56e5f8" formatted="false">"Remove from the directory?"</string>
     <string name="l_df833fe88d38" formatted="false">"Last 7 days"</string>
     <string name="l_dfb67c55bd6c" formatted="false">"Native images"</string>
+    <string name="l_dfd4ce37f4e6" formatted="false">"The sign-in page could not be loaded."</string>
     <string name="l_dfeaf80c9a07" formatted="false">"Replies are spoken with the voices built into Android, on this phone. Nothing to set up or pay for on Hermes."</string>
     <string name="l_dff1b7baf783" formatted="false">"This bot's chat could not be confirmed. Try again."</string>
     <string name="l_e0049a66519c" formatted="false">"On"</string>
