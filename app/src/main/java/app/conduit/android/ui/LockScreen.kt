@@ -1,5 +1,6 @@
 package app.conduit.android.ui
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -12,10 +13,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -27,11 +28,14 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import app.conduit.android.R
 import app.conduit.android.data.tr
 import app.conduit.android.ui.theme.ConduitColors
 
@@ -60,7 +64,8 @@ fun LockScreen(
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             // The iOS lock screen's accent tile (UserBubble → UserBubbleShade is
-            // the app's accent gradient), with the white mark iOS draws on it.
+            // the app's accent gradient), with the app's logo on it: the launcher
+            // foreground art, circle-clipped inside the tile.
             Box(
                 modifier = Modifier
                     .size(96.dp)
@@ -78,12 +83,32 @@ fun LockScreen(
                     ),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(
-                    imageVector = if (unavailable) Icons.Filled.Lock else Icons.Filled.Fingerprint,
+                Image(
+                    painter = painterResource(R.mipmap.ic_launcher_foreground),
                     contentDescription = null,
-                    tint = Color.White,
-                    modifier = Modifier.size(44.dp),
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.size(80.dp).clip(CircleShape),
                 )
+                if (unavailable) {
+                    // No screen lock to unlock with: keep the logo, but badge it
+                    // so that state reads at a glance (the subtitle below and the
+                    // Sign in-only buttons say the same in words).
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(4.dp)
+                            .size(28.dp)
+                            .background(ConduitColors.Background, shape = CircleShape),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Lock,
+                            contentDescription = null,
+                            tint = ConduitColors.TextPrimary,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+                }
             }
             Spacer(Modifier.height(24.dp))
             Text(
