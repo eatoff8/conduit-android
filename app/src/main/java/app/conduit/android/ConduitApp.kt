@@ -388,6 +388,24 @@ class ConduitApp : Application() {
         val saved = credentialStore.load()
         if (saved != null && !appLock.lockIfNeeded(saved)) {
             connection.resumeSaved(saved)
+        } else if (saved == null && credentialStore.rememberedDashboard() == null) {
+            // Issue #149: an install trapped by the old Add Dashboard, which
+            // cleared the active store (and the registry's active pointer)
+            // before the new sign-in — every relaunch landed on a sign-in
+            // screen with no way back, while the registry still kept that
+            // dashboard's sign-in. Restore the one unambiguous candidate; a
+            // merely remembered (signed-out) dashboard — the state a
+            // deliberate Sign Out leaves — is excluded above, so first-run
+            // and signed-out launches are unchanged. A biometric-guarded
+            // restore is only persisted here: the unlock resumes it from
+            // the store, exactly like a directly saved sign-in.
+            dashboardRegistry.restoreAbandonedAdd()?.let { restored ->
+                if (appLock.lockIfNeeded(restored)) {
+                    credentialStore.save(restored)
+                } else {
+                    connection.resumeSaved(restored)
+                }
+            }
         }
 
         // Network change detection: drop the socket so the reconnect loop runs.

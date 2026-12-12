@@ -251,8 +251,10 @@ fun SessionsScreen(
     appUpdater: AppUpdateController? = null,
     /** A saved dashboard was opened: the app reloads on it. */
     onSwitched: () -> Unit = {},
-    /** Add Dashboard: the app goes to an empty sign-in, the open dashboard stays saved. */
+    /** Add Dashboard: an empty sign-in opens over this screen; the open dashboard stays signed in until a new sign-in replaces it (#149). */
     onAddDashboard: () -> Unit = {},
+    /** Opening a saved dashboard with no sign-in left: its sign-in replaces this screen (the switch already signed the open dashboard out). */
+    onSignInForSavedDashboard: (() -> Unit)? = null,
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val stateHolder = rememberSaveableStateHolder()
@@ -640,7 +642,11 @@ fun SessionsScreen(
                                         appLock.unlocked()
                                     }
                                     openInfoPage = null
-                                    if (viewModel.switchDashboard(entry.id)) onSwitched() else onAddDashboard()
+                                    if (viewModel.switchDashboard(entry.id)) {
+                                        onSwitched()
+                                    } else {
+                                        (onSignInForSavedDashboard ?: onAddDashboard)()
+                                    }
                                 }
                             },
                             onRename = { id, name -> viewModel.renameDashboard(id, name); dashboardsVersion++ },

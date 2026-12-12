@@ -225,6 +225,53 @@ class DashboardRegistryTest {
         assertEquals("CF_Authorization=home-jwt", r.entry("id1")?.credentials()?.cfCookieHeader)
     }
 
+    // --- abandoned Add Dashboard rescue (issue #149) ---
+
+    @Test
+    fun anAbandonedAddRestoresTheOneSignedInDashboardAndReactivatesIt() {
+        val r = registry()
+        r.upsert(home)
+        // The old Add Dashboard: active pointer cleared, sign-in kept here.
+        r.setActive(null)
+
+        assertEquals(home, r.restoreAbandonedAdd())
+        assertEquals("id1", r.activeId())
+        assertEquals(home, r.active()?.credentials())
+    }
+
+    @Test
+    fun nothingIsRestoredWhileADashboardIsStillActive() {
+        val r = registry()
+        r.upsert(home)
+
+        assertNull(r.restoreAbandonedAdd())
+        assertEquals("id1", r.activeId())
+    }
+
+    @Test
+    fun aSignedOutDashboardIsNeverRestored() {
+        val r = registry()
+        r.upsert(home)
+        r.signOutActive()
+        r.setActive(null)
+
+        assertNull(r.restoreAbandonedAdd())
+        assertNull(r.activeId())
+    }
+
+    @Test
+    fun severalSignedInDashboardsWithNoneActiveRestoreNothing() {
+        val r = registry()
+        r.upsert(home)
+        r.upsert(work)
+        r.setActive(null)
+
+        // Ambiguous which dashboard the attempt was abandoning: restore none
+        // rather than silently reopening one of them.
+        assertNull(r.restoreAbandonedAdd())
+        assertNull(r.activeId())
+    }
+
     @Test
     fun storageFromBeforeTheEdgeCookieLoadsWithAnEmptyField() {
         val storage = InMemoryRegistryStorage()

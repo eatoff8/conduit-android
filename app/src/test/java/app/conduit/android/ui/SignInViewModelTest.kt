@@ -999,6 +999,95 @@ class SignInViewModelTest {
         }
     }
 
+    // --- leaving a new-dashboard attempt for the live session (issue #149) ---
+
+    @Test
+    fun `back on the url step returns to the existing session when one is below`() {
+        assertEquals(
+            SignInBackAction.ReturnToExistingSession,
+            signInBackAction(SignInStep.Url, canReturnToExistingSession = true),
+        )
+    }
+
+    @Test
+    fun `back on the url step exits the app at the root, as a fresh install should`() {
+        assertEquals(
+            SignInBackAction.ExitApp,
+            signInBackAction(SignInStep.Url, canReturnToExistingSession = false),
+        )
+    }
+
+    @Test
+    fun `back on a later step goes to url entry with or without a session below`() {
+        for (step in listOf(SignInStep.Password, SignInStep.Token, SignInStep.Browser)) {
+            assertEquals(SignInBackAction.BackToUrl, signInBackAction(step, true))
+            assertEquals(SignInBackAction.BackToUrl, signInBackAction(step, false))
+        }
+    }
+
+    @Test
+    fun `a new-dashboard attempt starts empty and leaves the saved sign-in untouched`() {
+        val saved = Credentials("https://dash.example", AuthMode.Password("owner", "secret"))
+        val store = InMemoryCredentialStore().apply { save(saved) }
+        val vm = SignInViewModel(
+            FakeConnection(), FakeAuthSource(), store,
+            startEmptyForNewDashboard = true,
+        )
+
+        assertEquals("", vm.state.value.url)
+        assertEquals("", vm.state.value.username)
+        assertEquals("", vm.state.value.password)
+        assertFalse(vm.state.value.hasRememberedDashboard)
+        // Nothing was signed out or forgotten to open the attempt.
+        assertEquals(saved, store.load())
+        assertEquals("https://dash.example", store.rememberedDashboard()?.baseUrl)
+    }
+
+    @Test
+    fun `abandoning a new-dashboard attempt relaunches onto the saved dashboard`() {
+        val saved = Credentials("https://dash.example", AuthMode.Password("owner", "secret"))
+        val store = InMemoryCredentialStore().apply { save(saved) }
+        val attempt = SignInViewModel(
+            FakeConnection(), FakeAuthSource(), store,
+            startEmptyForNewDashboard = true,
+        )
+        attempt.onUrlChange("https://other.example")
+        attempt.onUsernameChange("someone-else")
+
+        // Force-stop and relaunch: the store still holds the first dashboard,
+        // so the app resumes it and a root sign-in prefills it again.
+        assertEquals(saved, store.load())
+        val relaunched = SignInViewModel(FakeConnection(), FakeAuthSource(), store)
+        assertEquals("https://dash.example", relaunched.state.value.url)
+        assertEquals("owner", relaunched.state.value.username)
+        assertEquals("secret", relaunched.state.value.password)
+        assertTrue(relaunched.state.value.hasRememberedDashboard)
+    }
+
+    @Test
+    fun `a fresh install has no saved dashboard to return to`() {
+        val vm = SignInViewModel(FakeConnection(), FakeAuthSource(), InMemoryCredentialStore())
+        assertFalse(vm.state.value.hasRememberedDashboard)
+        assertEquals("", vm.state.value.url)
+        assertEquals(
+            SignInBackAction.ExitApp,
+            signInBackAction(vm.state.value.step, canReturnToExistingSession = false),
+        )
+    }
+
+    @Test
+    fun `back to url from the password step keeps the typed address`() = runTest {
+        val vm = SignInViewModel(FakeConnection(), FakeAuthSource(authRequired = true, password = true))
+        vm.onUrlChange("https://dash.example"); vm.checkUrl(); advanceUntilIdle()
+        assertEquals(SignInStep.Password, vm.state.value.step)
+
+        vm.backToUrl()
+
+        assertEquals(SignInStep.Url, vm.state.value.step)
+        assertEquals("https://dash.example", vm.state.value.url)
+        assertNull(vm.state.value.error)
+    }
+
     // --- helpers ---
 
     private fun newVm() = SignInViewModel(FakeConnection(), FakeAuthSource())

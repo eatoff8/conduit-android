@@ -4,6 +4,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
 import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.browser.customtabs.CustomTabsIntent
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.rememberUpdatedState
@@ -122,6 +123,14 @@ private val InputShape = RoundedCornerShape(14.dp)
 fun SignInScreen(
     viewModel: SignInViewModel,
     onSignedIn: () -> Unit,
+    /**
+     * Leave this attempt for the already-connected session (#149): non-null
+     * when such a session sits under this screen in the back stack (Add
+     * Dashboard, or a connect link while signed in), or when this entry was
+     * restored alone while saved credentials remain. Null at the app's root
+     * (fresh install, signed out), where Back exits the app.
+     */
+    onCancelToExistingSession: (() -> Unit)? = null,
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     var confirmForget by remember { mutableStateOf(false) }
@@ -258,6 +267,19 @@ fun SignInScreen(
 
     val isHttps = state.url.trim().startsWith("https://", ignoreCase = true)
 
+    // System Back mirrors the visible back affordance (#149): later steps go
+    // back to URL entry, and the URL step pops to the existing session when
+    // there is one below. At the app's root the handler stays disabled, so
+    // Back exits the app exactly as a fresh install's first screen should.
+    val backAction = signInBackAction(state.step, onCancelToExistingSession != null)
+    BackHandler(enabled = backAction != SignInBackAction.ExitApp) {
+        when (backAction) {
+            SignInBackAction.BackToUrl -> viewModel.backToUrl()
+            SignInBackAction.ReturnToExistingSession -> onCancelToExistingSession?.invoke()
+            SignInBackAction.ExitApp -> Unit
+        }
+    }
+
     ConduitBackdrop(drifts = true) {
         Column(
             modifier = Modifier
@@ -265,10 +287,16 @@ fun SignInScreen(
                 .safeDrawingPadding()
                 .imePadding(),
         ) {
-            if (state.step != SignInStep.Url || state.hasRememberedDashboard) {
+            if (state.step != SignInStep.Url || state.hasRememberedDashboard ||
+                onCancelToExistingSession != null
+            ) {
                 ConduitTopBar(
                     title = "",
-                    onBack = if (state.step != SignInStep.Url) viewModel::backToUrl else null,
+                    onBack = when (backAction) {
+                        SignInBackAction.BackToUrl -> viewModel::backToUrl
+                        SignInBackAction.ReturnToExistingSession -> onCancelToExistingSession
+                        SignInBackAction.ExitApp -> null
+                    },
                     applyStatusBarsPadding = false,
                     actions = if (state.hasRememberedDashboard) {
                         {
