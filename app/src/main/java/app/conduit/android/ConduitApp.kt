@@ -335,6 +335,10 @@ class ConduitApp : Application() {
             // One /calls read per sweep gates rings polling (calls enabled for
             // the profile); a failed read fails closed for that sweep.
             callsStatus = { profile -> app.conduit.android.data.HermesCallsApi(pushDashboard).status(profile) },
+            // Rings ride every profile on the host, not only the active one:
+            // a bot profile's call must be recorded (the host requires its
+            // rings polled lately) and ring while another bot is on screen.
+            ringProfiles = { connection.profiles() },
             readReplyCursor = { key -> pushStore.directReplyCursors[key] },
             writeReplyCursor = { key, cursor ->
                 val current = pushStore.directReplyCursors

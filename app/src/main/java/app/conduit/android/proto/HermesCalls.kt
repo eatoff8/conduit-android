@@ -244,21 +244,34 @@ data class HermesTestCallResult(
         return short.length == 8 && here.lowercase().startsWith(short.lowercase())
     }
 
-    /** What Settings says (iOS strings, "iPhone" read as "phone"; Android has no Focus or Apple relay words). */
-    fun message(thisInstallationId: String?): String {
+    /**
+     * What Settings says (iOS strings, "iPhone" read as "phone"; Android has no Focus or Apple relay words).
+     *
+     * [directArmed] reads a `computer` outcome as this phone's own Direct
+     * rings feed: the host calls whoever polls `/calls/rings` lately the
+     * computer, and a Direct-armed phone is that poller, with no relay
+     * pairing file for the host to name it by. [rangViaDirectFeed] says the
+     * feed actually carried this test ring to the phone, which decides a
+     * `relay_failed` outcome the feed ring then rang anyway.
+     */
+    fun message(thisInstallationId: String?, directArmed: Boolean = false, rangViaDirectFeed: Boolean = false): String {
         val here = wentHere(thisInstallationId)
         val name = deviceName ?: tr("The paired device")
         return when (outcome) {
             Outcome.Rang ->
                 if (here) "Rang this phone. Answer it to hear that calls work."
                 else trf("Rang %s. Calls from this profile go to that device.", name)
-            Outcome.Computer -> "Rang Conduit on your computer. No phone is paired with this profile."
+            Outcome.Computer ->
+                if (directArmed) "Rang this phone. Answer it to hear that calls work."
+                else "Rang Conduit on your computer. No phone is paired with this profile."
             Outcome.NotRung -> trf("%s got a notification instead of a ring.", name)
             Outcome.Muted -> trf("Nothing rang: %s turned off this kind of notification.", name)
             Outcome.AppleRefused -> "Nothing reached $name: the push service refused it (${reason ?: "?"})."
             Outcome.Refused -> tr("Nothing rang: the relay no longer knows this profile's devices. Pair this profile again in Settings > Notifications.")
             Outcome.Blocked -> tr("Nothing rang: something in front of the push relay, such as a firewall or blocklist, refused your Hermes host.")
-            Outcome.RelayFailed -> tr("Nothing rang: the push relay couldn't take the call. Try again in a moment.")
+            Outcome.RelayFailed ->
+                if (rangViaDirectFeed) "Rang this phone. Answer it to hear that calls work."
+                else tr("Nothing rang: the push relay couldn't take the call. Try again in a moment.")
             Outcome.Nowhere -> tr("Nothing rang: no device is paired with this profile, and no computer running Conduit is asking for its calls.")
         }
     }

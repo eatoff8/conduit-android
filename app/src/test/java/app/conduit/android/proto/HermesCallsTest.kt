@@ -170,6 +170,24 @@ class HermesCallsTest {
         assertEquals("Rang this phone. Answer it to hear that calls work.", rang.message("abcd1234-xyz"))
         assertEquals("Rang Pixel 8. Calls from this profile go to that device.", rang.message(null))
 
+        // A Direct-armed phone is the feed poller the host calls its
+        // computer: the same `computer` outcome then rang this phone.
+        val computer = HermesTestCallResult.parse(obj("""{"ok":true,"test":{"outcome":"computer"}}"""))!!
+        assertEquals(
+            "Rang Conduit on your computer. No phone is paired with this profile.",
+            computer.message(null),
+        )
+        assertEquals(
+            "Rang this phone. Answer it to hear that calls work.",
+            computer.message(null, directArmed = true),
+        )
+        val relayFailed = HermesTestCallResult.parse(obj("""{"ok":true,"test":{"outcome":"relay_failed"}}"""))!!
+        assertTrue(relayFailed.message(null).startsWith("Nothing rang: the push relay"))
+        assertEquals(
+            "Rang this phone. Answer it to hear that calls work.",
+            relayFailed.message(null, directArmed = true, rangViaDirectFeed = true),
+        )
+
         val nowhere = HermesTestCallResult.parse(obj("""{"ok":true,"test":{"outcome":"nowhere"}}"""))!!
         assertFalse(nowhere.rang)
         assertTrue(nowhere.message(null).startsWith("Nothing rang: no device is paired"))
