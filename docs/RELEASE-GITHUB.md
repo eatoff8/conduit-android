@@ -48,6 +48,12 @@ commit them, never paste the passwords anywhere but the secret store.
    release with generated notes. A manual *Run workflow* run builds the
    same artifacts without publishing.
 
+The launch film lives in-repo at `docs/media/conduit-launch.mp4` and the
+README links there (GitHub blob page, inline playback), so release cuts
+no longer need a README film-link bump or a manual film upload for README
+purposes. Attaching `docs/media/conduit-launch.mp4` (the in-repo file) as
+a release asset may still be done per-release for direct download.
+
 ## Local signed build (same key)
 
 Drop `conduit-upload.jks` in the repo root, write `keystore.properties`
