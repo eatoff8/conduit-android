@@ -130,7 +130,7 @@ internal class MarkdownTypeRamp(
     private val scale: Float,
 ) {
     val bodySize: TextUnit get() = (if (compact) COMPACT_BODY_SIZE else MESSAGE_TEXT_SIZE) * scale
-    val bodyLineHeight: TextUnit =
+    val bodyLineHeight: TextUnit
         get() = (if (compact) COMPACT_BODY_LINE_HEIGHT else MESSAGE_LINE_HEIGHT) * scale
     val inlineCodeSize: TextUnit
         get() = ((if (compact) COMPACT_BODY_SIZE else MESSAGE_TEXT_SIZE) * 0.90f) * scale
