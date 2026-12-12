@@ -15,7 +15,9 @@ no account, nobody else's servers.
 <p align="center"><em>你的 Hermes，裝進口袋裡。</em></p>
 
 <p align="center">
-  <a href="https://discord.gg/XWPMatrQA"><strong>Join us on Discord</strong></a>
+  <a href="https://discord.gg/JCJCSqnktV">
+    <img src="https://img.shields.io/badge/Join%20our%20Discord-5865F2?style=for-the-badge&logo=discord&logoColor=white" alt="Join our Discord">
+  </a>
 </p>
 
 <p align="center">
