@@ -19,7 +19,7 @@ no account, nobody else's servers.
 </p>
 
 <p align="center">
-  <a href="https://github.com/twbluenaxela/conduit-android/releases/download/v0.2.2/conduit-launch.mp4">
+  <a href="https://github.com/twbluenaxela/conduit-android/releases/download/v0.2.3/conduit-launch.mp4">
     <img src="docs/play/assets/promo-launch.png" alt="Conduit launch film" width="720">
   </a>
 </p>
