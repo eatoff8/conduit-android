@@ -93,6 +93,15 @@ class PushService(
     private val _pairedGateways = MutableStateFlow<List<PairedGatewayInfo>>(emptyList())
     override val pairedGateways: StateFlow<List<PairedGatewayInfo>> = _pairedGateways.asStateFlow()
 
+    private val _notificationPreferences = MutableStateFlow(store.notificationPreferences)
+    override val notificationPreferences: StateFlow<NotificationPreferences> = _notificationPreferences.asStateFlow()
+
+    private val _badgeMode = MutableStateFlow(store.badgeMode)
+    override val badgeMode: StateFlow<NotificationBadgeMode> = _badgeMode.asStateFlow()
+
+    private val _liveBackgroundEnabled = MutableStateFlow(store.liveBackgroundEnabled)
+    override val liveBackgroundEnabled: StateFlow<Boolean> = _liveBackgroundEnabled.asStateFlow()
+
     private fun initialDetail(): NotificationDetail {
         val reg = store.registration
         return if (reg != null) detailOf(reg.preferences) else store.notificationDetail
@@ -101,7 +110,9 @@ class PushService(
     private fun computeIsRegistered(): Boolean =
         store.registration != null ||
             store.directEnabled ||
-            (resolveTransport() == ActivePushTransport.UNIFIED_PUSH && !store.unifiedPushEndpoint.isNullOrBlank())
+            (store.notificationPreferences.enabled &&
+                resolveTransport() == ActivePushTransport.UNIFIED_PUSH &&
+                !store.unifiedPushEndpoint.isNullOrBlank())
 
     private fun resolveTransport(): ActivePushTransport = PushTransportResolver.resolve(
         preference = store.transportPreference,
@@ -132,6 +143,7 @@ class PushService(
         _activeTransportState.value = resolved
         if (_isRegistered.value) {
             if (resolved == ActivePushTransport.DIRECT && !store.directEnabled) {
+                ensureNotificationsEnabledFlag()
                 store.directEnabled = true
                 _directEnabled.value = true
                 onDirectStateChanged(true)
@@ -144,12 +156,34 @@ class PushService(
 
     override fun setDirectEnabled(enabled: Boolean) {
         store.directEnabled = enabled
+        if (enabled) ensureNotificationsEnabledFlag()
+        _directEnabled.value = enabled
+        onDirectStateChanged(enabled)
         if (!enabled) {
             store.directReplyCursors = emptyMap()
         }
-        _directEnabled.value = enabled
-        onDirectStateChanged(enabled)
         refreshResolvedState()
+    }
+
+    override fun setLiveBackgroundEnabled(enabled: Boolean) {
+        store.liveBackgroundEnabled = enabled
+        _liveBackgroundEnabled.value = enabled
+        if (store.directEnabled) {
+            onDirectStateChanged(true)
+        }
+    }
+
+    override fun setBadgeMode(mode: NotificationBadgeMode) {
+        store.badgeMode = mode
+        _badgeMode.value = mode
+    }
+
+    override suspend fun setNotificationPreferences(preferences: NotificationPreferences) {
+        val synced = preferences.withDetail(store.notificationDetail)
+        store.notificationPreferences = synced
+        _notificationPreferences.value = synced
+        val registration = store.registration ?: return
+        syncPreferencesToRelay(registration, synced)
     }
 
     override fun availableUnifiedPushDistributors(): List<UnifiedPushDistributor> =
@@ -188,22 +222,39 @@ class PushService(
     override suspend fun setDetail(detail: NotificationDetail) {
         store.notificationDetail = detail
         _detail.value = detail
+        val updatedLocalPrefs = store.notificationPreferences.withDetail(detail)
+        store.notificationPreferences = updatedLocalPrefs
+        _notificationPreferences.value = updatedLocalPrefs
         val registration = store.registration ?: return
-        val updated = registration.copy(
-            preferences = registration.preferences.copy(
-                showPreviews = detail == NotificationDetail.Previews,
-                showChatNames = detail != NotificationDetail.Generic,
-            ),
-        )
+        syncPreferencesToRelay(registration, registration.preferences.withDetail(detail))
+    }
+
+    private suspend fun syncPreferencesToRelay(
+        registration: RelayRegistration,
+        preferences: NotificationPreferences,
+    ) {
         // This phone draws the push, so the choice holds even if the relay can't be told now:
         // the next enable() sends it again.
+        val updated = registration.copy(preferences = preferences)
         store.registration = updated
         updated.deviceToken?.let { tokenOrEndpoint ->
-            if (activeTransport() == ActivePushTransport.UNIFIED_PUSH && store.unifiedPushEndpoint == tokenOrEndpoint) {
+            if (isUnifiedPushToken(tokenOrEndpoint)) {
                 updateUnifiedPushRelay(updated, tokenOrEndpoint)
             } else {
                 update(updated, tokenOrEndpoint)
             }
+        }
+    }
+
+    private fun isUnifiedPushToken(token: String): Boolean =
+        token.startsWith("https://", ignoreCase = true) || token.startsWith("http://", ignoreCase = true)
+
+    private fun ensureNotificationsEnabledFlag() {
+        val current = store.notificationPreferences
+        if (!current.enabled) {
+            val reEnabled = current.copy(enabled = true)
+            store.notificationPreferences = reEnabled
+            _notificationPreferences.value = reEnabled
         }
     }
 
@@ -212,12 +263,6 @@ class PushService(
         preferences.showChatNames -> NotificationDetail.ChatNames
         else -> NotificationDetail.Generic
     }
-
-    private fun preferencesFor(detail: NotificationDetail, base: NotificationPreferences = NotificationPreferences()) =
-        base.copy(
-            showPreviews = detail == NotificationDetail.Previews,
-            showChatNames = detail != NotificationDetail.Generic,
-        )
 
     override fun setRelayUrl(url: String) {
         val trimmed = url.trim().trimEnd('/')
@@ -235,6 +280,7 @@ class PushService(
      * - Under `FCM`: gets this phone's FCM token and registers/updates at the configured push relay.
      */
     override suspend fun enable() {
+        ensureNotificationsEnabledFlag()
         when (activeTransport()) {
             ActivePushTransport.DIRECT -> {
                 store.directEnabled = true
@@ -256,8 +302,9 @@ class PushService(
         if (configured.isEmpty()) throw PushException(tr("Set the push relay's address first."))
         val token = tokens.token()
         val existing = store.registration
+        val syncedPrefs = store.notificationPreferences.withDetail(store.notificationDetail).copy(enabled = true)
         if (existing != null && existing.relayUrl == configured) {
-            update(existing, token)
+            update(existing.copy(preferences = syncedPrefs), token)
             disarmDirectIfActive()
             refreshResolvedState()
             return
@@ -273,8 +320,7 @@ class PushService(
                 // nothing left to remove that this phone needs.
             }
         }
-        val preferences = preferencesFor(store.notificationDetail, existing?.preferences ?: NotificationPreferences())
-        register(configured, token, preferences)
+        register(configured, token, syncedPrefs)
         disarmDirectIfActive()
         refreshResolvedState()
     }
@@ -292,10 +338,9 @@ class PushService(
         if (endpoint != null && configured.isNotEmpty()) {
             registerOrUpdateUnifiedPushRelay(configured, endpoint)
             disarmDirectIfActive()
-        } else if (endpoint != null) {
-            disarmDirectIfActive()
         } else {
-            // Keep Direct Connection active until UnifiedPush endpoint arrives.
+            // Keep Direct Connection active until both a UnifiedPush endpoint AND a
+            // relay URL are ready so the user never ends up with zero delivery.
             if (!store.directEnabled) {
                 store.directEnabled = true
                 _directEnabled.value = true
@@ -307,8 +352,9 @@ class PushService(
 
     private suspend fun registerOrUpdateUnifiedPushRelay(relayUrl: String, endpoint: String) {
         val existing = store.registration
+        val syncedPrefs = store.notificationPreferences.withDetail(store.notificationDetail).copy(enabled = true)
         if (existing != null && existing.relayUrl == relayUrl) {
-            updateUnifiedPushRelay(existing, endpoint)
+            updateUnifiedPushRelay(existing.copy(preferences = syncedPrefs), endpoint)
             return
         }
         if (existing != null) {
@@ -317,14 +363,13 @@ class PushService(
             } catch (_: PushException) {
             }
         }
-        val preferences = preferencesFor(store.notificationDetail, existing?.preferences ?: NotificationPreferences())
-        val created = relay.registerEndpoint(relayUrl, endpoint, preferences)
+        val created = relay.registerEndpoint(relayUrl, endpoint, syncedPrefs)
         store.registration = RelayRegistration(
             relayUrl = relayUrl,
             installationId = created.installationId,
             credential = created.credential,
             deviceToken = endpoint,
-            preferences = preferences,
+            preferences = syncedPrefs,
         )
     }
 
@@ -354,9 +399,9 @@ class PushService(
     private fun disarmDirectIfActive() {
         if (store.directEnabled) {
             store.directEnabled = false
-            store.directReplyCursors = emptyMap()
             _directEnabled.value = false
             onDirectStateChanged(false)
+            store.directReplyCursors = emptyMap()
         }
     }
 
@@ -364,16 +409,20 @@ class PushService(
     override suspend fun disable() {
         val existing = store.registration
         store.registration = null
+        val disabledPrefs = store.notificationPreferences.copy(enabled = false)
+        store.notificationPreferences = disabledPrefs
+        _notificationPreferences.value = disabledPrefs
         val hadDirect = store.directEnabled
         store.directEnabled = false
-        store.directReplyCursors = emptyMap()
         _directEnabled.value = false
         if (hadDirect) {
             onDirectStateChanged(false)
         }
-        if (!store.unifiedPushEndpoint.isNullOrBlank()) {
+        store.directReplyCursors = emptyMap()
+        if (!store.unifiedPushEndpoint.isNullOrBlank() || !store.unifiedPushToken.isNullOrBlank()) {
             unifiedPush.unregister()
             store.unifiedPushEndpoint = null
+            store.unifiedPushToken = null
             _unifiedPushEndpoint.value = null
         }
         _isRegistered.value = false
@@ -451,6 +500,7 @@ class PushService(
             if (activeTransport() == ActivePushTransport.DIRECT) {
                 baseUrl()?.takeIf { it.isNotBlank() }
                     ?: throw PushException(tr("Sign in to your dashboard before pairing."))
+                ensureNotificationsEnabledFlag()
                 store.directEnabled = true
                 _directEnabled.value = true
                 onDirectStateChanged(true)
@@ -692,10 +742,13 @@ class PushService(
      */
     suspend fun onUnifiedPushEndpoint(endpoint: String) {
         val valid = UnifiedPushProtocol.validateEndpoint(endpoint) ?: return
+        // Always record the distributor-issued endpoint (UnifiedPushReceiver already authenticated
+        // the connector token), so picking a distributor while notifications are off populates the UI;
+        // only register with the relay once notifications are enabled.
         store.unifiedPushEndpoint = valid
         _unifiedPushEndpoint.value = valid
         val configured = store.relayUrl.trim().trimEnd('/')
-        if (configured.isNotEmpty() && activeTransport() == ActivePushTransport.UNIFIED_PUSH) {
+        if (store.notificationPreferences.enabled && configured.isNotEmpty() && activeTransport() == ActivePushTransport.UNIFIED_PUSH) {
             registerOrUpdateUnifiedPushRelay(configured, valid)
             disarmDirectIfActive()
         }
@@ -722,7 +775,7 @@ class PushService(
         // nowhere. The UnifiedPush guard below still keeps a distributor
         // endpoint registration from being overwritten by an FCM token.
         val registration = store.registration ?: return
-        if (store.unifiedPushEndpoint != null && registration.deviceToken == store.unifiedPushEndpoint) return
+        if (registration.deviceToken?.let(::isUnifiedPushToken) == true) return
         if (registration.deviceToken == token) return
         if (relay.update(registration.relayUrl, registration.installationId, registration.credential, token, registration.preferences)) {
             store.registration = registration.copy(deviceToken = token)

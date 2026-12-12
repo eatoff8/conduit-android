@@ -26,6 +26,8 @@ MIT licensed; see [LICENSE](./LICENSE).
 | `DATA_PATH` | Where the relay persists installations, pairings and pending decisions, e.g. `./relay-data.json`. |
 | `APNS_TOPIC` | The app id, kept from upstream. On this fork it is the Android package name: `app.conduit.android`. Registration requests must carry the same `bundle_id`. |
 | `FCM_SERVICE_ACCOUNT_PATH` | Path to the Firebase service account JSON. Setting it selects FCM delivery and makes the APNs variables unnecessary. |
+| `UNIFIEDPUSH_ENABLED` | Set to `1` to enable UnifiedPush delivery (ntfy, NextPush, Sunup) with **zero** Firebase or Apple credentials required. Can be combined with `FCM_SERVICE_ACCOUNT_PATH` or used standalone. |
+| `UNIFIEDPUSH_ALLOW_PRIVATE` | Set to `1` if your UnifiedPush distributor runs on a private LAN or Tailscale address. Cloud metadata addresses remain blocked. |
 | `RELAY_TOKEN_PROOF` | `required` (default) or `optional`. Registration proof is a nonce pushed to the device token; current Android builds answer it. Use `optional` only while older app builds without token proof still need to register. |
 | `HOST` / `PORT` | Listen address and port (default `127.0.0.1:9120`). |
 

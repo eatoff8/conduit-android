@@ -55,6 +55,7 @@ object NotificationCopy {
                 body = tr("Tap to review it in Conduit."),
             )
             "room.invite" -> Preview(title = tr("Room invite"), body = tr("Someone you've linked with invited you to a room."))
+            "feed.report" -> Preview(title = tr("Feed report"), body = tr("New report in your Inbox."))
             else -> Preview(
                 title = tr("Response ready"),
                 body = if (named) trf("%s has finished responding.", name) else tr("Hermes has finished responding."),
@@ -98,6 +99,16 @@ object NotificationCopy {
                 title = title,
                 subtitle = profileLine(content, title),
                 body = tr("Choose which of your agents join, or decline."),
+            )
+        }
+        if (label == "feed.report") {
+            val feed = content["feed"] as? JsonObject
+            val feedName = feed?.let { nonEmpty(it["name"]) }
+            val title = feedName ?: hostTitle ?: tr("Feed report")
+            return Preview(
+                title = title,
+                subtitle = profileLine(content, title),
+                body = hostBody ?: tr("New report in your Inbox."),
             )
         }
         // A reply whose notification Hermes wrote: its heading is the title,
@@ -168,7 +179,36 @@ object NotificationCopy {
             return sessionTitle ?: replyBotName(content) ?: tr("Response ready")
         }
         val heading = if (label == "call.requested") callTitle(botName(content)) else heading(label)
-        return heading?.let { sessionTitle?.let { chat -> "$it · $chat" } ?: it }
+        if (heading != null) {
+            return sessionTitle?.let { chat -> "$heading · $chat" } ?: heading
+        }
+        return phoneTitle(label)
+    }
+
+    /** A calendar, reminder, alarm, contact, photo, or shortcut change Hermes asks for (`phone.<kind>`). */
+    private fun phoneTitle(label: String): String? = when (label) {
+        "phone.add_event" -> tr("Hermes wants to add an event")
+        "phone.update_event" -> tr("Hermes has a calendar change")
+        "phone.delete_event" -> tr("Hermes wants to remove an event")
+        "phone.add_reminder" -> tr("Hermes wants to add a reminder")
+        "phone.update_reminder" -> tr("Hermes wants to change a reminder")
+        "phone.complete_reminder" -> tr("Hermes wants to complete a reminder")
+        "phone.delete_reminder" -> tr("Hermes wants to remove a reminder")
+        "phone.set_alarm" -> tr("Hermes wants to set an alarm")
+        "phone.set_timer" -> tr("Hermes wants to start a timer")
+        "phone.cancel_alarm" -> tr("Hermes wants to cancel an alarm")
+        "phone.run_shortcut" -> tr("Hermes wants to run a shortcut")
+        "phone.add_contact" -> tr("Hermes wants to add a contact")
+        "phone.update_contact" -> tr("Hermes wants to change a contact")
+        "phone.delete_contact" -> tr("Hermes wants to delete a contact")
+        "phone.send_photo" -> tr("Hermes wants to see a photo")
+        "phone.auto.add_event" -> tr("Hermes is adding an event")
+        "phone.auto.add_reminder" -> tr("Hermes is adding a reminder")
+        "phone.auto.set_alarm" -> tr("Hermes is setting an alarm")
+        "phone.auto.set_timer" -> tr("Hermes is starting a timer")
+        "phone.auto.run_shortcut" -> tr("Hermes is running a shortcut")
+        "phone.change" -> tr("Hermes has a change for you")
+        else -> null
     }
 
     /**

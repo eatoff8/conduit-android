@@ -79,8 +79,9 @@ object UnifiedPushProtocol {
             Event.Unregistered(token = token?.takeIf { it.isNotBlank() })
         }
         ACTION_MESSAGE -> {
-            val payload = parseMessagePayload(messageBytes, messageText) ?: return null
+            val (payload, envelopeCollapseId) = parseMessageEnvelope(messageBytes, messageText) ?: return null
             val collapseId = id?.trim()?.takeIf { it.isNotEmpty() }
+                ?: envelopeCollapseId
                 ?: (payload["collapse_id"] as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
             Event.Message(
                 token = token?.takeIf { it.isNotBlank() },
@@ -93,11 +94,11 @@ object UnifiedPushProtocol {
 
     /**
      * Parses a UnifiedPush message body (`bytesMessage` in UnifiedPush v2, or
-     * string `message` in v1) into a [JsonObject]. If the outer JSON wraps an
-     * encoded JSON object inside `"payload"` (mirroring FCM data envelopes),
-     * that inner object is unwrapped cleanly.
+     * string `message` in v1) into `(payload, collapseId)`, preserving any
+     * outer `collapse_id` before unwrapping `"payload"` (supporting both a
+     * nested JSON object and a legacy JSON-encoded string).
      */
-    fun parseMessagePayload(bytes: ByteArray?, text: String?): JsonObject? {
+    fun parseMessageEnvelope(bytes: ByteArray?, text: String?): Pair<JsonObject, String?>? {
         val raw = when {
             bytes != null && bytes.isNotEmpty() -> bytes.toString(Charsets.UTF_8)
             !text.isNullOrBlank() -> text
@@ -110,17 +111,28 @@ object UnifiedPushProtocol {
             null
         } ?: return null
 
-        val wrappedPayload = (outer["payload"] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
-        if (!wrappedPayload.isNullOrBlank()) {
-            val inner = try {
-                Json.parseToJsonElement(wrappedPayload) as? JsonObject
-            } catch (_: IllegalArgumentException) {
+        val outerCollapseId = (outer["collapse_id"] as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
+        val inner = when (val wrapped = outer["payload"]) {
+            is JsonObject -> wrapped
+            is JsonPrimitive -> if (wrapped.isString && !wrapped.contentOrNull.isNullOrBlank()) {
+                try {
+                    Json.parseToJsonElement(wrapped.contentOrNull!!) as? JsonObject
+                } catch (_: IllegalArgumentException) {
+                    null
+                }
+            } else {
                 null
             }
-            if (inner != null) return inner
+            else -> null
         }
-        return outer
+        return (inner ?: outer) to outerCollapseId
     }
+
+    /**
+     * Parses a UnifiedPush message body into its unwrapped [JsonObject] payload.
+     */
+    fun parseMessagePayload(bytes: ByteArray?, text: String?): JsonObject? =
+        parseMessageEnvelope(bytes, text)?.first
 
     /**
      * Validates a UnifiedPush endpoint URL: must be HTTPS (or loopback HTTP
@@ -196,9 +208,11 @@ class UnifiedPushConnector(
     override fun register(distributorPackage: String): Boolean {
         val target = distributorPackage.trim().takeIf { it.isNotEmpty() } ?: return false
         val previous = store.unifiedPushDistributor
-        if (previous != null && previous != target) {
+        val switchingDistributor = previous != null && previous != target
+        if (switchingDistributor) {
             sendUnregister(previous, store.unifiedPushToken)
             store.unifiedPushEndpoint = null
+            store.unifiedPushToken = null
         }
         val token = store.unifiedPushToken?.takeIf { it.isNotBlank() }
             ?: UUID.randomUUID().toString().also { store.unifiedPushToken = it }

@@ -1,6 +1,9 @@
 package app.conduit.android.push
 
 import app.conduit.android.net.DashboardHttpException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -623,7 +626,7 @@ class PushServiceTest {
     }
 
     @Test
-    fun `AUTO with UnifiedPush endpoint marks registered and disarms Direct cleanly`() = runBlocking {
+    fun `AUTO with UnifiedPush endpoint keeps Direct active until relay is configured, then disarms Direct cleanly`() = runBlocking {
         val store = InMemoryPushStore().apply {
             transportPreference = PushTransportPreference.AUTO
             unifiedPushDistributor = "io.heckel.ntfy"
@@ -642,6 +645,14 @@ class PushServiceTest {
         assertEquals(ActivePushTransport.UNIFIED_PUSH, push.activeTransport())
         assertTrue(push.isRegistered.value)
 
+        // Without a relay URL, enabling UnifiedPush keeps Direct Connection active as fallback.
+        push.enable()
+        assertTrue(store.directEnabled)
+        assertTrue(push.isRegistered.value)
+
+        // Once a relay URL is configured, enabling registers the endpoint and disarms Direct cleanly.
+        server.enqueue(MockResponse().setResponseCode(201).setBody("""{"installation":{"id":"inst-up-auto"},"credential":"inst-up-auto.secret"}"""))
+        push.setRelayUrl(server.url("").toString().trimEnd('/'))
         push.enable()
         assertFalse(store.directEnabled)
         assertEquals(listOf(false), directEvents)
@@ -705,5 +716,118 @@ class PushServiceTest {
         store.directReplyCursors = mapOf("https://host|default" to 3456.5)
         push.disable()
         assertTrue(store.directReplyCursors.isEmpty())
+    }
+
+    @Test
+    fun `disable sets enabled=false, clears unifiedPushToken, stores endpoint without re-registering, and pair or enable re-enables preferences`() = runBlocking {
+        server.enqueue(MockResponse().setResponseCode(204))
+        val store = store().apply {
+            transportPreference = PushTransportPreference.UNIFIED_PUSH
+            unifiedPushDistributor = "io.heckel.ntfy"
+            unifiedPushEndpoint = "https://ntfy.sh/up-old"
+            unifiedPushToken = "tok-secret"
+        }
+        val push = service(store, FakeDashboard(), tokens = FakeToken(available = false), unifiedPush = FakeUnifiedPush())
+
+        push.disable()
+        assertEquals("DELETE", server.takeRequest().method)
+        assertFalse(store.notificationPreferences.enabled)
+        assertNull(store.unifiedPushToken)
+        assertNull(store.unifiedPushEndpoint)
+        assertFalse(push.isRegistered.value)
+
+        // Picking a distributor while disabled records the endpoint for UI visibility,
+        // but must NOT register on the relay or flip notifications back ON.
+        val countBefore = server.requestCount
+        push.onUnifiedPushEndpoint("https://ntfy.sh/up-ready")
+        assertEquals(countBefore, server.requestCount)
+        assertNull(store.registration)
+        assertEquals("https://ntfy.sh/up-ready", store.unifiedPushEndpoint)
+        assertFalse(push.isRegistered.value)
+
+        // Re-enabling Direct via pair() after disable() must restore notificationPreferences.enabled = true.
+        store.transportPreference = PushTransportPreference.DIRECT
+        push.pair("default")
+        assertTrue(store.directEnabled)
+        assertTrue(store.notificationPreferences.enabled)
+
+        // Updating an existing relay registration on enable() must sync updated local preferences.
+        server.enqueue(MockResponse().setResponseCode(200).setBody("""{"installation":{"id":"inst-1"}}"""))
+        store.transportPreference = PushTransportPreference.FCM
+        store.registration = RelayRegistration(
+            relayUrl = relayUrl(),
+            installationId = "inst-1",
+            credential = "inst-1.sec",
+            deviceToken = "fcm:token-1",
+            preferences = NotificationPreferences(pulse = true, calls = true),
+        )
+        store.notificationPreferences = NotificationPreferences(pulse = false, calls = false)
+        val fcmPush = service(store, FakeDashboard(), tokens = FakeToken(available = true))
+        fcmPush.enable()
+        val syncReq = server.takeRequest()
+        assertEquals("PUT", syncReq.method)
+        val syncedPrefs = Json.parseToJsonElement(syncReq.body.readUtf8()).jsonObject["preferences"]!!.jsonObject
+        assertEquals(false, syncedPrefs["pulse"]!!.jsonPrimitive.content.toBoolean())
+        assertEquals(false, syncedPrefs["call_requested"]!!.jsonPrimitive.content.toBoolean())
+    }
+
+    @Test
+    fun `UnifiedPush registration supports token-proof challenge and keeps endpoint type on preference updates`() = runBlocking {
+        val nonce = "A".repeat(43)
+        // 1. Initial POST /v1/installations -> 403 token_proof_required
+        server.enqueue(MockResponse().setResponseCode(403).setBody("""{"error":"token_proof_required"}"""))
+        // 2. POST /v1/token-challenges -> 202
+        server.enqueue(MockResponse().setResponseCode(202).setBody("""{"challenge_sent":true}"""))
+        // 3. Retry POST /v1/installations with token_proof -> 201
+        server.enqueue(MockResponse().setResponseCode(201).setBody("""{"installation":{"id":"inst-up-proof"},"credential":"inst-up-proof.sec"}"""))
+        // 4. Preference update while transport preference is switched to DIRECT -> still sends platform=unifiedpush + endpoint!
+        server.enqueue(MockResponse().setResponseCode(200).setBody("""{"installation":{"id":"inst-up-proof"}}"""))
+
+        val store = InMemoryPushStore().apply {
+            relayUrl = relayUrl()
+            transportPreference = PushTransportPreference.UNIFIED_PUSH
+            unifiedPushDistributor = "io.heckel.ntfy"
+            // Pre-configured per-type preference must be preserved on registration.
+            notificationPreferences = NotificationPreferences(pulse = false, calls = false)
+        }
+        val push = service(store, FakeDashboard(), tokens = FakeToken(available = false), unifiedPush = FakeUnifiedPush())
+
+        coroutineScope {
+            val regJob = launch(Dispatchers.IO) {
+                push.onUnifiedPushEndpoint("https://ntfy.sh/up-proven")
+            }
+            // Wait for /v1/token-challenges to arrive, then deliver the challenge nonce.
+            val req1 = server.takeRequest()
+            assertEquals("/v1/installations", req1.path)
+            val req2 = server.takeRequest()
+            assertEquals("/v1/token-challenges", req2.path)
+            val chBody = Json.parseToJsonElement(req2.body.readUtf8()).jsonObject
+            assertEquals("unifiedpush", chBody["platform"]!!.jsonPrimitive.content)
+            assertEquals("https://ntfy.sh/up-proven", chBody["endpoint"]!!.jsonPrimitive.content)
+            assertTrue(push.onTokenChallenge(nonce))
+            regJob.join()
+        }
+
+        val req3 = server.takeRequest()
+        val regBody = Json.parseToJsonElement(req3.body.readUtf8()).jsonObject
+        assertEquals(nonce, regBody["token_proof"]!!.jsonPrimitive.content)
+        val sentPrefs = regBody["preferences"]!!.jsonObject
+        assertEquals(false, sentPrefs["pulse"]!!.jsonPrimitive.content.toBoolean())
+        assertEquals(false, sentPrefs["call_requested"]!!.jsonPrimitive.content.toBoolean())
+
+        // Even after switching preference to DIRECT or clearing unifiedPushEndpoint, preference updates
+        // and FCM tokenRefreshed recognize the HTTPS UnifiedPush endpoint properly.
+        store.transportPreference = PushTransportPreference.DIRECT
+        store.unifiedPushEndpoint = null
+        push.setNotificationPreferences(NotificationPreferences(pulse = true))
+        val req4 = server.takeRequest()
+        val updBody = Json.parseToJsonElement(req4.body.readUtf8()).jsonObject
+        assertEquals("unifiedpush", updBody["platform"]!!.jsonPrimitive.content)
+        assertEquals("https://ntfy.sh/up-proven", updBody["endpoint"]!!.jsonPrimitive.content)
+
+        // Stray FCM token refresh must NOT overwrite the UnifiedPush registration even when unifiedPushEndpoint is null.
+        val countBeforeRefresh = server.requestCount
+        push.tokenRefreshed("fcm:stray-after-unreg")
+        assertEquals(countBeforeRefresh, server.requestCount)
     }
 }

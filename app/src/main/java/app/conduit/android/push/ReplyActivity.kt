@@ -17,15 +17,13 @@ import kotlinx.serialization.json.contentOrNull
  * the notification (or dictated to it), opens the push's chat, and hands them
  * to it through [PushTapBus] once it is on screen.
  *
- * No UI: the notification's Reply action starts this activity only to read the
- * RemoteInput and start MainActivity. The payload is checked again here, as
- * every pushed one is before it routes (and before its words may send).
+ * Enforces dashboard binding on both Relay and Direct replies so a stale
+ * notification from Dashboard A can never send into Dashboard B.
  */
 class ReplyActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        // Finish this no-UI activity however the work below goes.
         try {
             handOff()
         } finally {
@@ -34,22 +32,39 @@ class ReplyActivity : Activity() {
     }
 
     private fun handOff() {
-        // The notification goes with the reply: the words are the answer.
-        if (intent.hasExtra(PushNotifier.EXTRA_NOTIFICATION_ID)) {
-            NotificationManagerCompat.from(this)
-                .cancel(intent.getIntExtra(PushNotifier.EXTRA_NOTIFICATION_ID, 0))
-        }
-        val payload = intent.getStringExtra(PushNotifier.EXTRA_PAYLOAD)?.let(::parsePayload)
         val app = application as? ConduitApp
-        val words = if (payload != null && app != null) replyWords(app, payload) else null
-
-        val routing = if (payload != null && app != null) verifiedReply(app, payload)?.routingPayload() else null
-        val chat = routing?.let { it.text("stored_session_id") ?: it.text("session_id") }
-        if (chat != null) {
-            PushTapBus.set(PushTap(sessionId = chat, profile = routing.text("profile"), reply = words))
+        if (intent.hasExtra(PushNotifier.EXTRA_NOTIFICATION_ID)) {
+            val id = intent.getIntExtra(PushNotifier.EXTRA_NOTIFICATION_ID, 0)
+            NotificationManagerCompat.from(this).cancel(id)
+            app?.pushNotifier?.tracker?.remove(id)
         }
-        // MainActivity gets no extra: a reply's words must never be accepted
-        // from an intent anyone could send to an exported activity.
+        val typedWords = NotificationActions.replyText(
+            RemoteInput.getResultsFromIntent(intent)?.getCharSequence(RESULT_KEY)?.toString(),
+        )
+        val isDirectReply = intent.getBooleanExtra(EXTRA_DIRECT_REPLY, false)
+        if (isDirectReply) {
+            val directSession = intent.getStringExtra(EXTRA_DIRECT_SESSION_ID)?.trim()?.takeIf { it.isNotEmpty() }
+            val directProfile = intent.getStringExtra(EXTRA_DIRECT_PROFILE)?.trim()?.takeIf { it.isNotEmpty() }
+            val dashboardId = intent.getStringExtra(ApprovalActionReceiver.EXTRA_DASHBOARD_ID)?.trim()?.takeIf { it.isNotEmpty() }
+            val activeDashboardId = app?.pushService?.signedInDashboardId()
+            // Fail closed on dashboard mismatch or sign-out: never inject Dashboard A's reply into Dashboard B.
+            if (directSession != null && ApprovalActionReceiver.matchesDashboard(dashboardId, activeDashboardId)) {
+                PushTapBus.set(PushTap(sessionId = directSession, profile = directProfile, reply = typedWords))
+            }
+        } else {
+            val payload = intent.getStringExtra(PushNotifier.EXTRA_PAYLOAD)?.let(::parsePayload)
+            val verified = if (payload != null && app != null) verifiedReply(app, payload) else null
+            val routing = verified?.routingPayload()
+            val words = if (typedWords != null && verified != null && routing != null && app != null) {
+                authorizedRelayReply(app, verified.type, routing, typedWords)
+            } else {
+                null
+            }
+            val chat = routing?.let { it.text("stored_session_id") ?: it.text("session_id") }
+            if (chat != null) {
+                PushTapBus.set(PushTap(sessionId = chat, profile = routing.text("profile"), reply = words))
+            }
+        }
         startActivity(
             Intent(this, MainActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
@@ -57,33 +72,25 @@ class ReplyActivity : Activity() {
         )
     }
 
-    /**
-     * The typed words, when this push still verifies as a finished reply that
-     * may take a one-line answer from outside the app: its chat, no room, and
-     * the dashboard signed in here. Anything else sends nothing (the chat
-     * still opens, as a tap would).
-     */
-    private fun replyWords(app: ConduitApp, payload: JsonObject): String? {
-        val text = NotificationActions.replyText(
-            RemoteInput.getResultsFromIntent(intent)?.getCharSequence(RESULT_KEY)?.toString(),
-        ) ?: return null
-        val verified = verifiedReply(app, payload) ?: return null
-        val routing = verified.routingPayload()
+    private fun authorizedRelayReply(
+        app: ConduitApp,
+        type: String,
+        routing: JsonObject,
+        words: String,
+    ): String? {
         if (!NotificationActions.offersReply(
-                type = verified.type,
+                type = type,
                 sessionId = routing.text("session_id"),
                 roomId = NotificationActions.roomId(routing),
             )
         ) {
             return null
         }
-        // Another dashboard's push is not this phone's to send for.
         val dashboard = routing.text("dashboard_id")
         if (dashboard != null && dashboard != app.pushService.signedInDashboardId()) return null
-        return text
+        return words
     }
 
-    /** The push when it verifies as a finished reply; null for anything else. */
     private fun verifiedReply(app: ConduitApp, payload: JsonObject): NotificationE2E.Evaluation.Verified? = try {
         val evaluation = NotificationE2E.evaluate(
             userInfo = payload,
@@ -93,13 +100,13 @@ class ReplyActivity : Activity() {
         )
         (evaluation as? NotificationE2E.Evaluation.Verified)
             ?.takeIf { it.type == "response.ready" }
-    } catch (t: Throwable) {
+    } catch (_: Throwable) {
         null
     }
 
     private fun parsePayload(text: String): JsonObject? = try {
         Json.parseToJsonElement(text) as? JsonObject
-    } catch (e: IllegalArgumentException) {
+    } catch (_: IllegalArgumentException) {
         null
     }
 
@@ -109,5 +116,8 @@ class ReplyActivity : Activity() {
     companion object {
         /** The RemoteInput's key: the action's text is read back under it. */
         const val RESULT_KEY = "app.conduit.android.push.reply_text"
+        const val EXTRA_DIRECT_REPLY = "app.conduit.android.push.direct_reply"
+        const val EXTRA_DIRECT_SESSION_ID = "app.conduit.android.push.direct_reply_session_id"
+        const val EXTRA_DIRECT_PROFILE = "app.conduit.android.push.direct_reply_profile"
     }
 }
