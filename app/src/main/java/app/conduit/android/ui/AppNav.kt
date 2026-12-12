@@ -188,11 +188,12 @@ fun AppNav(
             // to return to: the form prefills from the remembered dashboard
             // and Back exits the app as before.
             val hasExistingSessionBelow = nav.previousBackStackEntry != null
+            val lastError by connection.lastError.collectAsStateWithLifecycle()
             val canReturnToExistingSession = signInCanReturnToExistingSession(
                 previousRoute = nav.previousBackStackEntry?.destination?.route,
                 hasSavedCredentials = connection.savedCredentials() != null ||
                     app.credentialStore.load() != null,
-                isBadCredentials = connection.lastError.value == AuthError.BadCredentials,
+                isBadCredentials = lastError == AuthError.BadCredentials,
             )
             val vm: SignInViewModel = viewModel(
                 key = "signin",
