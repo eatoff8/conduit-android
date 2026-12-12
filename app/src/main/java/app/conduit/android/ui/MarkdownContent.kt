@@ -60,6 +60,7 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -107,6 +108,76 @@ private const val CODE_PREVIEW_CHARS = 12_000
 private const val TABLE_PAGE_SIZE = 40
 private const val MAX_TABLE_CELL_CHARS = 2_000
 
+/** One heading level's type, already multiplied by the user's text-size scale. */
+internal data class MarkdownHeadingType(
+    val fontSize: TextUnit,
+    val lineHeight: TextUnit,
+    val fontWeight: FontWeight,
+)
+
+/**
+ * The type ramp [MarkdownContent] draws with. The default ramp is the
+ * chat-tuned one; [compact] is the settings-density ramp for notes shown
+ * inside a settings card (Updates > What's new), where the surrounding
+ * rows are [app.conduit.android.ui.ConduitTypography]'s 13-16sp styles:
+ * body sits at the 14sp accessibility floor, headings step up in size and
+ * weight, and block/list spacing tightens. Sizes are already scaled, so
+ * the caller's text-size setting still grows or shrinks compact text.
+ * Pure data so both ramps are unit-testable on the JVM.
+ */
+internal class MarkdownTypeRamp(
+    val compact: Boolean,
+    private val scale: Float,
+) {
+    val bodySize: TextUnit get() = (if (compact) COMPACT_BODY_SIZE else MESSAGE_TEXT_SIZE) * scale
+    val bodyLineHeight: TextUnit =
+        get() = (if (compact) COMPACT_BODY_LINE_HEIGHT else MESSAGE_LINE_HEIGHT) * scale
+    val inlineCodeSize: TextUnit
+        get() = ((if (compact) COMPACT_BODY_SIZE else MESSAGE_TEXT_SIZE) * 0.90f) * scale
+    val blockSpacing: Dp get() = if (compact) 6.dp else 8.dp
+    val listItemSpacing: Dp get() = if (compact) 4.dp else 6.dp
+
+    fun heading(level: Int): MarkdownHeadingType {
+        val (size, lineHeight, weight) = when {
+            compact -> when (level) {
+                1 -> Triple(18.sp, 24.sp, FontWeight.Bold)
+                2 -> Triple(16.sp, 21.sp, FontWeight.SemiBold)
+                3 -> Triple(15.sp, 20.sp, FontWeight.SemiBold)
+                else -> Triple(COMPACT_BODY_SIZE, COMPACT_BODY_LINE_HEIGHT, FontWeight.SemiBold)
+            }
+            level == 1 -> Triple(22.sp, 28.sp, FontWeight.Bold)
+            level == 2 -> Triple(20.sp, 26.sp, FontWeight.Bold)
+            level == 3 -> Triple(18.sp, 24.sp, FontWeight.SemiBold)
+            else -> Triple(MESSAGE_TEXT_SIZE, 22.sp, FontWeight.SemiBold)
+        }
+        return MarkdownHeadingType(
+            fontSize = size * scale,
+            lineHeight = lineHeight * scale,
+            fontWeight = weight,
+        )
+    }
+
+    private companion object {
+        val COMPACT_BODY_SIZE = 14.sp
+        val COMPACT_BODY_LINE_HEIGHT = 20.sp
+    }
+}
+
+internal fun markdownTypeRamp(compact: Boolean, scale: Float): MarkdownTypeRamp =
+    MarkdownTypeRamp(compact = compact, scale = scale)
+
+/**
+ * Headings step up to [strongColor] only in the compact (settings-surface)
+ * presentation on a normal background; everywhere else — chat bubbles
+ * included — they keep the body [textColor], exactly as before.
+ */
+internal fun markdownHeadingColor(
+    compact: Boolean,
+    usesAccentSurface: Boolean,
+    textColor: Color,
+    strongColor: Color,
+): Color = if (compact && !usesAccentSurface) strongColor else textColor
+
 @Composable
 fun MarkdownContent(
     content: String,
@@ -123,12 +194,18 @@ fun MarkdownContent(
     resolvePicture: ((String) -> String?)? = null,
     /** A tap on a reply's picture opens the full-screen viewer. */
     onOpenPicture: ((String) -> Unit)? = null,
+    /**
+     * Settings-density presentation (see [markdownTypeRamp]): smaller body
+     * and headings, tighter spacing, primary-colored headings. Defaults to
+     * the chat presentation, so existing callers are unchanged.
+     */
+    compact: Boolean = false,
 ) {
     val segments = remember(content) { splitMarkdown(mediaImageTagsAsPictures(content)) }
     val colModifier = if (usesAccentSurface) modifier else modifier.fillMaxWidth()
     Column(
         modifier = colModifier,
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 8.dp),
     ) {
         segments.forEach { seg ->
             RenderSegment(
@@ -140,6 +217,7 @@ fun MarkdownContent(
                 imageLoader = imageLoader,
                 resolvePicture = resolvePicture,
                 onOpenPicture = onOpenPicture,
+                compact = compact,
             )
         }
     }
@@ -155,21 +233,25 @@ private fun RenderSegment(
     imageLoader: coil3.ImageLoader?,
     resolvePicture: ((String) -> String?)?,
     onOpenPicture: ((String) -> Unit)?,
+    compact: Boolean = false,
 ) {
     // Settings › Chat's text size and font, read here so a message redraws
     // the moment either moves (a CompositionLocal would need ChatScreen).
+    // Compact (settings-surface) text keeps the size scale but takes the
+    // settings face/weight instead of the chat font setting.
     val device by ChatDeviceSettings.values.collectAsStateWithLifecycle()
     val scale = device.textSize.scale
-    val bodyFamily = device.fontStyle.fontFamily()
-    val bodyWeight = device.fontStyle.bodyFontWeight()
+    val ramp = markdownTypeRamp(compact = compact, scale = scale)
+    val bodyFamily = if (compact) FontFamily.SansSerif else device.fontStyle.fontFamily()
+    val bodyWeight = if (compact) FontWeight.Normal else device.fontStyle.bodyFontWeight()
     val isDark = AppearanceSettings.isDark
 
     val bodyStyle = TextStyle(
         color = textColor,
         fontFamily = bodyFamily,
         fontWeight = bodyWeight,
-        fontSize = MESSAGE_TEXT_SIZE * scale,
-        lineHeight = MESSAGE_LINE_HEIGHT * scale,
+        fontSize = ramp.bodySize,
+        lineHeight = ramp.bodyLineHeight,
     )
     val palette = InlineMarkdownPalette.create(
         textColor = textColor,
@@ -177,7 +259,13 @@ private fun RenderSegment(
         attentionColor = ConduitColors.Attention,
         isDark = isDark,
         usesAccentSurface = usesAccentSurface,
-        inlineCodeFontSize = (MESSAGE_TEXT_SIZE * 0.90f) * scale,
+        inlineCodeFontSize = ramp.inlineCodeSize,
+    )
+    val headingColor = markdownHeadingColor(
+        compact = compact,
+        usesAccentSurface = usesAccentSurface,
+        textColor = textColor,
+        strongColor = ConduitColors.TextPrimary,
     )
 
     when (seg) {
@@ -194,6 +282,8 @@ private fun RenderSegment(
                 imageLoader = imageLoader,
                 resolvePicture = resolvePicture,
                 onOpenPicture = onOpenPicture,
+                ramp = ramp,
+                headingColor = headingColor,
             )
         }
         is MathSegment -> {
@@ -334,21 +424,23 @@ private fun RenderMarkdownBlocks(
     imageLoader: coil3.ImageLoader?,
     resolvePicture: ((String) -> String?)?,
     onOpenPicture: ((String) -> Unit)?,
+    ramp: MarkdownTypeRamp,
+    headingColor: Color? = null,
 ) {
     if (blocks.isEmpty()) return
     val colModifier = if (usesAccentSurface) Modifier else Modifier.fillMaxWidth()
     Column(
         modifier = colModifier,
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(ramp.blockSpacing),
     ) {
         blocks.forEach { block ->
             when (block) {
                 is MarkdownBlock.Heading -> {
                     val headingStyle = headingStyleFor(
                         level = block.level,
-                        textColor = textColor,
+                        textColor = headingColor ?: textColor,
                         bodyFamily = bodyFamily,
-                        scale = scale,
+                        ramp = ramp,
                     )
                     val annotated = remember(block.text, palette) {
                         InlineMarkdownParser.parse(block.text, palette)
@@ -357,7 +449,12 @@ private fun RenderMarkdownBlocks(
                         LinkTapText(
                             annotated = annotated,
                             style = headingStyle,
-                            modifier = Modifier.padding(top = if (block.level <= 2) 4.dp else 2.dp),
+                            modifier = Modifier.padding(
+                                top = when {
+                                    block.level <= 2 -> if (ramp.compact) 2.dp else 4.dp
+                                    else -> if (ramp.compact) 1.dp else 2.dp
+                                },
+                            ),
                         )
                     }
                 }
@@ -392,6 +489,7 @@ private fun RenderMarkdownBlocks(
                         imageLoader = imageLoader,
                         resolvePicture = resolvePicture,
                         onOpenPicture = onOpenPicture,
+                        ramp = ramp,
                     )
                 }
 
@@ -402,6 +500,7 @@ private fun RenderMarkdownBlocks(
                         textColor = textColor,
                         palette = palette,
                         usesAccentSurface = usesAccentSurface,
+                        itemSpacing = ramp.listItemSpacing,
                     )
                 }
 
@@ -438,6 +537,8 @@ private fun RenderMarkdownBlocks(
                         imageLoader = imageLoader,
                         resolvePicture = resolvePicture,
                         onOpenPicture = onOpenPicture,
+                        ramp = ramp,
+                        headingColor = headingColor,
                     )
                 }
 
@@ -457,23 +558,15 @@ private fun headingStyleFor(
     level: Int,
     textColor: Color,
     bodyFamily: FontFamily,
-    scale: Float,
+    ramp: MarkdownTypeRamp,
 ): TextStyle {
-    val size: TextUnit
-    val lineHeight: TextUnit
-    val weight: FontWeight
-    when (level) {
-        1 -> { size = 22.sp; lineHeight = 28.sp; weight = FontWeight.Bold }
-        2 -> { size = 20.sp; lineHeight = 26.sp; weight = FontWeight.Bold }
-        3 -> { size = 18.sp; lineHeight = 24.sp; weight = FontWeight.SemiBold }
-        else -> { size = 17.sp; lineHeight = 22.sp; weight = FontWeight.SemiBold }
-    }
+    val heading = ramp.heading(level)
     return TextStyle(
         color = textColor,
         fontFamily = bodyFamily,
-        fontWeight = weight,
-        fontSize = size * scale,
-        lineHeight = lineHeight * scale,
+        fontWeight = heading.fontWeight,
+        fontSize = heading.fontSize,
+        lineHeight = heading.lineHeight,
     )
 }
 
@@ -484,6 +577,7 @@ private fun ConduitListBlock(
     textColor: Color,
     palette: InlineMarkdownPalette,
     usesAccentSurface: Boolean,
+    itemSpacing: Dp,
 ) {
     val bulletColor = if (usesAccentSurface) {
         textColor.copy(alpha = 0.85f)
@@ -500,7 +594,7 @@ private fun ConduitListBlock(
 
     Column(
         modifier = if (usesAccentSurface) Modifier else Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(itemSpacing),
     ) {
         block.items.forEach { item ->
             val indentDp = (item.indentLevel * 16).dp
@@ -582,6 +676,7 @@ private fun ConduitBlockQuoteCard(
     imageLoader: coil3.ImageLoader?,
     resolvePicture: ((String) -> String?)?,
     onOpenPicture: ((String) -> Unit)?,
+    ramp: MarkdownTypeRamp,
 ) {
     val isDark = AppearanceSettings.isDark
     val quoteColor = if (usesAccentSurface) {
@@ -596,7 +691,7 @@ private fun ConduitBlockQuoteCard(
         attentionColor = ConduitColors.Attention,
         isDark = isDark,
         usesAccentSurface = usesAccentSurface,
-        inlineCodeFontSize = (MESSAGE_TEXT_SIZE * 0.90f) * scale,
+        inlineCodeFontSize = ramp.inlineCodeSize,
     )
     val shape = RoundedCornerShape(12.dp)
     val fill = if (usesAccentSurface) Color.White.copy(alpha = 0.12f) else ConduitColors.CardFill
@@ -633,6 +728,7 @@ private fun ConduitBlockQuoteCard(
                 imageLoader = imageLoader,
                 resolvePicture = resolvePicture,
                 onOpenPicture = onOpenPicture,
+                ramp = ramp,
             )
         } else {
             SelectionContainer {
@@ -792,6 +888,8 @@ private fun ConduitDetailsBlock(
     imageLoader: coil3.ImageLoader?,
     resolvePicture: ((String) -> String?)?,
     onOpenPicture: ((String) -> Unit)?,
+    ramp: MarkdownTypeRamp,
+    headingColor: Color? = null,
 ) {
     var expanded by remember(block) { mutableStateOf(false) }
     val rotation by animateFloatAsState(
@@ -845,6 +943,8 @@ private fun ConduitDetailsBlock(
                     imageLoader = imageLoader,
                     resolvePicture = resolvePicture,
                     onOpenPicture = onOpenPicture,
+                    ramp = ramp,
+                    headingColor = headingColor,
                 )
             }
         }

@@ -422,6 +422,7 @@ internal fun UpdatesSettingsContent(
                         content = releaseNotesForDisplay(activeRelease.notes),
                         textColor = ConduitColors.TextSecondary,
                         modifier = Modifier.padding(14.dp),
+                        compact = true,
                     )
                 }
             }

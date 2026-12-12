@@ -3,6 +3,7 @@ package app.conduit.android.ui
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
 import app.conduit.android.ui.render.InlineMarkdownPalette
 import app.conduit.android.ui.render.InlineMarkdownParser
 import app.conduit.android.ui.render.MarkdownBlock
@@ -163,5 +164,101 @@ class UpdatesSettingsScreenTest {
         // than returning an empty preview.
         val singleLine = "x".repeat(2000)
         assertEquals(1200, releaseNotesForDisplay(singleLine).length)
+    }
+
+    // The What's-new card renders with MarkdownContent(compact = true): the
+    // ramp below is the settings-density presentation it gets (settings rows
+    // are ConduitTypography's 13-16sp styles), while the default ramp must
+    // stay exactly the chat ramp existing callers draw with.
+
+    @Test
+    fun compactRampMatchesSettingsDensityAtDefaultScale() {
+        val ramp = markdownTypeRamp(compact = true, scale = 1.0f)
+
+        // Body at the 14sp floor with settings leading, tighter spacing.
+        assertEquals(14f, ramp.bodySize.value, 0.001f)
+        assertEquals(20f, ramp.bodyLineHeight.value, 0.001f)
+        assertEquals(12.6f, ramp.inlineCodeSize.value, 0.001f)
+        assertEquals(6f, ramp.blockSpacing.value, 0.001f)
+        assertEquals(4f, ramp.listItemSpacing.value, 0.001f)
+
+        // Hierarchy preserved, scaled down from chat: H1 > H2 > H3 > body.
+        val h1 = ramp.heading(1)
+        assertEquals(18f, h1.fontSize.value, 0.001f)
+        assertEquals(24f, h1.lineHeight.value, 0.001f)
+        assertEquals(FontWeight.Bold, h1.fontWeight)
+
+        val h2 = ramp.heading(2)
+        assertEquals(16f, h2.fontSize.value, 0.001f)
+        assertEquals(21f, h2.lineHeight.value, 0.001f)
+        assertEquals(FontWeight.SemiBold, h2.fontWeight)
+
+        val h3 = ramp.heading(3)
+        assertEquals(15f, h3.fontSize.value, 0.001f)
+        assertEquals(20f, h3.lineHeight.value, 0.001f)
+        assertEquals(FontWeight.SemiBold, h3.fontWeight)
+
+        val h4 = ramp.heading(4)
+        assertEquals(14f, h4.fontSize.value, 0.001f)
+        assertEquals(20f, h4.lineHeight.value, 0.001f)
+        assertEquals(FontWeight.SemiBold, h4.fontWeight)
+
+        assertEquals(6.dp.value, ramp.blockSpacing.value, 0.001f)
+        assertEquals(4.dp.value, ramp.listItemSpacing.value, 0.001f)
+    }
+
+    @Test
+    fun defaultRampIsTheUnchangedChatRamp() {
+        val ramp = markdownTypeRamp(compact = false, scale = 1.0f)
+
+        assertEquals(17f, ramp.bodySize.value, 0.001f)
+        assertEquals(23f, ramp.bodyLineHeight.value, 0.001f)
+        assertEquals(15.3f, ramp.inlineCodeSize.value, 0.001f)
+        assertEquals(8f, ramp.blockSpacing.value, 0.001f)
+        assertEquals(6f, ramp.listItemSpacing.value, 0.001f)
+
+        assertEquals(22f, ramp.heading(1).fontSize.value, 0.001f)
+        assertEquals(28f, ramp.heading(1).lineHeight.value, 0.001f)
+        assertEquals(FontWeight.Bold, ramp.heading(1).fontWeight)
+        assertEquals(20f, ramp.heading(2).fontSize.value, 0.001f)
+        assertEquals(26f, ramp.heading(2).lineHeight.value, 0.001f)
+        assertEquals(FontWeight.Bold, ramp.heading(2).fontWeight)
+        assertEquals(18f, ramp.heading(3).fontSize.value, 0.001f)
+        assertEquals(24f, ramp.heading(3).lineHeight.value, 0.001f)
+        assertEquals(FontWeight.SemiBold, ramp.heading(3).fontWeight)
+        assertEquals(17f, ramp.heading(6).fontSize.value, 0.001f)
+        assertEquals(22f, ramp.heading(6).lineHeight.value, 0.001f)
+        assertEquals(FontWeight.SemiBold, ramp.heading(6).fontWeight)
+    }
+
+    @Test
+    fun compactRampStillHonorsTheUserTextSizeScale() {
+        val ramp = markdownTypeRamp(compact = true, scale = 1.3f)
+
+        assertEquals(18.2f, ramp.bodySize.value, 0.001f)
+        assertEquals(26f, ramp.bodyLineHeight.value, 0.001f)
+        assertEquals(20.8f, ramp.heading(2).fontSize.value, 0.001f)
+        // Spacing is density, not text size: it does not scale.
+        assertEquals(6f, ramp.blockSpacing.value, 0.001f)
+        assertEquals(4f, ramp.listItemSpacing.value, 0.001f)
+    }
+
+    @Test
+    fun headingColorStepsUpOnlyForCompactOnNormalSurface() {
+        val body = Color(0xFF8E8E93)
+        val strong = Color(0xFFF5F5F7)
+
+        assertEquals(
+            strong,
+            markdownHeadingColor(compact = true, usesAccentSurface = false, textColor = body, strongColor = strong),
+        )
+        assertEquals(
+            body,
+            markdownHeadingColor(compact = true, usesAccentSurface = true, textColor = body, strongColor = strong),
+        )
+        assertEquals(
+            body,
+            markdownHeadingColor(compact = false, usesAccentSurface = false, textColor = body, strongColor = strong),
+        )
     }
 }
