@@ -15,6 +15,10 @@ no account, nobody else's servers.
 <p align="center"><em>你的 Hermes，裝進口袋裡。</em></p>
 
 <p align="center">
+  <a href="https://discord.gg/XWPMatrQA"><strong>Join us on Discord</strong></a>
+</p>
+
+<p align="center">
   <a href="https://github.com/twbluenaxela/conduit-android/releases/download/v0.2.2/conduit-launch.mp4">
     <img src="docs/play/assets/promo-launch.png" alt="Conduit launch film" width="720">
   </a>
