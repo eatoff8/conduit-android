@@ -1374,6 +1374,7 @@
     <string name="l_80c557e536b8" formatted="false">"Everyone answers"</string>
     <string name="l_80d7dc789e70" formatted="false">"Turn failed"</string>
     <string name="l_80e5b63db804" formatted="false">"Health data for Hermes"</string>
+    <string name="l_80feae5ac6ac" formatted="false">"Hermes is waiting on an approval, but Conduit couldn't open that chat. Go back and try again."</string>
     <string name="l_80ff2ee99a22" formatted="false">"Grok Live refused the connection: %s"</string>
     <string name="l_8109e6b03ffd" formatted="false">"When this is on, Hermes waits longer before calling, up to 10 minutes, while you're talking to it in Hermes Desktop, the dashboard or a terminal, or have the chat open in Conduit, and a failed request there only sends a notification."</string>
     <string name="l_8137f9f0343b" formatted="false">"Writes a profile's description."</string>

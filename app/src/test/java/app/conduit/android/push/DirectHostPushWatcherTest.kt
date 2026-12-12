@@ -163,6 +163,53 @@ class DirectHostPushWatcherTest {
     }
 
     @Test
+    fun `parseWaitingAlerts keeps a workstream wait's work ref, every session id, durable id and command`() {
+        val alerts = DirectHostPushWatcher.parseWaitingAlerts(
+            json(
+                """
+                {"waiting": [
+                  {"id": "apr-work", "kind": "approval", "title": "Deploy", "summary": "Run it?",
+                   "work": "W3", "session_ids": ["hook-1", " local-turn-1 ", "hook-1", ""],
+                   "stored_session_id": "local-turn-1", "command": "deploy --prod",
+                   "decision": {"kind": "approval", "session_key": "hook-1", "command": "deploy --prod"}}
+                ]}
+                """.trimIndent(),
+            ),
+            "mira",
+        )
+        assertEquals(1, alerts.size)
+        val alert = alerts[0]
+        assertEquals("approval.needed", alert.type)
+        assertEquals("hook-1", alert.sessionId)
+        assertEquals(listOf("hook-1", "local-turn-1"), alert.sessionIds)
+        assertEquals("W3", alert.workRef)
+        assertEquals("local-turn-1", alert.durableSessionId)
+        assertEquals("deploy --prod", alert.command)
+        assertEquals("hook-1", alert.decision?.get("session_key")?.jsonPrimitive?.content)
+    }
+
+    @Test
+    fun `parseWaitingAlerts without work or session ids keeps the legacy fallback and nulls`() {
+        val alerts = DirectHostPushWatcher.parseWaitingAlerts(
+            json(
+                """
+                {"waiting": [
+                  {"id": "apr-plain", "kind": "approval", "title": "Deploy", "summary": "Run it?",
+                   "session_id": "sess-plain"}
+                ]}
+                """.trimIndent(),
+            ),
+            "default",
+        )
+        assertEquals(1, alerts.size)
+        assertEquals("sess-plain", alerts[0].sessionId)
+        assertEquals(emptyList<String>(), alerts[0].sessionIds)
+        assertNull(alerts[0].workRef)
+        assertNull(alerts[0].command)
+        assertNull(alerts[0].durableSessionId)
+    }
+
+    @Test
     fun `404 endpoint backs off quietly while remaining endpoint keeps polling`() = runBlocking {
         var nowMs = 1_000L
         var waitingCalls = 0

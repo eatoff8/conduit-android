@@ -51,7 +51,11 @@ import app.conduit.android.proto.Role
 import app.conduit.android.proto.SessionUsageReadout
 import app.conduit.android.proto.SlashCommand
 import app.conduit.android.proto.StreamEvent
+import app.conduit.android.push.ApprovalAnswerOutcome
+import app.conduit.android.push.NotificationActions
 import app.conduit.android.push.TapChat
+import app.conduit.android.push.WaitingApprovalHandoff
+import app.conduit.android.push.WaitingChatOpen
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
@@ -483,26 +487,53 @@ class ChatViewModel(
     private suspend fun load(src: ChatSource) {
         var opened = false
         val wasOpening = opening
+        // A notification tap's inline approval, taken once for the chat its
+        // route opened (#145); null for every ordinary open.
+        var waitingOpen: WaitingChatOpen? = null
+        var resumeNotFoundExhausted = false
         try {
             withResumeGap {
                 when (src) {
                     is ChatSource.Stored -> {
-                        val resumed = resumeStored(src.stored, src.profile)   // session.resume
-                        applyResolvedIds(resumed.ids)
-                        hasResumed = true
-                        _folder.value = resumed.cwd
-                        seedContext(resumed)
-                        applyImmediate {
-                            val seeded = it.copy(
-                                messages = resumed.messages,
-                                busy = resumed.running,
-                                streaming = false,
-                                error = null,
-                                approval = resumed.approval,
-                            )
-                            // A question still waiting is a row after the turn that
-                            // asked it, as the live request would have put it.
-                            resumed.pendingClarify?.let { card -> ChatReducer.upsertClarify(seeded, card) } ?: seeded
+                        waitingOpen = WaitingApprovalHandoff.take(src.stored)
+                        // session.resume (with the tap's alternate ids, #145).
+                        // When every id answers `not_found` but the tap
+                        // carried the approval itself, draw its card here so
+                        // it can still be answered through
+                        // `POST /waiting/approval`.
+                        val resumed = try {
+                            resumeStored(src.stored, src.profile)
+                        } catch (t: Throwable) {
+                            if (t is CancellationException) throw t
+                            val rpc = t as? RpcError
+                            if (rpc == null || !TapChat.isNotFound(rpc)) throw t
+                            resumeNotFoundExhausted = true
+                            val inline = waitingOpen?.approval ?: throw t
+                            applyImmediate {
+                                it.copy(busy = false, streaming = false, error = null, approval = inline)
+                            }
+                            null
+                        }
+                        if (resumed != null) {
+                            applyResolvedIds(resumed.ids)
+                            hasResumed = true
+                            _folder.value = resumed.cwd
+                            seedContext(resumed)
+                            applyImmediate {
+                                val seeded = it.copy(
+                                    messages = resumed.messages,
+                                    busy = resumed.running,
+                                    streaming = false,
+                                    error = null,
+                                    // A resume that lists no approval of its
+                                    // own keeps a tap's inline one (the Bot
+                                    // Chat a workstream tap lands on, #145).
+                                    approval = resumed.approval ?: waitingOpen?.approval,
+                                )
+                                // A question still waiting is a row after the turn that
+                                // asked it, as the live request would have put it.
+                                resumed.pendingClarify?.let { card -> ChatReducer.upsertClarify(seeded, card) } ?: seeded
+                            }
                         }
                     }
                     is ChatSource.New -> {
@@ -524,7 +555,16 @@ class ChatViewModel(
             opened = true
         } catch (t: Throwable) {
             if (!isSocketDown(t)) {
-                applyImmediate { it.copy(error = dashboardErrorMessage(t)) }
+                // An approval tap whose every id named no stored session and
+                // which carried no decision to draw inline (#145): say what
+                // waits and that the way back is the header's back button,
+                // rather than a bare refusal over an empty chat.
+                val message = if (resumeNotFoundExhausted && waitingOpen?.approvalTap == true) {
+                    tr("Hermes is waiting on an approval, but Conduit couldn't open that chat. Go back and try again.")
+                } else {
+                    dashboardErrorMessage(t)
+                }
+                applyImmediate { it.copy(error = message) }
             }
         } finally {
             opening = false
@@ -1618,6 +1658,38 @@ class ChatViewModel(
         if (approval.status != ApprovalStatus.Pending) return
         applyImmediate { ChatReducer.beginApprovalAnswer(it) }
         viewModelScope.launch {
+            if (approval.answerViaWaitingPost) {
+                // Drawn from a push/row because its chat named no resumable
+                // session (#145): answered through the host plugin's
+                // `POST /waiting/approval`, which knows only once/deny — an
+                // approve-side tap ("session"/"always" on the shared card)
+                // therefore approves once, never more.
+                val postChoice = if (choice == "deny") "deny" else "once"
+                val outcome = try {
+                    connection.answerWaitingApproval(approval, postChoice, activeProfile)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Throwable) {
+                    ApprovalAnswerOutcome.Failed
+                }
+                applyImmediate { s ->
+                    val shown = s.approval
+                    if (shown != null && shown.asksSameAs(approval)) {
+                        if (outcome == ApprovalAnswerOutcome.Answered) {
+                            s.copy(approval = null)
+                        } else {
+                            s.copy(
+                                approval = shown.copy(status = ApprovalStatus.Pending),
+                                error = NotificationActions.notSent(outcome, approve = postChoice != "deny")?.body
+                                    ?: approvalFailure(IllegalStateException("waiting approval unanswered")),
+                            )
+                        }
+                    } else {
+                        s
+                    }
+                }
+                return@launch
+            }
             try {
                 connection.answerApproval(approval, choice)
                 applyImmediate { s ->

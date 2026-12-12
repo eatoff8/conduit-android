@@ -29,11 +29,16 @@ import app.conduit.android.calls.CallVoiceStart
 import app.conduit.android.launch.ShareDraftBus
 import app.conduit.android.launch.WidgetLaunchAction
 import app.conduit.android.launch.WidgetLaunchBus
+import app.conduit.android.data.BotChatGateway
+import app.conduit.android.data.BotChatOpener
 import app.conduit.android.net.AuthError
 import app.conduit.android.push.ChatAlternateIds
 import app.conduit.android.push.ChatReplyHandoff
+import app.conduit.android.push.NotificationActions
 import app.conduit.android.push.PushTapBus
 import app.conduit.android.push.VisibleChat
+import app.conduit.android.push.WaitingApprovalHandoff
+import app.conduit.android.push.WaitingChatOpen
 
 /** Navigation host. All ViewModels created via `viewModel(factory=…)`, scoped to their nav entry. */
 @Composable
@@ -80,10 +85,37 @@ fun AppNav(
                 return@LaunchedEffect
             }
         }
+        // A bot-workstream approval (#145): Android has no Work-panel
+        // destination, so the tap opens the Bot Chat that owns the
+        // workstream — the surface iOS' Work panel hangs off — when that
+        // chat's approval card can be drawn from the tap itself; otherwise
+        // it opens the workstream's own chat below, whose alternate-id
+        // fallback and inline card take over from here.
+        if (tap.workRef != null) {
+            val inline = NotificationActions.waitingApproval(tap, tap.sessionId)
+            val botChatId = if (inline != null) resolveBotChatForWorkstream(connection, tap.profile) else null
+            if (botChatId != null && inline != null) {
+                WaitingApprovalHandoff.put(botChatId, WaitingChatOpen(approval = inline, approvalTap = true))
+                nav.navigate(ChatStoredRoute.build(botChatId, tap.profile)) { launchSingleTop = true }
+                PushTapBus.consume()
+                return@LaunchedEffect
+            }
+        }
         // A wait named by several ids hands its alternates to ChatViewModel so
         // fallback runs once on resume (and across a cold-launch reconnect, issue #145).
         if (tap.alternateSessionIds.isNotEmpty()) {
             ChatAlternateIds.put(tap.sessionId, tap.alternateSessionIds)
+        }
+        // An approval tap also hands its inline card (when the tap carries a
+        // decision/command) so an exhausted resume chain still leaves the
+        // approval answerable in the opened chat (#145).
+        val approvalTap = tap.type == "approval.needed" || tap.hasDecision || tap.workRef != null
+        val inlineApproval = NotificationActions.waitingApproval(tap, tap.sessionId)
+        if (approvalTap || inlineApproval != null) {
+            WaitingApprovalHandoff.put(
+                tap.sessionId,
+                WaitingChatOpen(approval = inlineApproval, approvalTap = approvalTap),
+            )
         }
         nav.navigate(ChatStoredRoute.build(tap.sessionId, tap.profile)) { launchSingleTop = true }
         PushTapBus.consume()
@@ -423,6 +455,34 @@ private fun ChatRoute(
     }
 }
 
+
+/**
+ * The stored id of the Bot Chat owning [profile]'s workstreams, opened the
+ * way Bots Home opens it (`BotChatOpener` over this connection), or null
+ * when no such bot/chat can be confirmed — a workstream tap then falls
+ * back to the workstream's own chat and its resume chain (#145).
+ */
+internal suspend fun resolveBotChatForWorkstream(connection: ConduitConnection, profile: String?): String? {
+    val name = profile?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+    val bot = try {
+        connection.botRoster()?.bots?.firstOrNull { it.name == name }
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (_: Throwable) {
+        null
+    } ?: return null
+    val gateway = object : BotChatGateway {
+        override suspend fun find(profile: String) = connection.findBotChatSession(profile)
+        override suspend fun create(profile: String) = connection.createBotChat(profile)
+    }
+    return try {
+        BotChatOpener(gateway).open(bot).getOrNull()
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (_: Throwable) {
+        null
+    }
+}
 
 private fun pulseRoute(showSettings: Boolean = false): String =
     "pulse?$ARG_SETTINGS=$showSettings"

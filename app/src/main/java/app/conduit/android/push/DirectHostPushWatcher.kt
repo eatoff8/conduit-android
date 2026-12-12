@@ -55,6 +55,8 @@ data class DirectAlert(
     val sessionIds: List<String> = emptyList(),
     /** The workstream the wait belongs to (`/waiting` `work`), when it is one's. */
     val workRef: String? = null,
+    /** The command an approval row carries, when it carries one; null for the listed rows, which never do. */
+    val command: String? = null,
     /** Where the chat lives (its project, job, or workstream, from `quiet-turns` `place`); null when absent. */
     val place: String? = null,
 )
@@ -801,6 +803,7 @@ class DirectHostPushWatcher(
                     call = callObj,
                     sessionIds = allSessionIds(row),
                     workRef = row.str("work"),
+                    command = row.str("command"),
                 )
             }
 

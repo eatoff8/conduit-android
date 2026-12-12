@@ -944,6 +944,7 @@
     <string name="l_80c557e536b8" formatted="false">"全員が答える"</string>
     <string name="l_80d7dc789e70" formatted="false">"ターンの失敗"</string>
     <string name="l_80e5b63db804" formatted="false">"Hermes用のヘルスケアデータ"</string>
+    <string name="l_80feae5ac6ac" formatted="false">"Hermes is waiting on an approval, but Conduit couldn't open that chat. Go back and try again."</string>
     <string name="l_80ff2ee99a22" formatted="false">"Grok Liveが接続を拒否しました：%s"</string>
     <string name="l_8109e6b03ffd" formatted="false">"オンにすると、Hermes Desktop、ダッシュボード、ターミナルで話しているときや、Conduitでチャットを開いているときは、電話をかけるまで長めに（最大10分）待ちます。その場合、失敗したリクエストは通知だけを送ります。"</string>
     <string name="l_8137f9f0343b" formatted="false">"プロファイルの説明を書きます。"</string>

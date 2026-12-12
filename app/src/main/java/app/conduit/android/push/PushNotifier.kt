@@ -42,6 +42,14 @@ data class PushTap(
     val hasCall: Boolean = false,
     /** Other ids the same chat goes by, tried in order when [sessionId] can't be resumed (issue #145). */
     val alternateSessionIds: List<String> = emptyList(),
+    /** The workstream this wait is in (the row's `work` ref); null for ordinary chats (#145). */
+    val workRef: String? = null,
+    /** The structured decision the push carried, when it carried one (the approval a dead-end resume draws inline). */
+    val decision: JsonObject? = null,
+    /** The command an approval push/row carried, when it carried one. */
+    val command: String? = null,
+    /** An approval's description (Hermes' words) as the push/row carried it. */
+    val description: String? = null,
 ) {
     /**
      * Whether this tap could be a Pulse reply push (iOS `opensPulseScreen`,
@@ -100,6 +108,44 @@ object ChatReplyHandoff {
         _pending.value = _pending.value - sessionId
         text
     }
+}
+
+/** What opening a push's chat still needs beyond its alternate ids (#145). */
+data class WaitingChatOpen(
+    /** The approval to draw inline if no id resumes (or on top of a Bot Chat that did). */
+    val approval: app.conduit.android.proto.Approval? = null,
+    /** Whether the tap was an approval tap, so an exhausted resume chain explains itself as one. */
+    val approvalTap: Boolean = false,
+)
+
+/**
+ * A push tap's inline approval, held for the chat its route opens until that
+ * chat's ViewModel takes it exactly once (AppNav puts it before navigating,
+ * as it does a Reply's words, #145). Bounded like [ChatAlternateIds].
+ */
+object WaitingApprovalHandoff {
+    private const val MAX_ENTRIES = 16
+    private val lock = Any()
+    private val pending = LinkedHashMap<String, WaitingChatOpen>()
+
+    fun put(sessionId: String, open: WaitingChatOpen) {
+        val key = sessionId.trim()
+        if (key.isEmpty()) return
+        synchronized(lock) {
+            pending.remove(key)
+            pending[key] = open
+            while (pending.size > MAX_ENTRIES) {
+                val oldest = pending.entries.iterator().next().key
+                pending.remove(oldest)
+            }
+        }
+    }
+
+    /** Takes what [sessionId] still needs, or null when its open named nothing more. */
+    fun take(sessionId: String): WaitingChatOpen? = synchronized(lock) { pending.remove(sessionId.trim()) }
+
+    /** Clears held approvals (tests). */
+    internal fun clear() = synchronized(lock) { pending.clear() }
 }
 
 /**
@@ -340,6 +386,8 @@ class PushNotifier(
                 put("session_ids", buildJsonArray { alert.sessionIds.forEach { add(JsonPrimitive(it)) } })
             }
             alert.workRef?.let { put("work", it) }
+            alert.command?.let { put("command", it) }
+            alert.body?.let { put("summary", it) }
         }
         // A Direct call follows the relay path's plan (ring like a call, or the
         // ordinary notification when ringing is off) instead of always posting
@@ -453,22 +501,7 @@ class PushNotifier(
         ) {
             return
         }
-        val tap = routing?.let { routed ->
-            val primary = routed.string("stored_session_id")
-                ?: routed.string("session_id")
-                ?: routingSessionIds.firstOrNull()
-            primary?.let { chat ->
-                PushTap(
-                    sessionId = chat,
-                    profile = routed.string("profile"),
-                    type = routed.string("type"),
-                    durableSessionId = routed.string("stored_session_id") ?: routed.string("session_key"),
-                    hasDecision = routed["decision"] is JsonObject,
-                    hasCall = routed["call"] is JsonObject,
-                    alternateSessionIds = TapChat.sanitizeAlternates(chat, routingSessionIds),
-                )
-            }
-        }
+        val tap = routing?.let { routed -> NotificationActions.routingTap(routed) }
         val notificationId = (collapseId ?: threadId ?: type ?: "conduit").hashCode() and 0x7fffffff
         val channel = channelFor(type)
         ensureChannels()
@@ -679,6 +712,10 @@ class PushNotifier(
         if (tap.alternateSessionIds.isNotEmpty()) {
             putStringArrayListExtra(EXTRA_ALTERNATE_SESSION_IDS, ArrayList(tap.alternateSessionIds))
         }
+        tap.workRef?.let { putExtra(EXTRA_WORK_REF, it) }
+        tap.decision?.let { putExtra(EXTRA_DECISION, it.toString()) }
+        tap.command?.let { putExtra(EXTRA_COMMAND, it) }
+        tap.description?.let { putExtra(EXTRA_DESCRIPTION, it) }
     }
 
     companion object {
@@ -689,6 +726,10 @@ class PushNotifier(
         const val EXTRA_ALTERNATE_SESSION_IDS = "app.conduit.android.push.alternate_session_ids"
         const val EXTRA_HAS_DECISION = "app.conduit.android.push.has_decision"
         const val EXTRA_HAS_CALL = "app.conduit.android.push.has_call"
+        const val EXTRA_WORK_REF = "app.conduit.android.push.work_ref"
+        const val EXTRA_DECISION = "app.conduit.android.push.decision"
+        const val EXTRA_COMMAND = "app.conduit.android.push.command"
+        const val EXTRA_DESCRIPTION = "app.conduit.android.push.description"
 
         /** The APNs-shaped payload a notification's button re-evaluates. */
         const val EXTRA_PAYLOAD = "app.conduit.android.push.payload"
