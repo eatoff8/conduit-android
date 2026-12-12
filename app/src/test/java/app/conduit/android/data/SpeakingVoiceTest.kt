@@ -1,0 +1,453 @@
+package app.conduit.android.data
+
+import app.conduit.android.net.AuthMode
+import app.conduit.android.net.DashboardHttp
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import okhttp3.OkHttpClient
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import java.io.IOException
+
+/** Settings > Voice's per-bot speaking voice (Hermes `tts` config), after iOS HermesVoiceConfigurationService. */
+@OptIn(ExperimentalCoroutinesApi::class)
+class SpeakingVoiceTest {
+
+    private lateinit var server: MockWebServer
+    private val client = OkHttpClient()
+
+    @Before
+    fun setUp() {
+        server = MockWebServer()
+        server.start()
+    }
+
+    @After
+    fun tearDown() {
+        runCatching { server.shutdown() }
+    }
+
+    private fun api(): SpeakingVoiceApi = SpeakingVoiceApi(
+        ProfileConfigApi(DashboardHttp(server.url("/").toString().trimEnd('/'), AuthMode.Token("tok"), client)),
+    )
+
+    private fun obj(text: String): JsonObject = Json.parseToJsonElement(text).jsonObject
+
+    // -- config parse -------------------------------------------------------
+
+    @Test
+    fun `an edge config reads provider and voice`() {
+        val config = SpeakingVoiceConfig.parse(
+            obj("""{"tts":{"provider":"edge","edge":{"voice":"zh-TW-HsiaoChenNeural"}}}"""),
+        )
+        assertEquals("edge", config.provider)
+        assertEquals("zh-TW-HsiaoChenNeural", config.edgeVoice)
+        assertNull(config.providerVoice)
+        assertTrue(config.isEdgeProvider)
+        assertEquals("zh-TW-HsiaoChenNeural", config.edgeSelectionId)
+    }
+
+    @Test
+    fun `a missing tts section reads as Hermess Edge default voice`() {
+        val config = SpeakingVoiceConfig.parse(obj("""{"model":"m"}"""))
+        assertNull(config.provider)
+        assertNull(config.edgeVoice)
+        assertTrue(config.isEdgeProvider)
+        assertEquals("en-US-AriaNeural", config.edgeSelectionId)
+    }
+
+    @Test
+    fun `blank and non-string values read as unset`() {
+        val config = SpeakingVoiceConfig.parse(
+            obj("""{"tts":{"provider":"  ","edge":{"voice":7}}}"""),
+        )
+        assertNull(config.provider)
+        assertNull(config.edgeVoice)
+        assertTrue(config.isEdgeProvider)
+    }
+
+    @Test
+    fun `a tts section that is not an object reads as unset`() {
+        val config = SpeakingVoiceConfig.parse(obj("""{"tts":"edge"}"""))
+        assertNull(config.provider)
+        assertTrue(config.isEdgeProvider)
+    }
+
+    @Test
+    fun `an unset provider keeps a configured edge voice`() {
+        val config = SpeakingVoiceConfig.parse(
+            obj("""{"tts":{"edge":{"voice":"en-US-GuyNeural"}}}"""),
+        )
+        assertTrue(config.isEdgeProvider)
+        assertEquals("en-US-GuyNeural", config.edgeSelectionId)
+    }
+
+    @Test
+    fun `a non-edge provider reads its own voice and disables edge`() {
+        val config = SpeakingVoiceConfig.parse(
+            obj("""{"tts":{"provider":"gemini","gemini":{"voice":"Kore"},"edge":{"voice":"en-US-AriaNeural"}}}"""),
+        )
+        assertEquals("gemini", config.provider)
+        assertEquals("Kore", config.providerVoice)
+        assertFalse(config.isEdgeProvider)
+    }
+
+    // -- write shape --------------------------------------------------------
+
+    @Test
+    fun `withEdgeVoice sets provider and voice and keeps everything else`() {
+        val updated = SpeakingVoiceConfig.withEdgeVoice(
+            obj("""{"model":"m","tts":{"enabled":true,"gemini":{"voice":"Kore"},"edge":{"speed":1}}}"""),
+            "zh-TW-YunJheNeural",
+        )
+        assertEquals("m", updated["model"]!!.jsonPrimitive.content)
+        val tts = updated["tts"]!!.jsonObject
+        assertEquals("edge", tts["provider"]!!.jsonPrimitive.content)
+        assertEquals(true, tts["enabled"]!!.jsonPrimitive.content.toBoolean())
+        assertEquals("Kore", tts["gemini"]!!.jsonObject["voice"]!!.jsonPrimitive.content)
+        val edge = tts["edge"]!!.jsonObject
+        assertEquals("zh-TW-YunJheNeural", edge["voice"]!!.jsonPrimitive.content)
+        assertEquals(1, edge["speed"]!!.jsonPrimitive.content.toInt())
+    }
+
+    @Test
+    fun `withEdgeVoice creates the tts section when missing`() {
+        val updated = SpeakingVoiceConfig.withEdgeVoice(obj("""{"model":"m"}"""), "en-US-GuyNeural")
+        val tts = updated["tts"]!!.jsonObject
+        assertEquals("edge", tts["provider"]!!.jsonPrimitive.content)
+        assertEquals("en-US-GuyNeural", tts["edge"]!!.jsonObject["voice"]!!.jsonPrimitive.content)
+    }
+
+    @Test
+    fun `pick reads fresh, puts the config for the profile, and re-reads what landed`() = kotlinx.coroutines.runBlocking {
+        server.enqueue(MockResponse().setBody("""{"tts":{"provider":"edge","edge":{"voice":"zh-TW-HsiaoChenNeural"}},"model":"m"}"""))
+        server.enqueue(MockResponse().setBody("{}"))
+        server.enqueue(MockResponse().setBody("""{"tts":{"provider":"edge","edge":{"voice":"zh-TW-YunJheNeural"}}}"""))
+
+        val confirmed = api().pick("conduit-chan", "zh-TW-YunJheNeural")
+
+        assertEquals("zh-TW-YunJheNeural", confirmed.edgeSelectionId)
+        val get = server.takeRequest()
+        assertEquals("GET", get.method)
+        assertEquals("/api/config?profile=conduit-chan", get.path)
+        val put = server.takeRequest()
+        assertEquals("PUT", put.method)
+        assertEquals("/api/config?profile=conduit-chan", put.path)
+        val body = Json.parseToJsonElement(put.body.readUtf8()).jsonObject
+        assertEquals("conduit-chan", body["profile"]!!.jsonPrimitive.content)
+        val tts = body["config"]!!.jsonObject["tts"]!!.jsonObject
+        assertEquals("edge", tts["provider"]!!.jsonPrimitive.content)
+        assertEquals("zh-TW-YunJheNeural", tts["edge"]!!.jsonObject["voice"]!!.jsonPrimitive.content)
+        assertEquals("m", body["config"]!!.jsonObject["model"]!!.jsonPrimitive.content)
+        val reread = server.takeRequest()
+        assertEquals("GET", reread.method)
+        assertEquals("/api/config?profile=conduit-chan", reread.path)
+    }
+
+    @Test
+    fun `pick for the default profile sends no query but keeps the profile in the body`() = kotlinx.coroutines.runBlocking {
+        server.enqueue(MockResponse().setBody("""{"tts":{"provider":"edge"}}"""))
+        server.enqueue(MockResponse().setBody("{}"))
+        server.enqueue(MockResponse().setBody("""{"tts":{"provider":"edge","edge":{"voice":"en-US-AriaNeural"}}}"""))
+
+        api().pick("default", "en-US-AriaNeural")
+
+        assertEquals("/api/config", server.takeRequest().path)
+        val put = server.takeRequest()
+        assertEquals("/api/config", put.path)
+        val body = Json.parseToJsonElement(put.body.readUtf8()).jsonObject
+        assertEquals("default", body["profile"]!!.jsonPrimitive.content)
+    }
+
+    @Test
+    fun `pick never writes over a config that did not come back as JSON`() = kotlinx.coroutines.runBlocking {
+        server.enqueue(MockResponse().setBody("<html>sign in</html>"))
+
+        val result = runCatching { api().pick("conduit-chan", "en-US-AriaNeural") }
+
+        assertTrue(result.exceptionOrNull() is IOException)
+        assertEquals(1, server.requestCount)
+    }
+
+    @Test
+    fun `load reads the named profile config`() = kotlinx.coroutines.runBlocking {
+        server.enqueue(MockResponse().setBody("""{"tts":{"provider":"edge","edge":{"voice":"ja-JP-NanamiNeural"}}}"""))
+
+        val loaded = api().load("conduit-chan")
+
+        assertEquals("ja-JP-NanamiNeural", loaded.edgeSelectionId)
+        assertEquals("/api/config?profile=conduit-chan", server.takeRequest().path)
+    }
+
+    // -- catalog ------------------------------------------------------------
+
+    @Test
+    fun `the catalog ids are unique and hold the host and Hermes default voices`() {
+        val ids = EdgeSpeakingVoices.catalog.map { it.id }
+        assertEquals(ids.size, ids.toSet().size)
+        assertTrue("zh-TW-HsiaoChenNeural" in ids)
+        assertTrue("en-US-AriaNeural" in ids)
+        assertEquals("en-US-AriaNeural", EdgeSpeakingVoices.DEFAULT_VOICE_ID)
+        assertEquals(EdgeSpeakingVoices.DEFAULT_VOICE_ID, EdgeSpeakingVoices.byId("en-US-AriaNeural")?.id)
+        assertNull(EdgeSpeakingVoices.byId("xx-YY-NopeNeural"))
+    }
+
+    // -- model (per bot) ----------------------------------------------------
+
+    private fun edgeConfig(voice: String) = SpeakingVoiceConfig(
+        provider = "edge",
+        edgeVoice = voice,
+        providerVoice = null,
+    )
+
+    private class FakeBackend(
+        var loadedByProfile: Map<String, SpeakingVoiceConfig> = mapOf(
+            "default" to SpeakingVoiceConfig("edge", "zh-TW-HsiaoChenNeural", null),
+            "conduit-chan" to SpeakingVoiceConfig("edge", "en-GB-SoniaNeural", null),
+            "mira" to SpeakingVoiceConfig(null, null, null),
+        ),
+    ) : SpeakingVoiceBackend {
+        val loads = mutableListOf<String>()
+        val picks = mutableListOf<Pair<String, String>>()
+        var confirmed: SpeakingVoiceConfig? = null
+        var failLoadProfiles: Set<String> = emptySet()
+        var failPick = false
+
+        override suspend fun load(profile: String): SpeakingVoiceConfig {
+            loads += profile
+            if (profile in failLoadProfiles) throw IOException("down")
+            return loadedByProfile[profile]
+                ?: throw IOException("unknown profile $profile")
+        }
+
+        override suspend fun pick(profile: String, voiceId: String): SpeakingVoiceConfig {
+            picks += profile to voiceId
+            if (failPick) throw IOException("refused")
+            return confirmed ?: (loadedByProfile[profile] ?: edgeConfigFallback(profile))
+                .copy(provider = "edge", edgeVoice = voiceId)
+        }
+
+        private fun edgeConfigFallback(profile: String) = SpeakingVoiceConfig("edge", "en-US-AriaNeural", null)
+    }
+
+    private fun TestScope.model(
+        fake: FakeBackend,
+        initial: String = "default",
+        roster: List<String> = listOf("default", "conduit-chan", "mira"),
+    ) = SpeakingVoiceModel(this, fake, initial) { roster }
+
+    @Test
+    fun `load reads the roster and opens on the active bot with its own voice`() = runTest {
+        val fake = FakeBackend()
+        val model = model(fake, initial = "conduit-chan")
+        model.load()
+        advanceUntilIdle()
+
+        val state = model.state.value
+        assertEquals(listOf("default", "conduit-chan", "mira"), state.profiles)
+        assertFalse(state.rosterFallback)
+        assertEquals("conduit-chan", state.selectedProfile)
+        assertEquals(listOf("conduit-chan"), fake.loads)
+        assertFalse(state.profileState.loading)
+        assertFalse(state.profileState.loadFailed)
+        assertTrue(state.canPick)
+        assertEquals("en-GB-SoniaNeural", state.selectedVoiceId)
+    }
+
+    @Test
+    fun `switching the selector re-reads that bot and shows no other bots voice`() = runTest {
+        val fake = FakeBackend()
+        val model = model(fake)
+        model.load()
+        advanceUntilIdle()
+        assertEquals("zh-TW-HsiaoChenNeural", model.state.value.selectedVoiceId)
+
+        model.select("conduit-chan")
+        advanceUntilIdle()
+
+        val state = model.state.value
+        assertEquals("conduit-chan", state.selectedProfile)
+        assertEquals(listOf("default", "conduit-chan"), fake.loads)
+        assertEquals("en-GB-SoniaNeural", state.selectedVoiceId)
+        assertEquals("zh-TW-HsiaoChenNeural", state.byProfile["default"]?.selectedVoiceId)
+    }
+
+    @Test
+    fun `picking for one bot writes only that bot`() = runTest {
+        val fake = FakeBackend()
+        val model = model(fake)
+        model.load()
+        advanceUntilIdle()
+        model.select("conduit-chan")
+        advanceUntilIdle()
+
+        model.pick("zh-TW-YunJheNeural")
+        advanceUntilIdle()
+
+        assertEquals(listOf("conduit-chan" to "zh-TW-YunJheNeural"), fake.picks)
+        val state = model.state.value
+        assertEquals("zh-TW-YunJheNeural", state.byProfile["conduit-chan"]?.selectedVoiceId)
+        assertEquals("zh-TW-HsiaoChenNeural", state.byProfile["default"]?.selectedVoiceId)
+        assertFalse(state.byProfile["default"]?.saveFailed ?: true)
+    }
+
+    @Test
+    fun `a pick in flight lands on its own bot after switching`() = runTest {
+        val fake = FakeBackend()
+        val model = model(fake)
+        model.load()
+        advanceUntilIdle()
+
+        model.pick("zh-TW-YunJheNeural")
+        model.select("conduit-chan")
+        advanceUntilIdle()
+
+        val state = model.state.value
+        assertEquals(listOf("default" to "zh-TW-YunJheNeural"), fake.picks)
+        assertEquals("zh-TW-YunJheNeural", state.byProfile["default"]?.selectedVoiceId)
+        assertEquals("en-GB-SoniaNeural", state.byProfile["conduit-chan"]?.selectedVoiceId)
+        assertFalse(state.byProfile["conduit-chan"]?.saveFailed ?: true)
+    }
+
+    @Test
+    fun `a pick the host refuses leaves that bots previous voice shown`() = runTest {
+        val fake = FakeBackend().apply { failPick = true }
+        val model = model(fake)
+        model.load()
+        advanceUntilIdle()
+        model.select("conduit-chan")
+        advanceUntilIdle()
+
+        model.pick("zh-TW-YunJheNeural")
+        advanceUntilIdle()
+
+        val state = model.state.value
+        assertEquals(listOf("conduit-chan" to "zh-TW-YunJheNeural"), fake.picks)
+        assertEquals("en-GB-SoniaNeural", state.selectedVoiceId)
+        assertTrue(state.profileState.saveFailed)
+        assertNull(state.profileState.savingVoiceId)
+        assertFalse(state.byProfile["default"]?.saveFailed ?: true)
+        assertEquals("zh-TW-HsiaoChenNeural", state.byProfile["default"]?.selectedVoiceId)
+    }
+
+    @Test
+    fun `a pick confirmed by the re-read becomes the selection`() = runTest {
+        val fake = FakeBackend()
+        val model = model(fake)
+        model.load()
+        advanceUntilIdle()
+
+        model.pick("en-US-GuyNeural")
+        advanceUntilIdle()
+
+        assertEquals("en-US-GuyNeural", model.state.value.selectedVoiceId)
+        assertFalse(model.state.value.profileState.saveFailed)
+        assertNull(model.state.value.profileState.savingVoiceId)
+    }
+
+    @Test
+    fun `a re-read with a different voice is a failed pick, reverting the selection`() = runTest {
+        val fake = FakeBackend().apply {
+            confirmed = SpeakingVoiceConfig("edge", "en-US-AriaNeural", null)
+        }
+        val model = model(fake)
+        model.load()
+        advanceUntilIdle()
+
+        model.pick("en-US-GuyNeural")
+        advanceUntilIdle()
+
+        assertEquals("zh-TW-HsiaoChenNeural", model.state.value.selectedVoiceId)
+        assertTrue(model.state.value.profileState.saveFailed)
+    }
+
+    @Test
+    fun `a non-edge provider never picks`() = runTest {
+        val fake = FakeBackend(
+            loadedByProfile = mapOf(
+                "default" to SpeakingVoiceConfig.parse(
+                    obj("""{"tts":{"provider":"gemini","gemini":{"voice":"Kore"}}}"""),
+                ),
+            ),
+        )
+        val model = model(fake)
+        model.load()
+        advanceUntilIdle()
+
+        assertFalse(model.state.value.canPick)
+        assertNull(model.state.value.selectedVoiceId)
+        model.pick("en-US-AriaNeural")
+        advanceUntilIdle()
+        assertTrue(fake.picks.isEmpty())
+        assertFalse(model.state.value.profileState.saveFailed)
+    }
+
+    @Test
+    fun `a host that cannot be read for a bot disables its picks only`() = runTest {
+        val fake = FakeBackend().apply { failLoadProfiles = setOf("conduit-chan") }
+        val model = model(fake)
+        model.load()
+        advanceUntilIdle()
+
+        model.select("conduit-chan")
+        advanceUntilIdle()
+
+        assertTrue(model.state.value.profileState.loadFailed)
+        assertFalse(model.state.value.canPick)
+        model.pick("en-US-AriaNeural")
+        advanceUntilIdle()
+        assertTrue(fake.picks.isEmpty())
+        assertFalse(model.state.value.byProfile["default"]?.loadFailed ?: true)
+    }
+
+    @Test
+    fun `a roster that cannot be read falls back to the active bot alone`() = runTest {
+        val fake = FakeBackend()
+        val model = SpeakingVoiceModel(this, fake, "conduit-chan") { throw IOException("down") }
+        model.load()
+        advanceUntilIdle()
+
+        val state = model.state.value
+        assertEquals(listOf("conduit-chan"), state.profiles)
+        assertTrue(state.rosterFallback)
+        assertEquals("en-GB-SoniaNeural", state.selectedVoiceId)
+        assertTrue(state.canPick)
+    }
+
+    @Test
+    fun `an unset voice reads as the Hermes default in force`() = runTest {
+        val fake = FakeBackend()
+        val model = model(fake, initial = "mira")
+        model.load()
+        advanceUntilIdle()
+
+        val state = model.state.value
+        assertNull(state.profileState.config?.edgeVoice)
+        assertEquals("en-US-AriaNeural", state.selectedVoiceId)
+    }
+
+    @Test
+    fun `picking the voice already in force writes nothing`() = runTest {
+        val fake = FakeBackend()
+        val model = model(fake)
+        model.load()
+        advanceUntilIdle()
+
+        model.pick("zh-TW-HsiaoChenNeural")
+        advanceUntilIdle()
+        assertTrue(fake.picks.isEmpty())
+    }
+}

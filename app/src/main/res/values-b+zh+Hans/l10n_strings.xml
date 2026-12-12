@@ -133,6 +133,7 @@
     <string name="l_0ba628a33e35" formatted="false">"请试试不同的搜索词。"</string>
     <string name="l_0bb18642b70b" formatted="false">"用量"</string>
     <string name="l_0bb5b961acbf" formatted="false">"睡眠时间和卧床时间、睡眠阶段"</string>
+    <string name="l_0be3567ff1b3" formatted="false">"此配置文件使用 %s 语音供应商，而非 Edge。在 Hermes 更改语音供应商之前，无法选择 Edge 声音。"</string>
     <string name="l_0c14b1dc90c8" formatted="false">"在 Hermes 重新加载 MCP 连接器前先询问。"</string>
     <string name="l_0c22eab2908b" formatted="false">"%s 分钟"</string>
     <string name="l_0c23c04ca9db" formatted="false">"Hermes 提出了该项，却没有附上卡片。"</string>
@@ -324,6 +325,7 @@
     <string name="l_1d9e9f4bfd77" formatted="false">"跟随类别设置"</string>
     <string name="l_1dc92e7be4ba" formatted="false">"始终允许使用位置"</string>
     <string name="l_1e138bf814eb" formatted="false">"自动更新"</string>
+    <string name="l_1e4b52317e40" formatted="false">"你的 Hermes 服务器用来发声及朗读回复的声音。当改用这部手机发声时，会使用 Android 本身的声音，此设置不影响该声音。"</string>
     <string name="l_1e5c10ab599c" formatted="false">"请为 Conduit 准备好 Hermes 的网页应用。如果 Hermes 的网关已经在提供它的网页应用（config.yaml 中的 webapp.enabled），就用它。如果已经有独立运行的 `hermes dashboard`，就继续用它。否则请在网关上开启网页应用，而不要另外启动一个 `hermes dashboard`。确保它启用了身份验证，就绪后告诉我它使用的端口。不要禁用身份验证。"</string>
     <string name="l_1ebb58147e38" formatted="false">"任务已完成"</string>
     <string name="l_1edf4099ec98" formatted="false">"给这个聊天室的私人备注"</string>
@@ -427,6 +429,7 @@
     <string name="l_2851198f8525" formatted="false">"共享内容"</string>
     <string name="l_28554bae942f" formatted="false">"Hermes 为你准备了一项更改"</string>
     <string name="l_28788cf97eea" formatted="false">"上下文压缩"</string>
+    <string name="l_287ee263ff4a" formatted="false">"%s 的说话声音"</string>
     <string name="l_28ce513a7cb1" formatted="false">"回复 %s"</string>
     <string name="l_28d3133762bc" formatted="false">"你%s点了“去做”，但没有发送。"</string>
     <string name="l_28fff6e1be6b" formatted="false">"删除项目？"</string>
@@ -694,6 +697,7 @@
     <string name="l_40cd315bd470" formatted="false">"其他…"</string>
     <string name="l_411c1790761f" formatted="false">"切换控制台"</string>
     <string name="l_4146ceec94f1" formatted="false">"聊天中的委派"</string>
+    <string name="l_4155fd387d50" formatted="false">"默认配置文件的说话声音"</string>
     <string name="l_417814b1a163" formatted="false">"正在呼叫…"</string>
     <string name="l_41826c683184" formatted="false">"影响很大"</string>
     <string name="l_41884b286657" formatted="false">"%s 的未接来电"</string>
@@ -777,6 +781,7 @@
     <string name="l_48f634b3d72f_other" formatted="false">"你在一小时内处理了 %s 条通知后"</string>
     <string name="l_48fb220703b9" formatted="false">"Pulse 选择了略过它"</string>
     <string name="l_490fd462becf" formatted="false">"选一个"</string>
+    <string name="l_4919b2f6992f" formatted="false">"Hermes 的声音"</string>
     <string name="l_4932342a1de4" formatted="false">"%s 解散了群聊"</string>
     <string name="l_495557c50439" formatted="false">"允许全屏来电通知和不受限制的后台传送，让 Hermes 能可靠地响铃。"</string>
     <string name="l_4965587ae567" formatted="false">"快捷指令收件箱"</string>
@@ -945,6 +950,7 @@
     <string name="l_59acfe5899da" formatted="false">"铃声"</string>
     <string name="l_59c6a6426f30" formatted="false">"隐藏令牌"</string>
     <string name="l_59f1266a71d7" formatted="false">"支持推理"</string>
+    <string name="l_59f631020922" formatted="false">"女性 · 美国"</string>
     <string name="l_5a000ad7bd1b" formatted="false">"已跳过"</string>
     <string name="l_5a0830412c80" formatted="false">"Hermes 目前正忙，请在 %s 秒后重试。"</string>
     <string name="l_5a1f80e9fdac" formatted="false">"路过时（Pulse 地点）"</string>
@@ -1009,6 +1015,7 @@
     <string name="l_60b8cd047274" formatted="false">"留空则继承看板的项目目录：%s"</string>
     <string name="l_60c6319ba596" formatted="false">"搜索名称和聊天"</string>
     <string name="l_611a74dfa63a" formatted="false">"正在加载机器人…"</string>
+    <string name="l_611af0cb9c84" formatted="false">"女性 · 韩国"</string>
     <string name="l_612e12d29278" formatted="false">"结果"</string>
     <string name="l_614171f9c3dd" formatted="false">"每次希望 Hermes 做什么"</string>
     <string name="l_614b99a33bd7" formatted="false">"在你排定的安静工作日，Pulse 今天保持安静。"</string>
@@ -1033,6 +1040,7 @@
     <string name="l_63c17bd03f94" formatted="false">"你的手机测量的位置，以及到已保存地点的距离。"</string>
     <string name="l_63f34dd21172" formatted="false">"更早"</string>
     <string name="l_6403f2b7eb2a" formatted="false">"新的"</string>
+    <string name="l_641156dded0d" formatted="false">"此机器人尚未保存说话声音，因此使用 Hermes 的默认声音。选择一个即可为此机器人保存。"</string>
     <string name="l_643667af10c5" formatted="false">"消息发出或保留时短暂震动。"</string>
     <string name="l_644d0b87f93c" formatted="false">"没有项目"</string>
     <string name="l_645ba85d507c" formatted="false">"开启智能批准时，判断哪些命令无需询问即可安全运行。"</string>
@@ -1041,6 +1049,7 @@
     <string name="l_64b56771319a" formatted="false">"看板已同步"</string>
     <string name="l_64dd60fe1a04" formatted="false">"后台"</string>
     <string name="l_64fbd995d3b6" formatted="false">"更改"</string>
+    <string name="l_650a3c3ab602" formatted="false">"当 Hermes 发声回复时，此设置才会生效。请在上方选择 Hermes 以更改此声音。"</string>
     <string name="l_6512ee1541e9" formatted="false">"连接"</string>
     <string name="l_654046c02cd2" formatted="false">"切换 %s"</string>
     <string name="l_6542ed4722ce" formatted="false">"%s默认"</string>
@@ -1602,6 +1611,7 @@
     <string name="l_9ccbd022505b" formatted="false">"仅文字"</string>
     <string name="l_9ce147efb48b" formatted="false">"全部处理完毕"</string>
     <string name="l_9ce3bd4224c8" formatted="false">"好"</string>
+    <string name="l_9ce98ab29d9f" formatted="false">"男性 · 中国大陆"</string>
     <string name="l_9cf188d3a677" formatted="false">"收起"</string>
     <string name="l_9d05f8f4c394" formatted="false">"在支持的模型上，Hermes 何时向提供方请求更快的优先处理。"</string>
     <string name="l_9d3aa8393424" formatted="false">"Hermes 处理你的请求时遇到了问题。"</string>
@@ -1632,10 +1642,12 @@
     <string name="l_9f5cd8a2e880" formatted="false">"重试"</string>
     <string name="l_9f68014cf4c9" formatted="false">"已下载并验证。点“安装”即可更新 Conduit。"</string>
     <string name="l_9f81414b28d8" formatted="false">"移除最后一个"</string>
+    <string name="l_9f8321612e5f" formatted="false">"无法从 Hermes 加载说话声音。请检查连接后重试。"</string>
     <string name="l_9f85163ffd9c" formatted="false">"已下载的 APK 文件存在应用缓存中，更新后会自动清理。"</string>
     <string name="l_9f8703c9c859" formatted="false">"Hermes 来电"</string>
     <string name="l_9f892f765476" formatted="false">"取消置顶聊天"</string>
     <string name="l_9f95be10e354" formatted="false">"语音模式"</string>
+    <string name="l_9f9a7df18754" formatted="false">"女性 · 台湾"</string>
     <string name="l_9fbffbe87246" formatted="false">"%1$s 邀请你加入 %2$s"</string>
     <string name="l_9fd4c6e4bc77" formatted="false">"发送失败：%s"</string>
     <string name="l_9fd94edfb687" formatted="false">"新增 %s 行，删除 %s 行"</string>
@@ -1667,6 +1679,7 @@
     <string name="l_a2bb9d34b8a1" formatted="false">"结束"</string>
     <string name="l_a2beb53096da" formatted="false">"未连接到 Hermes。"</string>
     <string name="l_a2bf9b614b31" formatted="false">"已创建 %s，即 %s 的完整副本，但未复制其图片。"</string>
+    <string name="l_a3030d03558a" formatted="false">"Hermes 使用的声音不在此列表中：%s。"</string>
     <string name="l_a3183dc8e9f6" formatted="false">"Cloudflare Access 登录"</string>
     <string name="l_a3385d327853" formatted="false">"保存 Cloudflare Access 令牌"</string>
     <string name="l_a36ef8aba229" formatted="false">"明亮"</string>
@@ -1823,6 +1836,7 @@
     <string name="l_af6379286203" formatted="false">"仅保存"</string>
     <string name="l_af653f6e8e52" formatted="false">"更改监控"</string>
     <string name="l_af74f7c5362a" formatted="false">"拷贝"</string>
+    <string name="l_af8c2abd2da8" formatted="false">"男性 · 美国"</string>
     <string name="l_af93e503640e" formatted="false">"手动编辑标识"</string>
     <string name="l_afdf69bbd327" formatted="false">"更早检查承诺"</string>
     <string name="l_afe36da67645" formatted="false">"1 年"</string>
@@ -1874,6 +1888,7 @@
     <string name="l_b51e02bf4b39" formatted="false">"默认关闭"</string>
     <string name="l_b52a642416fd" formatted="false">"尚未安装 UnifiedPush 分发器"</string>
     <string name="l_b52b36b7269f" formatted="false">"返回"</string>
+    <string name="l_b560fd277571" formatted="false">"男性 · 台湾"</string>
     <string name="l_b568d47f2e24" formatted="false">"输入"</string>
     <string name="l_b57d40f347db" formatted="false">"雷雨"</string>
     <string name="l_b59cf9ed55bb" formatted="false">"拒绝"</string>
@@ -1920,12 +1935,14 @@
     <string name="l_b8fc01f5df19" formatted="false">"请为群聊选择 2 到 6 个 Bot。"</string>
     <string name="l_b906deff5668" formatted="false">"会朗读当前打开聊天中到达的每条回复，不论消息是你输入的还是听写的。可从播放器或扬声器按钮停止。朗读只会在 Conduit 界面打开时开始，然后会在手机锁定时继续。"</string>
     <string name="l_b90e486d6ac2" formatted="false">"显示此聊天的代理和后台进程"</string>
+    <string name="l_b90e8969f750" formatted="false">"女性 · 日本"</string>
     <string name="l_b94d7e06d98e" formatted="false">"无法继续此对话：%s"</string>
     <string name="l_b95ef36d323e" formatted="false">"仪表盘已就绪"</string>
     <string name="l_b9aad2c3cb9a" formatted="false">"请连接 Hermes 以进行检查。"</string>
     <string name="l_b9b741b4956c" formatted="false">"移除未完成。"</string>
     <string name="l_b9b9df485b8c" formatted="false">"已保存的控制台"</string>
     <string name="l_b9cc36a3c9f6" formatted="false">"工作目录、审批与隐私"</string>
+    <string name="l_b9db1d79e357" formatted="false">"此设置会将 Hermes 说话声音设为默认配置文件的声音。其他机器人维持各自的设置。"</string>
     <string name="l_b9ef9a7dbdca" formatted="false">"通话光球动画"</string>
     <string name="l_ba164282ffe9" formatted="false">"无法连接到你的语音服务器。"</string>
     <string name="l_ba20f294bc39" formatted="false">"回应这条回复"</string>
@@ -2133,6 +2150,7 @@
     <string name="l_cde9afba0616" formatted="false">"创建新密钥"</string>
     <string name="l_ce012b3973aa" formatted="false">"%s 撤回了邀请"</string>
     <string name="l_ce506feba136" formatted="false">"配对前，请先在此设备开启通知。"</string>
+    <string name="l_ce599b2eeaf1" formatted="false">"此设置会将 Hermes 说话声音设为配置文件 %s 的声音。其他机器人维持各自的设置。"</string>
     <string name="l_ceacaaf529a3" formatted="false">"来自 Hermes"</string>
     <string name="l_ceaec999d676" formatted="false">"已复制 %s 命令"</string>
     <string name="l_cedb394bea65" formatted="false">"必要时会调整你的颜色，确保文字在浅色和深色模式下都清晰可读。"</string>
@@ -2263,6 +2281,7 @@
     <string name="l_d9ad4b31ec96" formatted="false">"技能搜索"</string>
     <string name="l_d9c768782ea8" formatted="false">"一次"</string>
     <string name="l_d9cd377026b0" formatted="false">"%s：%s"</string>
+    <string name="l_d9f8096f8823" formatted="false">"女性 · 英国"</string>
     <string name="l_d9fb64e46192" formatted="false">"无法拒绝：%s"</string>
     <string name="l_da24830f1f70" formatted="false">"昨天"</string>
     <string name="l_da33ddcb584a" formatted="false">"教师"</string>
@@ -2530,6 +2549,7 @@
     <string name="l_f4fb534baf61" formatted="false">"请 %s 协调任务、检查文件或运行工具。"</string>
     <string name="l_f50ef880a65e" formatted="false">"终端后端为 Singularity 时使用的镜像。"</string>
     <string name="l_f53cfc74c3e1" formatted="false">"代理使用的任何路径前缀。"</string>
+    <string name="l_f5414db6d634" formatted="false">"无法保存说话声音。之前的声音仍在使用中。"</string>
     <string name="l_f5add37aec7d" formatted="false">"我已有域名或反向代理"</string>
     <string name="l_f5c8d04f7345" formatted="false">"允许委派代理启动并协调自己的委派代理，最多到上面的深度。"</string>
     <string name="l_f5d332a557db" formatted="false">"“在每个聊天中显示”会在所有聊天中显示 Hermes 的思考。“按需显示”会隐藏它，并在步骤组的菜单和回复的⋯中提供“显示思考”。“关闭”则在任何地方都隐藏。"</string>
@@ -2545,6 +2565,7 @@
     <string name="l_f6f4da8d93e8" formatted="false">"项目"</string>
     <string name="l_f6fdbe48dc54" formatted="false">"删除"</string>
     <string name="l_f6fe6e00647d" formatted="false">"轮次上限"</string>
+    <string name="l_f749ca612cb2" formatted="false">"女性 · 中国大陆"</string>
     <string name="l_f7810b2678d7" formatted="false">"不相关"</string>
     <string name="l_f7866a2e4153" formatted="false">"Pulse 提醒我：%s\n\n现在就处理吧。"</string>
     <string name="l_f7f1997c6cd1" formatted="false">"会话"</string>
@@ -2617,6 +2638,7 @@
     <string name="l_fe06eb6459c8" formatted="false">"Tab"</string>
     <string name="l_fe071b621e82" formatted="false">"委派的任务已完成。"</string>
     <string name="l_fe1dadce678c" formatted="false">"无法载入项目"</string>
+    <string name="l_fe247ca77d53" formatted="false">"此配置文件使用 %s（%s）发声，而非 Edge。在 Hermes 更改语音供应商之前，无法选择 Edge 声音。"</string>
     <string name="l_fe4f9e8a7a57" formatted="false">"文件读取上限"</string>
     <string name="l_fe5671922bc7" formatted="false">"答应的事"</string>
     <string name="l_feb5bead8e90_other" formatted="false">"还剩 %s 项"</string>

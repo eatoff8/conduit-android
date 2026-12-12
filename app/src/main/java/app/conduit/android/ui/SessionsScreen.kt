@@ -492,7 +492,7 @@ fun SessionsScreen(
                 }
                 openVoice -> {
                     BackHandler { openVoice = false }
-                    VoiceSettingsScreen(onBack = { openVoice = false })
+                    VoiceSettingsScreen(onBack = { openVoice = false }, profile = state.currentProfile)
                 }
                 openNotifications && pushClient != null -> {
                     BackHandler { openNotifications = false }
