@@ -2,7 +2,10 @@ package app.conduit.android.ui
 
 import app.conduit.android.data.ChatCache
 import app.conduit.android.data.Credentials
+import app.conduit.android.data.DashboardRegistry
 import app.conduit.android.data.InMemoryCredentialStore
+import app.conduit.android.data.InMemoryRegistryStorage
+import app.conduit.android.data.RegistryCredentialStore
 import app.conduit.android.data.SessionManagement
 import app.conduit.android.data.SessionsFilter
 import app.conduit.android.net.AuthError
@@ -522,6 +525,32 @@ class SessionsViewModelTest {
         )
         assertTrue(vm.state.value.sessions.any { it.id == gone.id })
         assertFalse(vm.state.value.loading)
+    }
+
+    // --- Add Dashboard (#149): opening the attempt must not sign anything out ---
+
+    @Test
+    fun `add dashboard leaves the open dashboard signed in, active and saved`() = runTest {
+        val saved = Credentials("https://dash.example", AuthMode.Password("owner", "secret"))
+        val registry = DashboardRegistry(InMemoryRegistryStorage())
+        val registryStore = RegistryCredentialStore(InMemoryCredentialStore(), registry)
+        registryStore.save(saved)
+        val activeBefore = registry.activeId()
+        val conn = FakeConnection().apply { this.saved = saved }
+        val vm = SessionsViewModel(conn, registryStore)
+        advanceUntilIdle()
+
+        vm.addDashboard()
+        advanceUntilIdle()
+
+        // No sign-out, no cleared store, no deactivated entry: cancelling the
+        // attempt (or force-stopping and relaunching onto store.load())
+        // returns to this dashboard exactly as it was.
+        assertEquals(saved, conn.savedCredentials())
+        assertEquals(saved, registryStore.load())
+        assertEquals(activeBefore, registry.activeId())
+        assertEquals(saved, registry.active()?.credentials())
+        assertEquals(1, registry.dashboards().size)
     }
 
     // --- Issue #1, #2, #7: stable profile order, rapid-switch throttling & 429 recovery, default bot name ---

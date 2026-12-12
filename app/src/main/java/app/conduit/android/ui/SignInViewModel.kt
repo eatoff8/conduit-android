@@ -33,6 +33,30 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 /** One sign-in screen step. */
 enum class SignInStep { Url, Password, Token, Browser }
 
+/** What the sign-in screen's back affordance (top bar or system Back) does. */
+enum class SignInBackAction {
+    /** Later steps return to URL entry; the attempt stays on this screen. */
+    BackToUrl,
+
+    /** The URL step pops back to the already-connected session below (#149). */
+    ReturnToExistingSession,
+
+    /** The URL step is the app's root (fresh install, signed out): Back exits. */
+    ExitApp,
+}
+
+/**
+ * Back from the sign-in screen: any step past URL goes back to URL entry; on
+ * the URL step itself, back returns to the existing session when one sits
+ * below this screen in the back stack ([canReturnToExistingSession]) and
+ * otherwise leaves the app to the system (this screen is the root).
+ */
+fun signInBackAction(step: SignInStep, canReturnToExistingSession: Boolean): SignInBackAction = when {
+    step != SignInStep.Url -> SignInBackAction.BackToUrl
+    canReturnToExistingSession -> SignInBackAction.ReturnToExistingSession
+    else -> SignInBackAction.ExitApp
+}
+
 /** UI state for [SignInViewModel]. */
 data class SignInUiState(
     val url: String = "",
@@ -97,6 +121,14 @@ class SignInViewModel(
     private val cache: ChatCache? = null,
     /** Whether this phone can guard a sign-in (a screen lock or biometric is set up); iOS `BiometricAuth.isAvailable`. */
     private val biometricsAvailable: Boolean = false,
+    /**
+     * Opens on an empty form for connecting a NEW dashboard while another
+     * dashboard stays signed in below (#149): the saved dashboard is not
+     * prefilled and — above all — not touched, so abandoning this attempt
+     * (or force-stopping the app mid-attempt) leaves the existing session
+     * exactly as it was. Only a completed sign-in replaces it.
+     */
+    private val startEmptyForNewDashboard: Boolean = false,
 ) : ViewModel() {
 
     // iOS starts the switch on when the phone has Face ID / Touch ID.
@@ -128,7 +160,7 @@ class SignInViewModel(
      */
     init {
         val remembered = credentialStore?.rememberedDashboard()
-        if (remembered != null && remembered.baseUrl.isNotBlank()) {
+        if (!startEmptyForNewDashboard && remembered != null && remembered.baseUrl.isNotBlank()) {
             val saved = credentialStore.load()
             _state.update {
                 it.copy(

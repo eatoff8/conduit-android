@@ -662,13 +662,17 @@ class SessionsViewModel(
         return true
     }
 
-    /** Add Dashboard: the sign-in screen opens empty and the open dashboard stays saved. */
-    fun addDashboard() {
-        resetLocalSessionState()
-        registry?.setActive(null)
-        connection.signOut()
-        credentialStore.remember(null)
-    }
+    /**
+     * Add Dashboard (#149): deliberately touches nothing. The open dashboard
+     * stays signed in, active and saved while the sign-in screen sits on top
+     * of this one, so cancelling out of a new-dashboard attempt — Back, the
+     * top-bar arrow, or a force-stop and relaunch — returns to it untouched.
+     * Only a completed sign-in to the new dashboard replaces it (its save
+     * makes the new entry active); a failed one leaves it in force, as
+     * Connection.signIn already restores the saved dashboard's Access token
+     * on failure.
+     */
+    fun addDashboard() = Unit
 
     fun renameDashboard(id: String, name: String) {
         registry?.rename(id, name)

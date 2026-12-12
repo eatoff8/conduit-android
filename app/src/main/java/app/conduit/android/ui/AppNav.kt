@@ -172,10 +172,29 @@ fun AppNav(
 
     NavHost(
         navController = nav,
-        startDestination = if (startSignedIn) ROUTE_SESSIONS else ROUTE_SIGNIN,
+        startDestination = signInStartDestination(startSignedIn),
     ) {
         // --- Sign-in ---
         composable(ROUTE_SIGNIN) {
+            // An existing session below this screen (Add Dashboard, or a
+            // `conduit://connect` link while signed in) makes this attempt
+            // cancellable back to it (#149). A restored sign-in entry that
+            // is alone in the back stack (process death on the old trapped
+            // screen) is cancellable too while saved credentials exist —
+            // cancelling there goes to Sessions — except when
+            // the sign-in is here because they were refused
+            // (BadCredentials), where returning only bounces straight back.
+            // At a true root — fresh install, signed out — there is nothing
+            // to return to: the form prefills from the remembered dashboard
+            // and Back exits the app as before.
+            val hasExistingSessionBelow = nav.previousBackStackEntry != null
+            val lastError by connection.lastError.collectAsStateWithLifecycle()
+            val canReturnToExistingSession = signInCanReturnToExistingSession(
+                previousRoute = nav.previousBackStackEntry?.destination?.route,
+                hasSavedCredentials = connection.savedCredentials() != null ||
+                    app.credentialStore.load() != null,
+                isBadCredentials = lastError == AuthError.BadCredentials,
+            )
             val vm: SignInViewModel = viewModel(
                 key = "signin",
                 factory = viewModelFactory {
@@ -183,6 +202,7 @@ fun AppNav(
                         SignInViewModel(
                             connection, OkHttpDashboardAuthSource(app.httpClient), app.credentialStore, app.chatCache,
                             biometricsAvailable = BiometricAuth.isAvailable(app),
+                            startEmptyForNewDashboard = hasExistingSessionBelow,
                         )
                     }
                 },
@@ -197,7 +217,24 @@ fun AppNav(
             SignInScreen(
                 viewModel = vm,
                 onSignedIn = {
-                    nav.navigate(ROUTE_SESSIONS) { popUpTo(ROUTE_SIGNIN) { inclusive = true } }
+                    // A fresh Sessions on the dashboard just signed in to,
+                    // whether sign-in was the root or sat above the previous
+                    // session (a cancelled-or-completed Add Dashboard, #149).
+                    nav.navigate(ROUTE_SESSIONS) { popUpTo(0); launchSingleTop = true }
+                },
+                onCancelToExistingSession = if (canReturnToExistingSession) {
+                    {
+                        if (nav.previousBackStackEntry != null) {
+                            nav.popBackStack()
+                        } else {
+                            nav.navigate(ROUTE_SESSIONS) {
+                                popUpTo(ROUTE_SIGNIN) { inclusive = true }
+                                launchSingleTop = true
+                            }
+                        }
+                    }
+                } else {
+                    null
                 },
             )
         }
@@ -242,7 +279,18 @@ fun AppNav(
                 onPulseSettings = { nav.navigate(pulseRoute(showSettings = true)) },
                 // A saved dashboard opened: a fresh Chats list loads from its own sign-in.
                 onSwitched = { nav.navigate(ROUTE_SESSIONS) { popUpTo(0) } },
-                onAddDashboard = { nav.navigate(ROUTE_SIGNIN) { popUpTo(0) } },
+                // Add Dashboard (#149): sign-in goes ON TOP of the live
+                // session, never replacing it — Back (or cancelling there)
+                // returns to the dashboard that is open now, untouched, and
+                // a force-stop mid-attempt relaunches onto that session
+                // because nothing was signed out or cleared to get here.
+                onAddDashboard = { nav.navigate(ROUTE_SIGNIN) { launchSingleTop = true } },
+                // Opening a saved dashboard whose sign-in is gone: it fills
+                // the sign-in screen as the root, as before — the previous
+                // dashboard was already signed out to switch to it.
+                onSignInForSavedDashboard = {
+                    nav.navigate(ROUTE_SIGNIN) { popUpTo(0); launchSingleTop = true }
+                },
             )
         }
 
@@ -483,6 +531,30 @@ internal suspend fun resolveBotChatForWorkstream(connection: ConduitConnection, 
         null
     }
 }
+
+/**
+ * Cold-start route (#149): saved credentials land on Sessions, never on a
+ * sign-in screen. A restored in-progress sign-in entry (back-stack saved
+ * state) can still cover this destination after process death — it stays
+ * escapable through [signInCanReturnToExistingSession].
+ */
+internal fun signInStartDestination(startSignedIn: Boolean): String =
+    if (startSignedIn) ROUTE_SESSIONS else ROUTE_SIGNIN
+
+/**
+ * Whether the sign-in screen may offer returning to the existing session
+ * (#149): a destination sits below it in the back stack (Add Dashboard,
+ * a connect link while signed in), or it was restored alone while saved
+ * credentials exist. Not when the saved sign-in itself was refused
+ * ([isBadCredentials]) — Sessions sends the app straight back here — and
+ * not on a first run or after a sign-out, where no credentials exist.
+ */
+internal fun signInCanReturnToExistingSession(
+    previousRoute: String?,
+    hasSavedCredentials: Boolean,
+    isBadCredentials: Boolean,
+): Boolean =
+    previousRoute != null || (hasSavedCredentials && !isBadCredentials)
 
 private fun pulseRoute(showSettings: Boolean = false): String =
     "pulse?$ARG_SETTINGS=$showSettings"
