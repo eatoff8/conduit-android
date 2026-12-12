@@ -13,9 +13,12 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -57,6 +60,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -71,7 +75,10 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.conduit.android.ConduitApp
+import app.conduit.android.data.EdgeSpeakingVoices
+import app.conduit.android.data.SpeakingVoiceModel
 import app.conduit.android.data.SpeechServerStatus
 import app.conduit.android.data.SpeechServerTestResult
 import app.conduit.android.data.tr
@@ -108,7 +115,7 @@ import java.util.Locale
  * screen, Read Aloud controls, Wake phrase editor, and Dictation & voice message settings.
  */
 @Composable
-fun VoiceSettingsScreen(onBack: () -> Unit) {
+fun VoiceSettingsScreen(onBack: () -> Unit, profile: String? = null) {
     val context = LocalContext.current
     val app = context.applicationContext as ConduitApp
     val prefs = app.voicePrefs
@@ -121,6 +128,31 @@ fun VoiceSettingsScreen(onBack: () -> Unit) {
     var mode by remember { mutableStateOf(prefs.voiceMode) }
     var pushToTalk by remember { mutableStateOf(prefs.pushToTalk) }
     var answerLength by remember { mutableStateOf(LiveAnswerLength.of(prefs.liveAnswerLength)) }
+
+    // The active profile (the caller names it, as CallsSettings does; the
+    // signed-in profile is only the fallback): the speaking voice is set on
+    // Hermes for this profile, and other profiles keep their own.
+    val requestedProfile = profile
+    val speakingProfile = remember(requestedProfile) {
+        requestedProfile?.takeIf { it.isNotBlank() }
+            ?: app.connection.savedCredentials()?.profile
+            ?: "default"
+    }
+    val speakingVoiceModel = remember(speakingProfile) {
+        SpeakingVoiceModel(
+            scope = app.appScope,
+            backend = app.connection.speakingVoiceBackend(),
+            initialProfile = speakingProfile,
+            loadProfiles = {
+                SessionsViewModel.orderProfiles(
+                    app.connection.profiles(),
+                    fallback = listOf(speakingProfile),
+                )
+            },
+        )
+    }
+    val speakingVoiceState by speakingVoiceModel.state.collectAsStateWithLifecycle()
+    LaunchedEffect(speakingVoiceModel) { speakingVoiceModel.load() }
 
     // The host's word on the live provider, asked when the page opens in that mode.
     var geminiStatus by remember { mutableStateOf<GeminiLiveAvailability?>(null) }
@@ -416,7 +448,7 @@ fun VoiceSettingsScreen(onBack: () -> Unit) {
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Text(
-                            text = tr("Speaking voice"),
+                            text = tr("Speaks with"),
                             style = MaterialTheme.typography.titleSmall,
                             color = ConduitColors.TextPrimary,
                         )
@@ -431,6 +463,14 @@ fun VoiceSettingsScreen(onBack: () -> Unit) {
                         )
                         Footnote(tr("Classic voice speaks with this voice too."))
                     }
+                    ConduitHairlineDivider(insetStart = 14.dp)
+                    SpeakingVoicePicker(
+                        state = speakingVoiceState,
+                        hermesVoice = hermesVoice,
+                        onSelectProfile = speakingVoiceModel::select,
+                        onPick = speakingVoiceModel::pick,
+                        onRetry = speakingVoiceModel::retry,
+                    )
                 }
             }
         }
@@ -600,6 +640,258 @@ private fun VoiceIconLabel(
                     style = MaterialTheme.typography.bodySmall,
                     color = ConduitColors.TextSecondary,
                 )
+            }
+        }
+    }
+}
+
+/** The heading naming the bot whose voice the list below sets. */
+private fun speakingVoiceTargetTitle(profile: String): String =
+    if (profile.isBlank() || profile.equals("default", ignoreCase = true)) {
+        tr("The default profile's speaking voice")
+    } else {
+        trf("%s's speaking voice", profileDisplayName(profile))
+    }
+
+/**
+ * The Hermes (server) speaking voice, per bot, inside Read Aloud under
+ * Speaks with: Edge TTS voices in each bot's own Hermes config
+ * (`tts.edge.voice`, read and written under that bot's profile). The
+ * chips pick which bot is being set without switching chats; the line
+ * under them names that bot. When Speaks with is "This phone" the
+ * picker stays visible but dimmed and disabled — no layout jump. Rows
+ * mirror `VoiceModeSelectorCard`; a pick is shown only once the re-read
+ * after the write confirms it.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SpeakingVoicePicker(
+    state: SpeakingVoiceModel.State,
+    hermesVoice: Boolean,
+    onSelectProfile: (String) -> Unit,
+    onPick: (String) -> Unit,
+    onRetry: () -> Unit,
+) {
+    val slice = state.profileState
+    val config = slice.config
+    val selectedProfile = state.selectedProfile
+    val view = LocalView.current
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .alpha(if (hermesVoice) 1f else 0.45f),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = tr("Hermes voice"),
+                style = MaterialTheme.typography.titleSmall,
+                color = ConduitColors.TextPrimary,
+            )
+            Footnote(tr("The voice your Hermes server uses to speak replies and read them aloud. When replies are spoken on this phone instead, Android's own voice is used and this has no effect."))
+            if (!hermesVoice) {
+                Footnote(tr("This applies when Hermes speaks replies. Choose Hermes above to change this voice."))
+            }
+            if (state.profiles.size > 1) {
+                // Chips, not a segmented bar: five long bot names would
+                // squeeze and clip there; chips wrap instead (the
+                // ApprovalCard FlowRow pattern).
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    state.profiles.forEach { bot ->
+                        val isSelected = bot == selectedProfile
+                        val chipShape = RoundedCornerShape(18.dp)
+                        Box(
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .clip(chipShape)
+                                .background(if (isSelected) ConduitColors.Accent.copy(alpha = 0.22f) else ConduitColors.CardFill, chipShape)
+                                .border(
+                                    0.5.dp,
+                                    if (isSelected) ConduitColors.Accent.copy(alpha = 0.45f) else ConduitColors.CardStroke,
+                                    chipShape,
+                                )
+                                .clickable(role = Role.Tab, enabled = hermesVoice) {
+                                    if (!isSelected) {
+                                        Haptics.tap(view)
+                                        onSelectProfile(bot)
+                                    }
+                                }
+                                .semantics { this.selected = isSelected }
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = profileDisplayName(bot),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = if (isSelected) ConduitColors.Accent else ConduitColors.TextSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+            }
+            Text(
+                text = speakingVoiceTargetTitle(selectedProfile),
+                style = MaterialTheme.typography.titleSmall,
+                color = ConduitColors.TextPrimary,
+            )
+            when {
+                slice.loading && config == null -> Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        strokeWidth = 2.dp,
+                        color = ConduitColors.Accent,
+                    )
+                    Text(
+                        text = tr("Checking with Hermes…"),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = ConduitColors.TextPrimary,
+                    )
+                }
+                slice.loadFailed && config == null -> {
+                    SettingsNoticeBanner(
+                        message = tr("Couldn't load the speaking voice from Hermes. Check the connection and try again."),
+                    )
+                    ConduitAccentButton(
+                        label = tr("Check"),
+                        icon = Icons.Rounded.Refresh,
+                        style = AccentButtonStyle.TONAL,
+                        enabled = hermesVoice,
+                        onClick = onRetry,
+                    )
+                }
+                else -> {
+                    if (slice.loadFailed) {
+                        SettingsNoticeBanner(
+                            message = tr("Couldn't load the speaking voice from Hermes. Check the connection and try again."),
+                        )
+                    }
+                    if (slice.saveFailed) {
+                        SettingsNoticeBanner(
+                            message = tr("Couldn't save the speaking voice. The previous voice is still in use."),
+                            isError = true,
+                        )
+                    }
+                    if (config != null && !config.isEdgeProvider) {
+                        val provider = config.provider.orEmpty()
+                        val voice = config.providerVoice
+                        SettingsNoticeBanner(
+                            message = if (voice != null) {
+                                trf("This profile uses %s (%s) to speak, not Edge. Edge voices can't be picked until the speech provider is changed on Hermes.", provider, voice)
+                            } else {
+                                trf("This profile uses the %s speech provider, not Edge. Edge voices can't be picked until the speech provider is changed on Hermes.", provider)
+                            },
+                        )
+                    }
+                    if (config?.isEdgeProvider == true && config.edgeVoice == null) {
+                        Footnote(tr("This bot hasn't saved a speaking voice, so Hermes' default voice is in force. Picking one saves it for this bot."))
+                    }
+                    config?.takeIf { it.isEdgeProvider }?.edgeVoice
+                        ?.takeIf { EdgeSpeakingVoices.byId(it) == null }
+                        ?.let { unknown ->
+                            Footnote(trf("Hermes is using a voice that isn't in this list: %s.", unknown))
+                        }
+                    if (slice.savingVoiceId != null) {
+                        Footnote(tr("Saving…"))
+                    }
+                }
+            }
+        }
+        if (!(slice.loading && config == null) && !(slice.loadFailed && config == null)) {
+            EdgeSpeakingVoices.catalog.forEachIndexed { index, voice ->
+                val selected = slice.selectedVoiceId == voice.id
+                val saving = slice.savingVoiceId == voice.id
+                val enabled = hermesVoice && slice.canPick && !selected
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(role = Role.RadioButton, enabled = enabled) {
+                            Haptics.tap(view)
+                            onPick(voice.id)
+                        }
+                        .background(if (selected) ConduitColors.Accent.copy(alpha = 0.08f) else Color.Transparent)
+                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                        .semantics { this.selected = selected },
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .background(
+                                if (selected) ConduitColors.Accent.copy(alpha = 0.18f) else ConduitColors.CardFill,
+                            )
+                            .then(
+                                if (selected) {
+                                    Modifier.border(0.75.dp, ConduitColors.Accent.copy(alpha = 0.45f), CircleShape)
+                                } else {
+                                    Modifier
+                                },
+                            ),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.GraphicEq,
+                            contentDescription = null,
+                            tint = if (selected) ConduitColors.Accent else ConduitColors.TextSecondary,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = voice.name,
+                            style = MaterialTheme.typography.titleSmall,
+                            color = ConduitColors.TextPrimary,
+                        )
+                        Text(
+                            text = "${tr(voice.descriptor)} · ${voice.id}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = ConduitColors.TextSecondary,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    when {
+                        saving -> CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp,
+                            color = ConduitColors.Accent,
+                        )
+                        selected -> Icon(
+                            imageVector = Icons.Rounded.Check,
+                            contentDescription = tr("Selected"),
+                            tint = ConduitColors.Accent,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                }
+                if (index < EdgeSpeakingVoices.catalog.lastIndex) {
+                    ConduitHairlineDivider(insetStart = 16.dp, insetEnd = 0.dp)
+                }
+            }
+        }
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+        ) {
+            if (selectedProfile.isBlank() || selectedProfile.equals("default", ignoreCase = true)) {
+                Footnote(tr("This sets the Hermes speaking voice for the default profile. Other bots keep their own."))
+            } else {
+                Footnote(trf("This sets the Hermes speaking voice for profile %s. Other bots keep their own.", profileDisplayName(selectedProfile)))
             }
         }
     }

@@ -1918,6 +1918,15 @@ class Connection(
     suspend fun setProfileSetting(key: String, value: ProfileSettingValue): Boolean =
         profileConfigApi().save(profileName(), key, value)
 
+    /**
+     * Settings > Voice's speaking-voice picker over the shared config write
+     * queue, for the profile the screen names (the active bot, which need
+     * not be the signed-in profile): reads and the Edge-voice write both go
+     * through [profileConfigApi], so this save waits its turn with every
+     * other config save.
+     */
+    fun speakingVoiceBackend(): SpeakingVoiceBackend = SpeakingVoiceApi(profileConfigApi())
+
     /** Settings > Models & providers: the catalog and the saved default model. */
     suspend fun modelDefaults(): ProfileModelDefaults =
         ModelApi(restClient(), profileConfigApi()).load(profileName())
