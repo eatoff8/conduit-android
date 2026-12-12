@@ -126,6 +126,15 @@ fun CallsSettingsScreen(
                 app.connection.dashboardPluginRequest(method, path, p, query, body)
             },
             profile = profile,
+            // Read at tap time off the flows, not the composition's snapshot:
+            // a test call on a Direct-armed profile rings through the rings
+            // feed, fetched at once for this screen's profile (which need
+            // not be the profile the watcher sweep is polling).
+            directArmed = {
+                app.pushClient.directEnabled.value &&
+                    app.pushClient.activeTransportState.value == ActivePushTransport.DIRECT
+            },
+            pollRingsNow = { p -> app.directPushWatcher.pollRingsOnce(p) },
         )
     }
     LaunchedEffect(model) { model.load() }
