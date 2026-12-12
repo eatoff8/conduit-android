@@ -335,11 +335,16 @@ class Connection(
             configApi = null
         }
         signedIn = true
+        val previousDashboard = credentials?.baseUrl?.trim()?.trimEnd('/')?.lowercase()
+        val nextDashboard = c.baseUrl.trim().trimEnd('/').lowercase()
         credentials = c
         store.save(c)
         reconnectAttempts = 0
         ensureReconnectCollector()
         publishStatus()
+        if (previousDashboard != nextDashboard) {
+            onDashboardChanged?.invoke(nextDashboard)
+        }
         // What this app can draw goes out before the user's first prompt
         // (iOS `syncPresentedScreens` on connect,
         // AppState+NotifierPlugin.swift:149).
@@ -391,6 +396,8 @@ class Connection(
         rest = null
         configApi = null
         _lastError.value = null
+        val previousDashboard = credentials?.baseUrl?.trim()?.trimEnd('/')?.lowercase()
+        val nextDashboard = c.baseUrl.trim().trimEnd('/').lowercase()
         signedIn = true
         credentials = c
         applyCloudflareAccess(c)
@@ -398,6 +405,9 @@ class Connection(
         reconnectAttempts = 0
         ensureReconnectCollector()
         publishStatus()
+        if (previousDashboard != null && previousDashboard != nextDashboard) {
+            onDashboardChanged?.invoke(nextDashboard)
+        }
     }
 
     /** Stop reconnecting, close the socket, end the saved sign-in (its address and username stay). */
@@ -405,6 +415,7 @@ class Connection(
         log("signOut")
         manualClose = true
         signedIn = false
+        credentials = null
         reconnecting.set(false)
         reconnectJob?.cancel()
         reconnectJob = null
@@ -417,6 +428,7 @@ class Connection(
         _lastError.value = null
         endQuietReturn()
         publishStatus()
+        onSignedOut?.invoke()
     }
 
     /**
@@ -641,7 +653,44 @@ class Connection(
     private fun listingProfileQuery(profile: String): List<Pair<String, String>> =
         if (profile == DEFAULT_PROFILE) listOf("profile" to profile) else emptyList()
 
+    /** Optional observer notified whenever `botRoster()` loads so notification metadata stays current. */
+    @Volatile
+    var onBotRosterLoaded: ((BotRosterSnapshot) -> Unit)? = null
+
+    /** Optional observer notified whenever `botAvatar()` fetches bytes so notification avatars stay warm. */
+    @Volatile
+    var onBotAvatarLoaded: ((String, ByteArray) -> Unit)? = null
+
+    /** Optional observer notified on [signOut] so background notification services/caches clean up. */
+    @Volatile
+    var onSignedOut: (() -> Unit)? = null
+
+    /** Optional observer notified when [signIn] or [resumeSaved] switches to a different dashboard URL. */
+    @Volatile
+    var onDashboardChanged: ((String) -> Unit)? = null
+
     suspend fun profiles(): List<String> = Parse.profiles(socket.call(METHOD_PROFILES_LIST, scoped = false))
+
+    /**
+     * Profile list that works even while backgrounded without an open WebSocket:
+     * tries `profiles.list` over WS first, then falls back to HTTP `GET /api/kanban/profiles`.
+     */
+    suspend fun profilesForBackground(): List<String> {
+        try {
+            val ws = profiles()
+            if (ws.isNotEmpty()) return ws
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+        }
+        return try {
+            KanbanApi(restClient()).profiles().map { it.name }.filter { it.isNotBlank() }.distinct()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            emptyList()
+        }
+    }
 
     // ------------------------------------------------------------------
     // Bots (iOS HermesClient.swift:2970-3020)
@@ -651,7 +700,10 @@ class Connection(
      * `profiles.list` read as the bot roster. Gateway-wide, so it is sent
      * unscoped. Null when the answer isn't a profiles envelope.
      */
-    suspend fun botRoster(): BotRosterSnapshot? = BotRosterParse.roster(socket.call(METHOD_PROFILES_LIST, scoped = false))
+    suspend fun botRoster(): BotRosterSnapshot? =
+        BotRosterParse.roster(socket.call(METHOD_PROFILES_LIST, scoped = false))?.also { snapshot ->
+            onBotRosterLoaded?.invoke(snapshot)
+        }
 
     /**
      * The bot's canonical-chat registry lookup: the profile's session titled
@@ -1866,6 +1918,15 @@ class Connection(
     suspend fun setProfileSetting(key: String, value: ProfileSettingValue): Boolean =
         profileConfigApi().save(profileName(), key, value)
 
+    /**
+     * Settings > Voice's speaking-voice picker over the shared config write
+     * queue, for the profile the screen names (the active bot, which need
+     * not be the signed-in profile): reads and the Edge-voice write both go
+     * through [profileConfigApi], so this save waits its turn with every
+     * other config save.
+     */
+    fun speakingVoiceBackend(): SpeakingVoiceBackend = SpeakingVoiceApi(profileConfigApi())
+
     /** Settings > Models & providers: the catalog and the saved default model. */
     suspend fun modelDefaults(): ProfileModelDefaults =
         ModelApi(restClient(), profileConfigApi()).load(profileName())
@@ -2001,7 +2062,9 @@ class Connection(
     )
 
     /** `profiles.get_asset` for a bot's picture; null when it has none. */
-    suspend fun botAvatar(name: String): ByteArray? = botProfilesApi().avatar(name)
+    suspend fun botAvatar(name: String): ByteArray? = botProfilesApi().avatar(name)?.also { bytes ->
+        onBotAvatarLoaded?.invoke(name, bytes)
+    }
 
     /** Create, edit, duplicate, pin, hide and delete bots; reasoning is written to the bot's own config. */
     fun botManager(): BotManager = BotManager(botProfilesApi()).also { manager ->

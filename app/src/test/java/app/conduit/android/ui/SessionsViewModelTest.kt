@@ -1,7 +1,11 @@
 package app.conduit.android.ui
 
+import app.conduit.android.data.ChatCache
 import app.conduit.android.data.Credentials
+import app.conduit.android.data.DashboardRegistry
 import app.conduit.android.data.InMemoryCredentialStore
+import app.conduit.android.data.InMemoryRegistryStorage
+import app.conduit.android.data.RegistryCredentialStore
 import app.conduit.android.data.SessionManagement
 import app.conduit.android.data.SessionsFilter
 import app.conduit.android.net.AuthError
@@ -10,7 +14,9 @@ import app.conduit.android.net.DashboardHttpException
 import app.conduit.android.net.RpcSocketClosedException
 import app.conduit.android.net.SocketState
 import app.conduit.android.proto.BotProfile
+import app.conduit.android.proto.ChatMessage
 import app.conduit.android.proto.Parse
+import app.conduit.android.proto.Role
 import app.conduit.android.proto.SessionSummary
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -76,6 +82,41 @@ class SessionsViewModelTest {
         assertEquals(rows.filterNot { SessionManagement.isCron(it) }, vm.state.value.recent)
         assertEquals(SessionsFilter.All, vm.state.value.filter)
         assertEquals(listOf("default"), conn.doneIdsCalls)
+    }
+
+    // --- newest-message previews from the saved copies (issue #150) ---
+
+    @Test
+    fun `an opened chat's newest saved message previews its row and follows new saves`() = runTest {
+        val root = java.nio.file.Files.createTempDirectory("sessions-preview-test").toFile()
+        try {
+            val cache = ChatCache(root)
+            val rows = fixtureSessions()
+            val opened = rows[0]
+            val unopened = rows[1]
+            val first = listOf(
+                ChatMessage(id = "u1", role = Role.User, text = "the opening prompt", timestamp = 1.0),
+                ChatMessage(id = "a1", role = Role.Assistant, text = "the latest reply", timestamp = 2.0),
+            )
+            assertTrue(cache.saveTranscript("https://dash.example", "default", opened.id, first))
+
+            val vm = SessionsViewModel(connection(rows), store, cache)
+            advanceUntilIdle()
+
+            assertEquals("the latest reply", vm.state.value.chatPreviews[opened.id])
+            assertFalse(vm.state.value.chatPreviews.containsKey(unopened.id))
+
+            // A turn settles in the chat screen and saves: the row follows
+            // without a listing read.
+            cache.saveTranscript(
+                "https://dash.example", "default", opened.id,
+                first + ChatMessage(id = "u2", role = Role.User, text = "my follow-up", timestamp = 3.0),
+            )
+            advanceUntilIdle()
+            assertEquals("my follow-up", vm.state.value.chatPreviews[opened.id])
+        } finally {
+            root.deleteRecursively()
+        }
     }
 
     @Test
@@ -484,6 +525,32 @@ class SessionsViewModelTest {
         )
         assertTrue(vm.state.value.sessions.any { it.id == gone.id })
         assertFalse(vm.state.value.loading)
+    }
+
+    // --- Add Dashboard (#149): opening the attempt must not sign anything out ---
+
+    @Test
+    fun `add dashboard leaves the open dashboard signed in, active and saved`() = runTest {
+        val saved = Credentials("https://dash.example", AuthMode.Password("owner", "secret"))
+        val registry = DashboardRegistry(InMemoryRegistryStorage())
+        val registryStore = RegistryCredentialStore(InMemoryCredentialStore(), registry)
+        registryStore.save(saved)
+        val activeBefore = registry.activeId()
+        val conn = FakeConnection().apply { this.saved = saved }
+        val vm = SessionsViewModel(conn, registryStore)
+        advanceUntilIdle()
+
+        vm.addDashboard()
+        advanceUntilIdle()
+
+        // No sign-out, no cleared store, no deactivated entry: cancelling the
+        // attempt (or force-stopping and relaunching onto store.load())
+        // returns to this dashboard exactly as it was.
+        assertEquals(saved, conn.savedCredentials())
+        assertEquals(saved, registryStore.load())
+        assertEquals(activeBefore, registry.activeId())
+        assertEquals(saved, registry.active()?.credentials())
+        assertEquals(1, registry.dashboards().size)
     }
 
     // --- Issue #1, #2, #7: stable profile order, rapid-switch throttling & 429 recovery, default bot name ---

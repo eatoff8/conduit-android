@@ -114,6 +114,43 @@ class DashboardSessionsParseTest {
     }
 
     @Test
+    fun `a host newest-message preview is read beside the first-prompt preview`() {
+        val row = Parse.dashboardSessions(
+            json.parseToJsonElement(
+                """{"sessions":[{"id":"a","title":"T","message_count":3,"profile":"work","preview":"the opening prompt","last_message_preview":"the newest words"}]}""",
+            ).jsonObject,
+            "work",
+        ).single()
+
+        assertEquals("the opening prompt", row.preview)
+        assertEquals("the newest words", row.lastMessagePreview)
+    }
+
+    @Test
+    fun `a blank newest-message preview reads as absent`() {
+        val row = Parse.dashboardSessions(
+            json.parseToJsonElement(
+                """{"sessions":[{"id":"a","title":"T","message_count":3,"profile":"work","preview":"the opening prompt","last_message_preview":"  "}]}""",
+            ).jsonObject,
+            "work",
+        ).single()
+
+        assertNull(row.lastMessagePreview)
+    }
+
+    @Test
+    fun `the gateway listing reads a newest-message preview too`() {
+        val rows = Parse.sessions(
+            json.parseToJsonElement(
+                """[{"id":"a","title":"T","preview":"the opening prompt","last_message_preview":"the newest words"}]""",
+            ),
+        )
+
+        assertEquals("the opening prompt", rows.single().preview)
+        assertEquals("the newest words", rows.single().lastMessagePreview)
+    }
+
+    @Test
     fun `an answer without a sessions array is no rows`() {
         assertTrue(Parse.dashboardSessions(json.parseToJsonElement("""{"detail":"Not Found"}""").jsonObject, "work").isEmpty())
     }

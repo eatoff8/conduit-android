@@ -418,11 +418,11 @@ internal fun UpdatesSettingsContent(
             item(key = "updates-notes") {
                 ConduitSectionHeader(title = tr("What's new"), horizontalPadding = 0.dp)
                 ConduitSettingsCard(modifier = Modifier.fillMaxWidth()) {
-                    Text(
-                        text = activeRelease.notes.take(1200),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = ConduitColors.TextSecondary,
+                    MarkdownContent(
+                        content = releaseNotesForDisplay(activeRelease.notes),
+                        textColor = ConduitColors.TextSecondary,
                         modifier = Modifier.padding(14.dp),
+                        compact = true,
                     )
                 }
             }
@@ -542,6 +542,20 @@ internal fun UpdatesSettingsContent(
             }
         }
     }
+}
+
+/**
+ * Bounds the What's-new preview without cutting a Markdown line in half: a
+ * mid-link or mid-bullet cut would render as literal markers once the notes
+ * go through [MarkdownContent]. Keeps the plain-text card's 1200-char budget
+ * (a pathological release body should not make this preview compose
+ * unbounded blocks); v0.2.4's ~600-char Highlights block sits well inside it.
+ */
+internal fun releaseNotesForDisplay(notes: String, maxChars: Int = 1200): String {
+    if (notes.length <= maxChars) return notes
+    val lineBoundary = notes.lastIndexOf('\n', maxChars)
+    if (lineBoundary <= 0) return notes.take(maxChars)
+    return notes.substring(0, lineBoundary).trimEnd()
 }
 
 private fun formatDownloadProgress(downloaded: Long, total: Long): String {

@@ -29,11 +29,16 @@ import app.conduit.android.calls.CallVoiceStart
 import app.conduit.android.launch.ShareDraftBus
 import app.conduit.android.launch.WidgetLaunchAction
 import app.conduit.android.launch.WidgetLaunchBus
+import app.conduit.android.data.BotChatGateway
+import app.conduit.android.data.BotChatOpener
 import app.conduit.android.net.AuthError
 import app.conduit.android.push.ChatAlternateIds
 import app.conduit.android.push.ChatReplyHandoff
+import app.conduit.android.push.NotificationActions
 import app.conduit.android.push.PushTapBus
 import app.conduit.android.push.VisibleChat
+import app.conduit.android.push.WaitingApprovalHandoff
+import app.conduit.android.push.WaitingChatOpen
 
 /** Navigation host. All ViewModels created via `viewModel(factory=…)`, scoped to their nav entry. */
 @Composable
@@ -64,6 +69,18 @@ fun AppNav(
         // A call answered on the phone: its chat opens its voice conversation
         // once, and its close ends the call (iOS' answer opens voice).
         if (tap.startVoice) CallVoiceStart.put(tap.sessionId, tap.callId)
+        // Direct Pulse tap or Pulse quiet-retry tap opens the Pulse screen directly.
+        if (NotificationActions.isPulseType(tap.type)) {
+            nav.navigate(pulseRoute(showSettings = false)) { launchSingleTop = true }
+            PushTapBus.consume()
+            return@LaunchedEffect
+        }
+        // Linked Room invite, Inbox feed report, or room-only surface tap opens the home surface.
+        if (tap.type == "room.invite" || tap.type == "feed.report" || tap.sessionId == NotificationActions.SURFACE_SESSION_ID) {
+            nav.navigate(ROUTE_SESSIONS) { launchSingleTop = true }
+            PushTapBus.consume()
+            return@LaunchedEffect
+        }
         // A reply Pulse pushed from its own chat opens the Pulse screen,
         // where it is a card (iOS `opensPulseScreen`); decisions, calls and
         // answered replies still open the chat.
@@ -80,10 +97,37 @@ fun AppNav(
                 return@LaunchedEffect
             }
         }
+        // A bot-workstream approval (#145): Android has no Work-panel
+        // destination, so the tap opens the Bot Chat that owns the
+        // workstream — the surface iOS' Work panel hangs off — when that
+        // chat's approval card can be drawn from the tap itself; otherwise
+        // it opens the workstream's own chat below, whose alternate-id
+        // fallback and inline card take over from here.
+        if (tap.workRef != null) {
+            val inline = NotificationActions.waitingApproval(tap, tap.sessionId)
+            val botChatId = if (inline != null) resolveBotChatForWorkstream(connection, tap.profile) else null
+            if (botChatId != null && inline != null) {
+                WaitingApprovalHandoff.put(botChatId, WaitingChatOpen(approval = inline, approvalTap = true))
+                nav.navigate(ChatStoredRoute.build(botChatId, tap.profile)) { launchSingleTop = true }
+                PushTapBus.consume()
+                return@LaunchedEffect
+            }
+        }
         // A wait named by several ids hands its alternates to ChatViewModel so
         // fallback runs once on resume (and across a cold-launch reconnect, issue #145).
         if (tap.alternateSessionIds.isNotEmpty()) {
             ChatAlternateIds.put(tap.sessionId, tap.alternateSessionIds)
+        }
+        // An approval tap also hands its inline card (when the tap carries a
+        // decision/command) so an exhausted resume chain still leaves the
+        // approval answerable in the opened chat (#145).
+        val approvalTap = tap.type == "approval.needed" || tap.hasDecision || tap.workRef != null
+        val inlineApproval = NotificationActions.waitingApproval(tap, tap.sessionId)
+        if (approvalTap || inlineApproval != null) {
+            WaitingApprovalHandoff.put(
+                tap.sessionId,
+                WaitingChatOpen(approval = inlineApproval, approvalTap = approvalTap),
+            )
         }
         nav.navigate(ChatStoredRoute.build(tap.sessionId, tap.profile)) { launchSingleTop = true }
         PushTapBus.consume()
@@ -140,10 +184,29 @@ fun AppNav(
 
     NavHost(
         navController = nav,
-        startDestination = if (startSignedIn) ROUTE_SESSIONS else ROUTE_SIGNIN,
+        startDestination = signInStartDestination(startSignedIn),
     ) {
         // --- Sign-in ---
         composable(ROUTE_SIGNIN) {
+            // An existing session below this screen (Add Dashboard, or a
+            // `conduit://connect` link while signed in) makes this attempt
+            // cancellable back to it (#149). A restored sign-in entry that
+            // is alone in the back stack (process death on the old trapped
+            // screen) is cancellable too while saved credentials exist —
+            // cancelling there goes to Sessions — except when
+            // the sign-in is here because they were refused
+            // (BadCredentials), where returning only bounces straight back.
+            // At a true root — fresh install, signed out — there is nothing
+            // to return to: the form prefills from the remembered dashboard
+            // and Back exits the app as before.
+            val hasExistingSessionBelow = nav.previousBackStackEntry != null
+            val lastError by connection.lastError.collectAsStateWithLifecycle()
+            val canReturnToExistingSession = signInCanReturnToExistingSession(
+                previousRoute = nav.previousBackStackEntry?.destination?.route,
+                hasSavedCredentials = connection.savedCredentials() != null ||
+                    app.credentialStore.load() != null,
+                isBadCredentials = lastError == AuthError.BadCredentials,
+            )
             val vm: SignInViewModel = viewModel(
                 key = "signin",
                 factory = viewModelFactory {
@@ -151,6 +214,7 @@ fun AppNav(
                         SignInViewModel(
                             connection, OkHttpDashboardAuthSource(app.httpClient), app.credentialStore, app.chatCache,
                             biometricsAvailable = BiometricAuth.isAvailable(app),
+                            startEmptyForNewDashboard = hasExistingSessionBelow,
                         )
                     }
                 },
@@ -165,7 +229,24 @@ fun AppNav(
             SignInScreen(
                 viewModel = vm,
                 onSignedIn = {
-                    nav.navigate(ROUTE_SESSIONS) { popUpTo(ROUTE_SIGNIN) { inclusive = true } }
+                    // A fresh Sessions on the dashboard just signed in to,
+                    // whether sign-in was the root or sat above the previous
+                    // session (a cancelled-or-completed Add Dashboard, #149).
+                    nav.navigate(ROUTE_SESSIONS) { popUpTo(0); launchSingleTop = true }
+                },
+                onCancelToExistingSession = if (canReturnToExistingSession) {
+                    {
+                        if (nav.previousBackStackEntry != null) {
+                            nav.popBackStack()
+                        } else {
+                            nav.navigate(ROUTE_SESSIONS) {
+                                popUpTo(ROUTE_SIGNIN) { inclusive = true }
+                                launchSingleTop = true
+                            }
+                        }
+                    }
+                } else {
+                    null
                 },
             )
         }
@@ -210,7 +291,18 @@ fun AppNav(
                 onPulseSettings = { nav.navigate(pulseRoute(showSettings = true)) },
                 // A saved dashboard opened: a fresh Chats list loads from its own sign-in.
                 onSwitched = { nav.navigate(ROUTE_SESSIONS) { popUpTo(0) } },
-                onAddDashboard = { nav.navigate(ROUTE_SIGNIN) { popUpTo(0) } },
+                // Add Dashboard (#149): sign-in goes ON TOP of the live
+                // session, never replacing it — Back (or cancelling there)
+                // returns to the dashboard that is open now, untouched, and
+                // a force-stop mid-attempt relaunches onto that session
+                // because nothing was signed out or cleared to get here.
+                onAddDashboard = { nav.navigate(ROUTE_SIGNIN) { launchSingleTop = true } },
+                // Opening a saved dashboard whose sign-in is gone: it fills
+                // the sign-in screen as the root, as before — the previous
+                // dashboard was already signed out to switch to it.
+                onSignInForSavedDashboard = {
+                    nav.navigate(ROUTE_SIGNIN) { popUpTo(0); launchSingleTop = true }
+                },
             )
         }
 
@@ -373,13 +465,28 @@ private fun ChatRoute(
     // every remote push quiet while the app is in front).
     val loading by viewModel.loading.collectAsStateWithLifecycle()
     val resolvedIds by viewModel.resolvedIds.collectAsStateWithLifecycle()
-    LifecycleStartEffect(viewModel, loading, resolvedIds) {
+    var chatStarted by remember { mutableStateOf(false) }
+    LifecycleStartEffect(viewModel) {
+        chatStarted = true
+        onStopOrDispose {
+            chatStarted = false
+            VisibleChat.clear()
+            (nav.context.applicationContext as? ConduitApp)?.chatOnScreenSync?.clear()
+        }
+    }
+    LaunchedEffect(chatStarted, viewModel, loading, resolvedIds) {
+        if (!chatStarted) return@LaunchedEffect
+        val visibleIds = listOfNotNull(resolvedIds.live, resolvedIds.stored)
         VisibleChat.show(
             live = resolvedIds.live,
             stored = resolvedIds.stored,
             profile = viewModel.activeProfile,
         )
-        onStopOrDispose { VisibleChat.clear() }
+        // Clear delivered non-waiting notifications for this chat and tell the host it is on screen.
+        (nav.context.applicationContext as? ConduitApp)?.let { app ->
+            app.pushNotifier.clearForChat(viewModel.activeProfile, visibleIds)
+            app.chatOnScreenSync.show(viewModel.activeProfile, visibleIds)
+        }
     }
     // A Reply's words for THIS chat, taken once (iOS issue 3607): the effect
     // survives recomposition, and a chat another push named never sees them.
@@ -423,6 +530,58 @@ private fun ChatRoute(
     }
 }
 
+
+/**
+ * The stored id of the Bot Chat owning [profile]'s workstreams, opened the
+ * way Bots Home opens it (`BotChatOpener` over this connection), or null
+ * when no such bot/chat can be confirmed — a workstream tap then falls
+ * back to the workstream's own chat and its resume chain (#145).
+ */
+internal suspend fun resolveBotChatForWorkstream(connection: ConduitConnection, profile: String?): String? {
+    val name = profile?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+    val bot = try {
+        connection.botRoster()?.bots?.firstOrNull { it.name == name }
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (_: Throwable) {
+        null
+    } ?: return null
+    val gateway = object : BotChatGateway {
+        override suspend fun find(profile: String) = connection.findBotChatSession(profile)
+        override suspend fun create(profile: String) = connection.createBotChat(profile)
+    }
+    return try {
+        BotChatOpener(gateway).open(bot).getOrNull()
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (_: Throwable) {
+        null
+    }
+}
+
+/**
+ * Cold-start route (#149): saved credentials land on Sessions, never on a
+ * sign-in screen. A restored in-progress sign-in entry (back-stack saved
+ * state) can still cover this destination after process death — it stays
+ * escapable through [signInCanReturnToExistingSession].
+ */
+internal fun signInStartDestination(startSignedIn: Boolean): String =
+    if (startSignedIn) ROUTE_SESSIONS else ROUTE_SIGNIN
+
+/**
+ * Whether the sign-in screen may offer returning to the existing session
+ * (#149): a destination sits below it in the back stack (Add Dashboard,
+ * a connect link while signed in), or it was restored alone while saved
+ * credentials exist. Not when the saved sign-in itself was refused
+ * ([isBadCredentials]) — Sessions sends the app straight back here — and
+ * not on a first run or after a sign-out, where no credentials exist.
+ */
+internal fun signInCanReturnToExistingSession(
+    previousRoute: String?,
+    hasSavedCredentials: Boolean,
+    isBadCredentials: Boolean,
+): Boolean =
+    previousRoute != null || (hasSavedCredentials && !isBadCredentials)
 
 private fun pulseRoute(showSettings: Boolean = false): String =
     "pulse?$ARG_SETTINGS=$showSettings"

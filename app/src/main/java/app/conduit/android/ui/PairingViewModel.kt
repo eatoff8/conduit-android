@@ -7,7 +7,9 @@ import app.conduit.android.data.tr
 import app.conduit.android.data.trf
 import app.conduit.android.push.ActivePushTransport
 import app.conduit.android.push.E2EStatusSnapshot
+import app.conduit.android.push.NotificationBadgeMode
 import app.conduit.android.push.NotificationDetail
+import app.conduit.android.push.NotificationPreferences
 import app.conduit.android.push.PairedDevice
 import app.conduit.android.push.PairedGatewayInfo
 import app.conduit.android.push.ProfilePairing
@@ -16,11 +18,14 @@ import app.conduit.android.push.PushPairingClient
 import app.conduit.android.push.PushTransportPreference
 import app.conduit.android.push.UnifiedPushDistributor
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.net.URI
 import java.net.URISyntaxException
 
@@ -103,6 +108,12 @@ data class PairingUiState(
     val pulseQuietEndsAt: Long? = null,
     val resumingPulse: Boolean = false,
     val pulseError: String? = null,
+    /** Per-type notification preferences honored across Direct, UnifiedPush, and FCM. */
+    val notificationPreferences: NotificationPreferences = NotificationPreferences(),
+    /** App icon badge mode (Chats & waits / Needs you only / Off). */
+    val badgeMode: NotificationBadgeMode = NotificationBadgeMode.Chats,
+    /** Whether Direct Connection keeps a quiet live background service running. */
+    val liveBackgroundEnabled: Boolean = true,
 ) {
     /** iOS holds the Pair button while pairing, while the service works, and with notifications off. */
     val pairDisabled: Boolean
@@ -144,12 +155,19 @@ class PairingViewModel(
             unifiedPushEndpoint = client.unifiedPushEndpoint.value,
             e2eStatus = client.e2eStatus(),
             pairedGateways = client.pairedGatewaysSnapshot(),
+            notificationPreferences = client.notificationPreferences.value,
+            badgeMode = client.badgeMode.value,
+            liveBackgroundEnabled = client.liveBackgroundEnabled.value,
         ),
     )
     val state: StateFlow<PairingUiState> = _state.asStateFlow()
 
     /** Bumped by each read, so only the newest one lands. */
     private var readToken = 0
+
+    /** Serializes rapid preference toggles so relay PUTs never land out of order. */
+    private val prefsSyncMutex = Mutex()
+    private var prefsSyncJob: Job? = null
 
     init {
         viewModelScope.launch {
@@ -234,6 +252,21 @@ class PairingViewModel(
                 _state.update { it.copy(pairedGateways = gateways) }
             }
         }
+        viewModelScope.launch {
+            client.notificationPreferences.collect { prefs ->
+                _state.update { it.copy(notificationPreferences = prefs) }
+            }
+        }
+        viewModelScope.launch {
+            client.badgeMode.collect { mode ->
+                _state.update { it.copy(badgeMode = mode) }
+            }
+        }
+        viewModelScope.launch {
+            client.liveBackgroundEnabled.collect { enabled ->
+                _state.update { it.copy(liveBackgroundEnabled = enabled) }
+            }
+        }
         if (pulseQuietClient != null) {
             loadPulseQuiet()
         }
@@ -270,6 +303,39 @@ class PairingViewModel(
                 _state.update { it.copy(notificationsError = e.message) }
             }
         }
+    }
+
+    /** Updates per-type notification preferences (Direct, UnifiedPush, and FCM), serialized in order. */
+    fun updateNotificationPreferences(transform: (NotificationPreferences) -> NotificationPreferences) {
+        val updated = transform(_state.value.notificationPreferences)
+        if (updated == _state.value.notificationPreferences) return
+        _state.update { it.copy(notificationPreferences = updated, notificationsError = null) }
+        prefsSyncJob?.cancel()
+        prefsSyncJob = viewModelScope.launch {
+            prefsSyncMutex.withLock {
+                try {
+                    client.setNotificationPreferences(_state.value.notificationPreferences)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: PushException) {
+                    _state.update { it.copy(notificationsError = e.message) }
+                }
+            }
+        }
+    }
+
+    /** Updates the app icon badge counting mode. */
+    fun setBadgeMode(mode: NotificationBadgeMode) {
+        if (mode == _state.value.badgeMode) return
+        client.setBadgeMode(mode)
+        _state.update { it.copy(badgeMode = mode) }
+    }
+
+    /** Toggles persistent live background Direct Connection delivery. */
+    fun setLiveBackgroundEnabled(enabled: Boolean) {
+        if (enabled == _state.value.liveBackgroundEnabled) return
+        client.setLiveBackgroundEnabled(enabled)
+        _state.update { it.copy(liveBackgroundEnabled = enabled) }
     }
 
     /** Switches preferred push transport (`AUTO` / `DIRECT` / `UNIFIED_PUSH` / `FCM`). */

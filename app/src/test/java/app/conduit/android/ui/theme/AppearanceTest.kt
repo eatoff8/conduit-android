@@ -32,6 +32,19 @@ class AppearanceTest {
     }
 
     @Test
+    fun `chat preview in the session list defaults on, as today's rows do`() {
+        // No stored pick (an install from before the pick existed) reads on.
+        assertTrue(AppearanceSettings.chatPreviewFromStored(null))
+        assertTrue(AppearanceSettings.chatPreviewFromStored(true))
+        assertEquals(false, AppearanceSettings.chatPreviewFromStored(false))
+        // And the in-memory pick starts on until load() says otherwise.
+        AppearanceSettings.apply(ThemePreference.DARK, AccentChoice.AMBER)
+        assertTrue(AppearanceSettings.showChatPreview)
+        AppearanceSettings.apply(ThemePreference.DARK, AccentChoice.AMBER, chatPreview = false)
+        assertEquals(false, AppearanceSettings.showChatPreview)
+    }
+
+    @Test
     fun `the default look is the original dark amber one`() {
         assertEquals(Color(0xFF0B0D12), ConduitColors.Background)
         assertEquals(Color(0xFFE0AA47), ConduitColors.Accent)

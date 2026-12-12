@@ -986,6 +986,7 @@
     <string name="l_80c557e536b8" formatted="false">"Отвечают все"</string>
     <string name="l_80d7dc789e70" formatted="false">"Ответ завершился ошибкой"</string>
     <string name="l_80e5b63db804" formatted="false">"Данные о здоровье для Hermes"</string>
+    <string name="l_80feae5ac6ac" formatted="false">"Hermes is waiting on an approval, but Conduit couldn't open that chat. Go back and try again."</string>
     <string name="l_80ff2ee99a22" formatted="false">"Grok Live отклонил подключение: %s"</string>
     <string name="l_8109e6b03ffd" formatted="false">"Если включено, Hermes ждёт дольше, прежде чем позвонить, до 10 минут, пока вы общаетесь с ним в Hermes Desktop, на панели или в терминале либо чат открыт в Conduit, а неудачный запрос тогда только отправляет уведомление."</string>
     <string name="l_8137f9f0343b" formatted="false">"Пишет описание профиля."</string>

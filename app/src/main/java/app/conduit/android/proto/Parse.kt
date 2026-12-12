@@ -34,6 +34,7 @@ object Parse {
                 id = id,
                 title = stringOf(obj["title"]) ?: "",
                 preview = stringOf(obj["preview"]),
+                lastMessagePreview = nonBlank(stringOf(obj["last_message_preview"])),
                 updatedAt = numberOf(obj["updated_at"])
                     ?: numberOf(obj["started_at"])
                     ?: numberOf(obj["last_active"]),
@@ -86,6 +87,7 @@ object Parse {
                 id = id,
                 title = stringOf(obj["title"]) ?: "",
                 preview = nonBlank(stringOf(obj["preview"])),
+                lastMessagePreview = nonBlank(stringOf(obj["last_message_preview"])),
                 updatedAt = numberOf(obj["last_active"])
                     ?: numberOf(obj["started_at"]),
                 profile = owner,

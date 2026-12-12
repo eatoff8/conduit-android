@@ -47,6 +47,7 @@ PLACEHOLDER_RE = re.compile(r"%(?:\d+\$)?s")
 NON_EXPORTED_COMPONENTS = {
     ".launch.LauncherWidget",
     ".push.ConduitMessagingService",
+    ".push.DirectNotificationService",
     ".push.ApprovalActionReceiver",
     ".calls.CallActionReceiver",
     ".location.SpotGeofenceReceiver",

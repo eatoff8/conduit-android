@@ -8,6 +8,11 @@
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <!-- Asked for before notifications are turned on (Settings > Notifications). -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Instant Direct Connection background delivery without a push relay or Firebase. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_REMOTE_MESSAGING" />
+    <!-- Restores Direct Connection notifications after device reboot or app update. -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <!-- A call from Hermes may take over the screen while it is off (Settings > Calls from Hermes). The app itself never shows over the lock screen. -->
     <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
     <!-- A call from Hermes is a real call: a self-managed Telecom connection of the app's own. -->
@@ -187,8 +192,24 @@
             android:exported="false"
             android:permission="android.permission.BIND_JOB_SERVICE" />
 
-        <!-- Approve or Reject on an approval's notification, answered in the
-             background on the push's dashboard. -->
+        <!-- Direct Connection live foreground service for instant background notifications and calls. -->
+        <service
+            android:name=".push.DirectNotificationService"
+            android:exported="false"
+            android:foregroundServiceType="remoteMessaging" />
+
+        <!-- Restores Direct Connection notifications after reboot or app update. -->
+        <receiver
+            android:name=".push.DirectBootReceiver"
+            android:exported="true"
+            tools:ignore="ExportedReceiver">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+
+        <!-- Approve/Reject on approval notifications and Quiet for today on Pulse notifications. -->
         <receiver
             android:name=".push.ApprovalActionReceiver"
             android:exported="false" />

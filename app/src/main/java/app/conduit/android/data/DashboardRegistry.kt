@@ -222,6 +222,26 @@ class DashboardRegistry(
         commit(state.copy(activeId = id))
     }
 
+    /**
+     * Issue #149, installs trapped by the old Add Dashboard: it cleared the
+     * active pointer (and the one active store) before the new sign-in, so a
+     * relaunch found no saved sign-in and landed on a sign-in screen with no
+     * way back — while this registry still kept that dashboard's sign-in.
+     * When exactly one signed-in dashboard remains and none is active, make
+     * it active again and hand back its sign-in; anything else (a dashboard
+     * still active, an explicit Sign Out, several candidates) restores
+     * nothing. The caller also checks that no dashboard is merely remembered
+     * (a signed-out dashboard kept for its address), which is the state a
+     * deliberate sign-out leaves behind.
+     */
+    @Synchronized fun restoreAbandonedAdd(): Credentials? {
+        if (state.activeId != null) return null
+        val signedIn = state.dashboards.filter { it.credentials() != null }
+        val entry = signedIn.singleOrNull() ?: return null
+        commit(state.copy(activeId = entry.id))
+        return entry.credentials()
+    }
+
     /** Whether biometric unlock guards any saved sign-in. */
     @Synchronized fun anyRequiresBiometric(): Boolean = state.dashboards.any { it.signedIn && it.requireBiometric }
 

@@ -126,6 +126,13 @@ object AppearanceSettings {
         private set
     /** What the device is set to, for the System theme; ConduitTheme keeps it current. */
     var systemDark by mutableStateOf(true)
+    /**
+     * Settings > Appearance > Show chat preview in session list (issue
+     * #150): each chat row's second line. On by default, so installs that
+     * predate the pick keep today's rows.
+     */
+    var showChatPreview by mutableStateOf(true)
+        private set
 
     val isDark: Boolean
         get() = when (preference) {
@@ -135,17 +142,27 @@ object AppearanceSettings {
         }
 
     /** Sets both picks without storing them (tests, and [load]). */
-    internal fun apply(theme: ThemePreference, accentChoice: Accent) {
+    internal fun apply(theme: ThemePreference, accentChoice: Accent, chatPreview: Boolean = true) {
         preference = theme
         accent = accentChoice
+        showChatPreview = chatPreview
         (accentChoice as? CustomAccentColorPick)?.let { lastCustom = it.custom }
     }
+
+    /**
+     * What a stored chat-preview pick means: absent (an install from
+     * before the pick existed) reads as on, as today's rows do.
+     */
+    internal fun chatPreviewFromStored(stored: Boolean?): Boolean = stored ?: true
 
     fun load(context: Context) {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         apply(
             ThemePreference.fromKey(prefs.getString(KEY_THEME, null)),
             Accent.fromStorage(prefs.getString(KEY_ACCENT, null)),
+            chatPreview = chatPreviewFromStored(
+                if (prefs.contains(KEY_CHAT_PREVIEW)) prefs.getBoolean(KEY_CHAT_PREVIEW, true) else null,
+            ),
         )
         CustomAccentColor.fromHex(prefs.getString(KEY_LAST_CUSTOM, null))?.let { lastCustom = it }
         faceStyle = BotFaceStyle.fromKey(prefs.getString(KEY_FACE, null))
@@ -171,9 +188,15 @@ object AppearanceSettings {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY_FACE, value.key).apply()
     }
 
+    fun setShowChatPreview(context: Context, value: Boolean) {
+        showChatPreview = value
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(KEY_CHAT_PREVIEW, value).apply()
+    }
+
     private const val PREFS = "conduit.appearance"
     private const val KEY_THEME = "theme"
     private const val KEY_ACCENT = "accentChoice"
     private const val KEY_LAST_CUSTOM = "accentLastCustomColor"
     private const val KEY_FACE = "botFaceStyle"
+    private const val KEY_CHAT_PREVIEW = "showChatPreview"
 }

@@ -7,6 +7,7 @@ import { pathToFileURL } from 'node:url';
 import { ApnsClient } from './apns.mjs';
 import { CRASH_REPORTS_CAPABILITY, crashReportRoutes, crashReportsFromEnv } from './crash-reports.mjs';
 import { FcmClient } from './fcm.mjs';
+import { UnifiedPushClient, isUnifiedPushEndpoint, validateUnifiedPushEndpoint } from './unifiedpush.mjs';
 import { SWEEP_INTERVAL_MS } from './event-ledger.mjs';
 import { limitsFromEnv } from './limits.mjs';
 import { LIVE_ACTIVITIES_CAPABILITY, LiveActivities, validateRegistration, validateReport, validateToken } from './live-activities.mjs';
@@ -33,6 +34,7 @@ let config;
 let store;
 let apns;
 let fcm;
+let unifiedPush;
 let limits;
 let apnsSend;
 let watchTools;
@@ -177,10 +179,17 @@ function main() {
   // Accepting an event sweeps expired IDs; this frees them on a quiet relay.
   // Sweeps throttle themselves, so the timer runs just past that interval.
   setInterval(() => store.events.sweep(), SWEEP_INTERVAL_MS + 1_000).unref();
-  // FCM_SERVICE_ACCOUNT_PATH switches delivery to Firebase Cloud Messaging
-  // (Android); otherwise the relay pushes through APNs as it always has.
+  // FCM_SERVICE_ACCOUNT_PATH delivers via Firebase Cloud Messaging;
+  // UNIFIEDPUSH_ENABLED=1 enables UnifiedPush (ntfy/NextPush/Sunup) with no
+  // Firebase or Apple credentials required; otherwise APNs is used.
+  if (config.unifiedPushEnabled) {
+    unifiedPush = new UnifiedPushClient({
+      allowPrivate: config.unifiedPushAllowPrivate,
+      allowLoopback: process.env.RELAY_TEST_SEAMS === '1',
+    });
+  }
   if (config.fcmServiceAccountPath) fcm = new FcmClient({ serviceAccountPath: config.fcmServiceAccountPath });
-  else apns = new ApnsClient(config);
+  else if (config.keyPath && config.keyId && config.teamId) apns = new ApnsClient(config);
   mapsTokens = mapsTokensFromEnv(process.env, {
     readFile: readFileSync,
     warn: (message, fields) => console.warn(JSON.stringify({ ...fields, level: 'warn', message })),
@@ -291,10 +300,15 @@ function main() {
     apnsSend = async () => {
       throw new Error('connection dropped');
     };
-  } else if (fcm) {
-    apnsSend = (deviceToken, notification) => fcm.send(deviceToken, notification);
   } else {
-    apnsSend = (deviceToken, notification) => apns.send(deviceToken, notification);
+    apnsSend = (deviceToken, notification) => {
+      if (unifiedPush && isUnifiedPushEndpoint(deviceToken)) {
+        return unifiedPush.send(deviceToken, notification);
+      }
+      if (fcm) return fcm.send(deviceToken, notification);
+      if (apns) return apns.send(deviceToken, notification);
+      return Promise.resolve({ ok: false, status: 400, reason: 'BadDeviceToken' });
+    };
   }
 
   liveActivities = new LiveActivities({
@@ -407,7 +421,7 @@ async function route(request, response) {
   if (request.method === 'POST' && url.pathname === '/v1/token-challenges') {
     enforceRateLimit(`token-challenge:${client}`, 12, 60_000);
     const body = await readJson(request, 4_096);
-    const deviceToken = validateDeviceToken(body.device_token);
+    const deviceToken = resolveRegistrationToken(body, { required: true });
     if (body.bundle_id !== config.topic) return sendJson(response, 400, { error: 'invalid_topic' });
     if (body.environment !== 'production') return sendJson(response, 400, { error: 'production_only' });
     enforceRateLimit(`token-challenge-token:${deviceToken}`, TOKEN_CHALLENGES_PER_TOKEN, TOKEN_CHALLENGE_WINDOW_MS);
@@ -436,7 +450,7 @@ async function route(request, response) {
   if (request.method === 'POST' && url.pathname === '/v1/installations') {
     enforceRateLimit(`registration:${client}`, 12, 60_000);
     const body = await readJson(request);
-    const deviceToken = validateDeviceToken(body.device_token);
+    const deviceToken = resolveRegistrationToken(body, { required: true });
     let voipToken = validateVoipToken(body.voip_token) ?? undefined;
     let watchVoipToken = validateWatchVoipToken(body.watch_voip_token) ?? undefined;
     let locationToken = validateLocationToken(body.location_token) ?? undefined;
@@ -471,7 +485,7 @@ async function route(request, response) {
     if (!installation) return sendJson(response, 401, { error: 'unauthorized' });
     enforceRateLimit(`installation-update:${installation.id}`, 30, 60_000);
     const body = await readJson(request);
-    const deviceToken = body.device_token === undefined ? undefined : validateDeviceToken(body.device_token);
+    const deviceToken = resolveRegistrationToken(body, { required: false });
     const moving = Boolean(deviceToken && deviceToken !== installation.deviceToken);
     // Other installations for a proven new device token are this phone's
     // stale records, so the PushKit and location tokens they hold are its own.
@@ -490,7 +504,7 @@ async function route(request, response) {
     let proven = false;
     if (moving) {
       enforceDeviceChangeBudget();
-      // Moving to another device token takes the same proof as registering it.
+      // Moving to another device token (or UnifiedPush endpoint) takes the same proof as registering it.
       proven = proveDeviceToken(deviceToken, body.token_proof);
       changes = changesFor(proven ? deviceToken : undefined);
     } else {
@@ -1956,6 +1970,32 @@ function validateWatchVoipToken(value) {
   return validatedToken(value, 'invalid_watch_voip_token');
 }
 
+function resolveRegistrationToken(body, { required = true } = {}) {
+  const isUnifiedPush = body.platform === 'unifiedpush' || (body.endpoint !== undefined && body.device_token === undefined);
+  if (isUnifiedPush) {
+    if (!config.unifiedPushEnabled) throw httpError(400, 'unifiedpush_not_enabled');
+    if (body.endpoint === undefined) {
+      if (required) throw httpError(400, 'invalid_device_token');
+      return undefined;
+    }
+    return validateUnifiedPushRegistration(body.endpoint);
+  }
+  if (body.device_token === undefined) {
+    if (required) throw httpError(400, 'invalid_device_token');
+    return undefined;
+  }
+  return validateDeviceToken(body.device_token);
+}
+
+function validateUnifiedPushRegistration(value) {
+  const valid = validateUnifiedPushEndpoint(value, {
+    allowPrivate: config?.unifiedPushAllowPrivate === true,
+    allowLoopback: process.env.RELAY_TEST_SEAMS === '1',
+  });
+  if (!valid) throw httpError(400, 'invalid_device_token');
+  return valid;
+}
+
 function validatedToken(value, error) {
   const token = String(value ?? '').replace(/[<>\s]/g, '');
   if (config?.fcmServiceAccountPath) {
@@ -1963,6 +2003,10 @@ function validatedToken(value, error) {
     // A-Za-z0-9_-:) and must be kept exactly as the app sent them.
     if (token.length < 20 || token.length > 4096 || !/^[A-Za-z0-9_-]+(?::[A-Za-z0-9_-]+)+$/.test(token)) throw httpError(400, error);
     return token;
+  }
+  if (!apns && !process.env.APNS_MODE) {
+    // UnifiedPush-only relay: neither FCM nor APNs is configured.
+    throw httpError(400, error);
   }
   const hexToken = token.toLowerCase();
   if (!/^[0-9a-f]{64,200}$/.test(hexToken)) throw httpError(400, error);
@@ -2137,12 +2181,14 @@ function safePath(value) {
 }
 
 function readConfig() {
-  // FCM delivery needs only the service account; the APNs credentials are
-  // required on an APNs relay alone. APNS_TOPIC stays the app id in either
-  // mode (the Android package name on FCM).
+  // FCM delivery needs only the service account; UnifiedPush mode needs
+  // neither Firebase nor Apple credentials. APNS_TOPIC stays the app id in
+  // every mode (the Android package name on Android relays).
   const fcmServiceAccountPath = process.env.FCM_SERVICE_ACCOUNT_PATH;
+  const unifiedPushEnabled = process.env.UNIFIEDPUSH_ENABLED === '1' || process.env.UNIFIEDPUSH_ENABLED === 'true';
+  const unifiedPushAllowPrivate = process.env.UNIFIEDPUSH_ALLOW_PRIVATE === '1' || process.env.UNIFIEDPUSH_ALLOW_PRIVATE === 'true';
   const required = ['PUBLIC_URL', 'DATA_PATH', 'APNS_TOPIC'];
-  if (!fcmServiceAccountPath) required.push('APNS_KEY_PATH', 'APNS_KEY_ID', 'APNS_TEAM_ID');
+  if (!fcmServiceAccountPath && !unifiedPushEnabled) required.push('APNS_KEY_PATH', 'APNS_KEY_ID', 'APNS_TEAM_ID');
   for (const name of required) if (!process.env[name]) throw new Error(`${name} is required.`);
   const publicUrl = new URL(process.env.PUBLIC_URL);
   if (publicUrl.protocol !== 'https:') throw new Error('PUBLIC_URL must use HTTPS.');
@@ -2172,6 +2218,8 @@ function readConfig() {
     // Set to deliver through FCM (Android) instead of APNs; APNS_KEY_PATH,
     // APNS_KEY_ID and APNS_TEAM_ID are then unused.
     fcmServiceAccountPath,
+    unifiedPushEnabled,
+    unifiedPushAllowPrivate,
     keyPath: process.env.APNS_KEY_PATH,
     keyId: process.env.APNS_KEY_ID,
     teamId: process.env.APNS_TEAM_ID,

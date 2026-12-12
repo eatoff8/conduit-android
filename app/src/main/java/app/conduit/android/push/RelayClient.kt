@@ -149,7 +149,11 @@ class RelayClient(
      * @throws PushException when the relay refuses the challenge, or the
      *   pushed nonce doesn't arrive within [tokenProofTimeoutMs].
      */
-    private suspend fun awaitTokenProof(relayUrl: String, deviceToken: String): String {
+    private suspend fun awaitTokenProof(
+        relayUrl: String,
+        tokenOrEndpoint: String,
+        isUnifiedPush: Boolean = false,
+    ): String {
         // Begin waiting before asking, so a nonce pushed ahead of the 202
         // answer still lands in the slot.
         val waiting = tokenChallenges.begin()
@@ -162,7 +166,12 @@ class RelayClient(
                 body = buildJsonObject {
                     put("bundle_id", BUNDLE_ID)
                     put("environment", "production")
-                    put("device_token", deviceToken)
+                    if (isUnifiedPush) {
+                        put("platform", "unifiedpush")
+                        put("endpoint", tokenOrEndpoint)
+                    } else {
+                        put("device_token", tokenOrEndpoint)
+                    }
                 },
             )
             requireSuccess(asked)
@@ -184,35 +193,42 @@ class RelayClient(
 
     /**
      * Registers a UnifiedPush [endpoint] at [relayUrl] (`POST /v1/installations`
-     * with `platform: "unifiedpush"`).
+     * with `platform: "unifiedpush"`), answering `token_proof_required` via
+     * [awaitTokenProof] just like FCM registrations.
      */
     suspend fun registerEndpoint(
         relayUrl: String,
         endpoint: String,
         preferences: NotificationPreferences,
     ): Registration {
-        val body = buildJsonObject {
+        fun body(proof: String?) = buildJsonObject {
             put("bundle_id", BUNDLE_ID)
             put("platform", "unifiedpush")
             put("endpoint", endpoint)
             put("environment", "production")
             put("preferences", preferences.toJson())
+            proof?.let { put("token_proof", it) }
         }
-        val answer = requireSuccess(request("POST", relayUrl, "/v1/installations", bearer = null, body = body))
-        val installation = answer["installation"] as? JsonObject ?: throw malformedAnswer()
+        var answer = request("POST", relayUrl, "/v1/installations", bearer = null, body = body(null))
+        if (isTokenProofRequired(answer)) {
+            val proof = awaitTokenProof(relayUrl, endpoint, isUnifiedPush = true)
+            answer = request("POST", relayUrl, "/v1/installations", bearer = null, body = body(proof))
+        }
+        val accepted = requireSuccess(answer)
+        val installation = accepted["installation"] as? JsonObject ?: throw malformedAnswer()
         val installationId = installation.string("id") ?: throw malformedAnswer()
-        val credential = answer.string("credential") ?: throw malformedAnswer()
+        val credential = accepted.string("credential") ?: throw malformedAnswer()
         return Registration(
             installationId = installationId,
             credential = credential,
-            relayUrl = answer.string("relay_url"),
+            relayUrl = accepted.string("relay_url"),
         )
     }
 
     /**
      * Updates a UnifiedPush registration's [endpoint] or [preferences]
-     * (`PUT /v1/installations/{id}`). Returns false on 401 so the caller can
-     * register afresh.
+     * (`PUT /v1/installations/{id}`), answering `token_proof_required` when
+     * moving to a new endpoint. Returns false on 401 so the caller can register afresh.
      */
     suspend fun updateEndpoint(
         relayUrl: String,
@@ -221,13 +237,19 @@ class RelayClient(
         endpoint: String,
         preferences: NotificationPreferences,
     ): Boolean {
-        val body = buildJsonObject {
+        fun body(proof: String?) = buildJsonObject {
             put("platform", "unifiedpush")
             put("endpoint", endpoint)
             put("preferences", preferences.toJson())
+            proof?.let { put("token_proof", it) }
         }
-        val answer = request("PUT", relayUrl, "/v1/installations/$installationId", bearer = credential, body = body)
+        var answer = request("PUT", relayUrl, "/v1/installations/$installationId", bearer = credential, body = body(null))
         if (answer.status == 401) return false
+        if (isTokenProofRequired(answer)) {
+            val proof = awaitTokenProof(relayUrl, endpoint, isUnifiedPush = true)
+            answer = request("PUT", relayUrl, "/v1/installations/$installationId", bearer = credential, body = body(proof))
+            if (answer.status == 401) return false
+        }
         requireSuccess(answer)
         return true
     }

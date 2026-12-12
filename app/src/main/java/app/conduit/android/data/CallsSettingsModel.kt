@@ -25,6 +25,23 @@ class CallsSettingsModel(
     private val backend: CallsBackend,
     private val profile: String,
     private val debounceMillis: Long = 500,
+    /**
+     * This phone is Direct-armed (`canEnableCalls`' other arm): the host has
+     * no relay pairing for this profile to ring, so a test ring reaches the
+     * phone only as a `/calls/rings` feed row, and only while that feed is
+     * polled. Read at tap time, not held from the page's first composition.
+     */
+    private val directArmed: () -> Boolean = { false },
+    /**
+     * One immediate rings poll for a profile, as the Direct watcher makes
+     * it (`DirectHostPushWatcher.pollRingsOnce`): how many calls it rang.
+     * Before the host's test ring it notes this phone as asking for this
+     * profile's rings, which the host requires lately to record the ring
+     * at all; after, it carries the just-recorded ring to the phone instead
+     * of leaving it to the next sweep. A poll that fails rings nothing and
+     * stops nothing: the host's answer below is still the truth told here.
+     */
+    private val pollRingsNow: suspend (String) -> Int = { 0 },
 ) {
     data class State(
         /** Nil until read from the host. */
@@ -106,8 +123,24 @@ class CallsSettingsModel(
         _state.update { it.copy(testing = true, testMessage = null) }
         scope.launch {
             try {
+                val direct = directArmed()
+                if (direct) pollRingsQuietly()
                 val result: HermesTestCallResult = backend.testCall(profile)
-                _state.update { it.copy(testing = false, testMessage = result.message(thisInstallationId), testRang = result.rang) }
+                // A `computer` (or relay-failed) test ring is recorded only
+                // in the feed, for whoever polls it: fetch it now, while the
+                // user is still looking at this page, or the ring waits for
+                // a later sweep and by then reads as missed.
+                val rangViaFeed = direct &&
+                    (result.outcome == HermesTestCallResult.Outcome.Computer ||
+                        result.outcome == HermesTestCallResult.Outcome.RelayFailed) &&
+                    pollRingsQuietly() > 0
+                _state.update {
+                    it.copy(
+                        testing = false,
+                        testMessage = result.message(thisInstallationId, directArmed = direct, rangViaDirectFeed = rangViaFeed),
+                        testRang = result.rang || rangViaFeed,
+                    )
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (t: Throwable) {
@@ -125,5 +158,14 @@ class CallsSettingsModel(
                 }
             }
         }
+    }
+
+    /** One rings poll for [profile] that rings nothing on failure; cancellation still cancels. */
+    private suspend fun pollRingsQuietly(): Int = try {
+        pollRingsNow(profile)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Throwable) {
+        0
     }
 }

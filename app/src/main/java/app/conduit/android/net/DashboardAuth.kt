@@ -262,9 +262,20 @@ class DashboardAuth(
                     supportsPassword -> DashboardSignInDecision.Password
                     nativeNames.isNotEmpty() -> {
                         val advertised = answer.advertisedFlows
-                        val native = (advertised != null &&
-                            DashboardProviderCheck.advertisesNativeSignIn(advertised)) ||
-                            DashboardProviderCheck.advertisesNativeSignIn(statusAuthFlows())
+                        val native = try {
+                            (advertised != null &&
+                                DashboardProviderCheck.advertisesNativeSignIn(advertised)) ||
+                                DashboardProviderCheck.advertisesNativeSignIn(statusAuthFlows())
+                        } catch (e: AuthError.Server) {
+                            // The status probe behind this check was answered
+                            // by an edge redirect (#151): nothing past it is
+                            // visible, so discovery is interactive-required
+                            // (as a redirected providers answer would be).
+                            if (e.isRedirectStatus()) {
+                                return@withContext DashboardSignInDecision.InteractiveRequired
+                            }
+                            throw e
+                        }
                         if (native) {
                             DashboardSignInDecision.Browser(pinned)
                         } else {
@@ -279,10 +290,24 @@ class DashboardAuth(
         }
     }
 
+    /**
+     * The codes OkHttp's `Response.isRedirect` surfaces: a surviving
+     * cross-origin redirect from a probe (the interceptor follows
+     * same-origin ones), i.e. an auth edge answered instead (#151).
+     */
+    private fun AuthError.Server.isRedirectStatus(): Boolean =
+        status == 301 || status == 302 || status == 303 || status == 307 || status == 308
+
     /** The session-token decision for an empty/unavailable provider list. */
     private suspend fun sessionTokenDecision(): DashboardSignInDecision {
         val offered = try {
             DashboardProviderCheck.advertisesSessionToken(statusAuthProviders())
+        } catch (e: AuthError.Server) {
+            // The status probe was answered by an edge redirect (#151):
+            // nothing past it is visible, not "no sign-in method". This is
+            // also what Connection's expired-cookie re-check lands on.
+            if (e.isRedirectStatus()) return DashboardSignInDecision.InteractiveRequired
+            false
         } catch (e: AuthError) {
             false
         }

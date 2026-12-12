@@ -22,6 +22,8 @@ class CallsSettingsModelTest {
     private class Fake(var host: HermesCallSettings = HermesCallSettings(enabled = true)) : CallsBackend {
         val saves = mutableListOf<HermesCallSettings>()
         val profiles = mutableListOf<String>()
+        /** Backend and rings-poll calls in order, as `test:<profile>` / `poll:<profile>`. */
+        val events = mutableListOf<String>()
         var failStatus = false
         var failSave = false
         var test: HermesTestCallResult? = HermesTestCallResult(HermesTestCallResult.Outcome.Rang, deviceName = "Pixel")
@@ -39,6 +41,7 @@ class CallsSettingsModelTest {
         }
         override suspend fun testCall(profile: String): HermesTestCallResult {
             profiles += profile
+            events += "test:$profile"
             return test ?: throw IOException("down")
         }
     }
@@ -109,6 +112,45 @@ class CallsSettingsModelTest {
         assertTrue(m.state.value.saveFailed)
         m.change { it.copy(perDay = 3) }
         assertFalse(m.state.value.saveFailed)
+    }
+
+    @Test
+    fun `a Direct test call polls this profile's rings before and after the host rings`() = runTest {
+        val fake = Fake().apply {
+            test = HermesTestCallResult(HermesTestCallResult.Outcome.Computer)
+        }
+        val m = CallsSettingsModel(
+            this, fake, "conduit-chan", debounceMillis = 500,
+            directArmed = { true },
+            pollRingsNow = { p -> fake.events += "poll:$p"; 1 },
+        )
+        m.testCall(null)
+        advanceUntilIdle()
+        // Before: notes this phone as asking, so the host records the ring
+        // at all. After: carries the recorded ring to the phone at once.
+        assertEquals(listOf("poll:conduit-chan", "test:conduit-chan", "poll:conduit-chan"), fake.events)
+        assertTrue(m.state.value.testRang)
+        assertEquals("Rang this phone. Answer it to hear that calls work.", m.state.value.testMessage)
+    }
+
+    @Test
+    fun `a computer test call without Direct keeps the computer words and polls nothing`() = runTest {
+        val fake = Fake().apply {
+            test = HermesTestCallResult(HermesTestCallResult.Outcome.Computer)
+        }
+        val m = CallsSettingsModel(
+            this, fake, "conduit-chan", debounceMillis = 500,
+            directArmed = { false },
+            pollRingsNow = { p -> fake.events += "poll:$p"; 1 },
+        )
+        m.testCall(null)
+        advanceUntilIdle()
+        assertEquals(listOf("test:conduit-chan"), fake.events)
+        assertTrue(m.state.value.testRang)
+        assertEquals(
+            "Rang Conduit on your computer. No phone is paired with this profile.",
+            m.state.value.testMessage,
+        )
     }
 
     @Test

@@ -268,6 +268,172 @@ class SignInViewModelTest {
         assertEquals(0, conn.signInCalls)
     }
 
+    // --- redirected /api/status probe (#151) ---
+    // A dashboard behind Cloudflare Access answers the unauthenticated
+    // status probe with a 302 to the Access team domain; DashboardAuth
+    // surfaces that surviving cross-origin redirect as Server(302). The
+    // sign-in flow must not show that error: it falls through to discovery,
+    // the one classifier, which names the edge (or a reachable password
+    // dashboard) from the providers answer.
+
+    @Test
+    fun `redirected status probe routes to the edge browser when discovery needs interactive sign in`() = runTest {
+        val conn = FakeConnection()
+        val auth = FakeAuthSource(
+            authRequired = true,
+            statusThrows = AuthError.Server(302),
+            decision = DashboardSignInDecision.InteractiveRequired,
+        )
+        val vm = SignInViewModel(conn, auth)
+        vm.onUrlChange("https://dash.example"); vm.checkUrl(); advanceUntilIdle()
+
+        assertEquals(SignInStep.Browser, vm.state.value.step)
+        assertTrue(vm.state.value.browserEdge)
+        assertFalse(vm.state.value.busy)
+        assertNull(vm.state.value.error)
+        assertEquals(1, auth.statusCalls)
+        assertEquals(1, auth.discoveryCalls)
+        assertEquals(0, conn.signInCalls)
+    }
+
+    @Test
+    fun `connect link redirected status probe routes to the edge browser step`() = runTest {
+        val conn = FakeConnection()
+        val auth = FakeAuthSource(
+            authRequired = true,
+            statusThrows = AuthError.Server(302),
+            decision = DashboardSignInDecision.InteractiveRequired,
+        )
+        val vm = SignInViewModel(conn, auth)
+        vm.applyConnectLink(
+            ConnectLink(url = "https://dash.example", username = null, password = null, token = null),
+        )
+        vm.connectConfirmed(); advanceUntilIdle()
+
+        assertEquals(SignInStep.Browser, vm.state.value.step)
+        assertTrue(vm.state.value.browserEdge)
+        assertNull(vm.state.value.error)
+        assertEquals(1, auth.discoveryCalls)
+        assertEquals(0, conn.signInCalls)
+    }
+
+    @Test
+    fun `redirected status probe keeps the password step when discovery finds a password dashboard`() = runTest {
+        val conn = FakeConnection()
+        val auth = FakeAuthSource(
+            authRequired = true,
+            statusThrows = AuthError.Server(302),
+            decision = DashboardSignInDecision.Password,
+        )
+        val vm = SignInViewModel(conn, auth)
+        vm.onUrlChange("https://dash.example"); vm.checkUrl(); advanceUntilIdle()
+
+        assertEquals(SignInStep.Password, vm.state.value.step)
+        assertFalse(vm.state.value.browserEdge)
+        assertFalse(vm.state.value.browserOffer)
+        assertNull(vm.state.value.error)
+        assertEquals(1, auth.discoveryCalls)
+        assertEquals(0, conn.signInCalls)
+    }
+
+    @Test
+    fun `redirected status probe with a service token still sends it to discovery and offers the edge browser`() = runTest {
+        val conn = FakeConnection()
+        val auth = FakeAuthSource(
+            authRequired = true,
+            statusThrows = AuthError.Server(302),
+            decision = DashboardSignInDecision.InteractiveRequired,
+        )
+        val vm = SignInViewModel(conn, auth)
+        vm.onUrlChange("https://dash.example")
+        vm.onCfClientIdChange("cf-id"); vm.onCfClientSecretChange("cf-secret")
+        vm.checkUrl(); advanceUntilIdle()
+
+        // The refused/absent-token fallback is the designed path (#124): the
+        // token was applied before the probe, rides the fallback discovery,
+        // and is still in force (cookie cleared only) at the edge step.
+        assertEquals(SignInStep.Browser, vm.state.value.step)
+        assertTrue(vm.state.value.browserEdge)
+        assertNull(vm.state.value.error)
+        assertEquals(
+            CloudflareAccessToken.of("https://dash.example", "cf-id", "cf-secret"),
+            auth.discoveryAccessToken,
+        )
+        assertEquals(
+            CloudflareAccessToken.of("https://dash.example", "cf-id", "cf-secret"),
+            CloudflareAccessHolder.current,
+        )
+        assertEquals(0, conn.signInCalls)
+    }
+
+    @Test
+    fun `a service token that passes the status probe never reaches the edge browser`() = runTest {
+        val conn = FakeConnection()
+        val auth = FakeAuthSource(authRequired = true, password = true)
+        val vm = SignInViewModel(conn, auth)
+        vm.onUrlChange("https://dash.example")
+        vm.onCfClientIdChange("cf-id"); vm.onCfClientSecretChange("cf-secret")
+        vm.checkUrl(); advanceUntilIdle()
+
+        assertEquals(SignInStep.Password, vm.state.value.step)
+        assertFalse(vm.state.value.browserEdge)
+        assertNull(vm.state.value.error)
+        assertEquals(1, auth.statusCalls)
+        assertEquals(1, auth.discoveryCalls)
+        assertEquals(
+            CloudflareAccessToken.of("https://dash.example", "cf-id", "cf-secret"),
+            CloudflareAccessHolder.current,
+        )
+    }
+
+    @Test
+    fun `non-redirect status errors are unchanged and never reach discovery`() = runTest {
+        for (code in listOf(500, 304)) {
+            val conn = FakeConnection()
+            val auth = FakeAuthSource(
+                authRequired = true,
+                statusThrows = AuthError.Server(code),
+                decision = DashboardSignInDecision.InteractiveRequired,
+            )
+            val vm = SignInViewModel(conn, auth)
+            vm.onUrlChange("https://dash.example"); vm.checkUrl(); advanceUntilIdle()
+
+            assertEquals(SignInStep.Url, vm.state.value.step)
+            assertFalse(vm.state.value.browserEdge)
+            assertEquals("The dashboard returned an error (HTTP $code).", vm.state.value.error)
+            assertEquals(0, auth.discoveryCalls)
+            assertEquals(0, conn.signInCalls)
+        }
+    }
+
+    @Test
+    fun `edge harvest refused at the status probe again clears the cookie and says so`() = runTest {
+        val conn = FakeConnection()
+        val auth = FakeAuthSource(
+            authRequired = true,
+            statusThrows = AuthError.Server(302),
+        ).apply {
+            decisionQueue += listOf(
+                DashboardSignInDecision.InteractiveRequired,
+                DashboardSignInDecision.InteractiveRequired,
+            )
+        }
+        val vm = SignInViewModel(conn, auth)
+        vm.onUrlChange("https://dash.example"); vm.checkUrl(); advanceUntilIdle()
+        assertTrue(vm.state.value.browserEdge)
+
+        vm.signInWithEdgeBrowser(); runCurrent()
+        vm.onEdgeBrowserFinished("CF_Authorization=edge-jwt")
+        advanceUntilIdle()
+
+        assertEquals(SignInStep.Browser, vm.state.value.step)
+        assertTrue(vm.state.value.browserEdge)
+        assertEquals("", vm.state.value.cfCookieHeader)
+        assertEquals("Cloudflare sign-in did not complete. Try again.", vm.state.value.error)
+        assertEquals(2, auth.discoveryCalls)
+        assertEquals(0, conn.signInCalls)
+    }
+
     @Test
     fun `edge sign-in opens the sheet for the dashboard url`() = runTest {
         val conn = FakeConnection()
@@ -833,6 +999,95 @@ class SignInViewModelTest {
         }
     }
 
+    // --- leaving a new-dashboard attempt for the live session (issue #149) ---
+
+    @Test
+    fun `back on the url step returns to the existing session when one is below`() {
+        assertEquals(
+            SignInBackAction.ReturnToExistingSession,
+            signInBackAction(SignInStep.Url, canReturnToExistingSession = true),
+        )
+    }
+
+    @Test
+    fun `back on the url step exits the app at the root, as a fresh install should`() {
+        assertEquals(
+            SignInBackAction.ExitApp,
+            signInBackAction(SignInStep.Url, canReturnToExistingSession = false),
+        )
+    }
+
+    @Test
+    fun `back on a later step goes to url entry with or without a session below`() {
+        for (step in listOf(SignInStep.Password, SignInStep.Token, SignInStep.Browser)) {
+            assertEquals(SignInBackAction.BackToUrl, signInBackAction(step, true))
+            assertEquals(SignInBackAction.BackToUrl, signInBackAction(step, false))
+        }
+    }
+
+    @Test
+    fun `a new-dashboard attempt starts empty and leaves the saved sign-in untouched`() {
+        val saved = Credentials("https://dash.example", AuthMode.Password("owner", "secret"))
+        val store = InMemoryCredentialStore().apply { save(saved) }
+        val vm = SignInViewModel(
+            FakeConnection(), FakeAuthSource(), store,
+            startEmptyForNewDashboard = true,
+        )
+
+        assertEquals("", vm.state.value.url)
+        assertEquals("", vm.state.value.username)
+        assertEquals("", vm.state.value.password)
+        assertFalse(vm.state.value.hasRememberedDashboard)
+        // Nothing was signed out or forgotten to open the attempt.
+        assertEquals(saved, store.load())
+        assertEquals("https://dash.example", store.rememberedDashboard()?.baseUrl)
+    }
+
+    @Test
+    fun `abandoning a new-dashboard attempt relaunches onto the saved dashboard`() {
+        val saved = Credentials("https://dash.example", AuthMode.Password("owner", "secret"))
+        val store = InMemoryCredentialStore().apply { save(saved) }
+        val attempt = SignInViewModel(
+            FakeConnection(), FakeAuthSource(), store,
+            startEmptyForNewDashboard = true,
+        )
+        attempt.onUrlChange("https://other.example")
+        attempt.onUsernameChange("someone-else")
+
+        // Force-stop and relaunch: the store still holds the first dashboard,
+        // so the app resumes it and a root sign-in prefills it again.
+        assertEquals(saved, store.load())
+        val relaunched = SignInViewModel(FakeConnection(), FakeAuthSource(), store)
+        assertEquals("https://dash.example", relaunched.state.value.url)
+        assertEquals("owner", relaunched.state.value.username)
+        assertEquals("secret", relaunched.state.value.password)
+        assertTrue(relaunched.state.value.hasRememberedDashboard)
+    }
+
+    @Test
+    fun `a fresh install has no saved dashboard to return to`() {
+        val vm = SignInViewModel(FakeConnection(), FakeAuthSource(), InMemoryCredentialStore())
+        assertFalse(vm.state.value.hasRememberedDashboard)
+        assertEquals("", vm.state.value.url)
+        assertEquals(
+            SignInBackAction.ExitApp,
+            signInBackAction(vm.state.value.step, canReturnToExistingSession = false),
+        )
+    }
+
+    @Test
+    fun `back to url from the password step keeps the typed address`() = runTest {
+        val vm = SignInViewModel(FakeConnection(), FakeAuthSource(authRequired = true, password = true))
+        vm.onUrlChange("https://dash.example"); vm.checkUrl(); advanceUntilIdle()
+        assertEquals(SignInStep.Password, vm.state.value.step)
+
+        vm.backToUrl()
+
+        assertEquals(SignInStep.Url, vm.state.value.step)
+        assertEquals("https://dash.example", vm.state.value.url)
+        assertNull(vm.state.value.error)
+    }
+
     // --- helpers ---
 
     private fun newVm() = SignInViewModel(FakeConnection(), FakeAuthSource())
@@ -900,6 +1155,8 @@ class SignInViewModelTest {
         val exchangeThrows: Throwable? = null,
     ) : DashboardAuthSource {
         var statusCalls = 0
+        var discoveryCalls = 0
+        var discoveryAccessToken: CloudflareAccessToken? = null
         var needsPasswordCalls = 0
         var exchangeCalls = 0
         var lastExchangeCode: String? = null
@@ -915,8 +1172,10 @@ class SignInViewModelTest {
             needsPasswordCalls++
             return password
         }
-        override suspend fun discovery(baseUrl: String): DashboardSignInDecision =
-            if (decisionQueue.isNotEmpty()) {
+        override suspend fun discovery(baseUrl: String): DashboardSignInDecision {
+            discoveryCalls++
+            discoveryAccessToken = CloudflareAccessHolder.current
+            return if (decisionQueue.isNotEmpty()) {
                 decisionQueue.removeAt(0)
             } else {
                 decision ?: if (password) {
@@ -925,6 +1184,7 @@ class SignInViewModelTest {
                     DashboardSignInDecision.SessionTokenOnly
                 }
             }
+        }
         override suspend fun exchangeCode(baseUrl: String, code: String, verifier: String): AuthMode.Bearer {
             exchangeCalls++
             lastExchangeCode = code

@@ -369,9 +369,110 @@ class NotificationActionsTest {
                 type = "approval.needed",
                 durableSessionId = "durable-456",
                 hasDecision = true,
+                decision = decision(),
+                command = commandText,
+                description = "Deploy to production?",
             ),
             tap,
         )
+    }
+
+    // --- workstream taps (#145) ---
+
+    @Test
+    fun `a workstream routing tap keeps its work ref and derives alternates only from session_ids`() {
+        val routing = buildJsonObject {
+            put("type", "approval.needed")
+            put("profile", "mira")
+            put("session_id", "hook-1")
+            put("session_ids", kotlinx.serialization.json.buildJsonArray {
+                add(JsonPrimitive("hook-1"))
+                add(JsonPrimitive("local-turn-1"))
+                add(JsonPrimitive("local-turn-1"))
+            })
+            put("stored_session_id", "stored-not-listed")
+            put("work", "W3")
+        }
+        val tap = NotificationActions.routingTap(routing)
+        assertNotNull(tap)
+        // The stored id opens the chat; the durable id is never an alternate
+        // candidate unless `session_ids` itself listed it (#145 as merged).
+        assertEquals("stored-not-listed", tap!!.sessionId)
+        assertEquals(listOf("hook-1", "local-turn-1"), tap.alternateSessionIds)
+        assertEquals("W3", tap.workRef)
+    }
+
+    @Test
+    fun `a plaintext workstream approval tap keeps its work ref, session ids, decision and command`() {
+        val payload = buildJsonObject {
+            put(
+                "conduit",
+                buildJsonObject {
+                    put("type", "approval.needed")
+                    put("dashboard_id", dashboardId)
+                    put("profile", "mira")
+                    put("stored_session_id", "local-turn-1")
+                    put("session_id", "hook-1")
+                    put("session_ids", kotlinx.serialization.json.buildJsonArray {
+                        add(JsonPrimitive("hook-1"))
+                        add(JsonPrimitive("local-turn-1"))
+                    })
+                    put("work", "W3")
+                    put("decision", decision(sessionKey = "hook-1"))
+                },
+            )
+        }
+        val tap = NotificationActions.pushTap(
+            payload = payload, records = emptyList(),
+            knownGatewayIds = emptySet(), keysProvisioned = false, now = now,
+        )
+        assertNotNull(tap)
+        assertEquals("local-turn-1", tap!!.sessionId)
+        assertEquals(listOf("hook-1"), tap.alternateSessionIds)
+        assertEquals("W3", tap.workRef)
+        assertTrue(tap.hasDecision)
+        assertEquals(commandText, tap.command)
+        assertEquals("Deploy to production?", tap.description)
+    }
+
+    @Test
+    fun `an inline waiting approval is built from the decision and answers by the waiting route`() {
+        val tap = PushTap(
+            sessionId = "local-turn-1",
+            profile = "mira",
+            type = "approval.needed",
+            decision = decision(sessionKey = "hook-1"),
+            workRef = "W3",
+        )
+        val approval = NotificationActions.waitingApproval(tap, fallbackSessionId = "local-turn-1")
+        assertNotNull(approval)
+        assertEquals("hook-1", approval!!.sessionId)
+        assertEquals("req-1", approval.requestId)
+        assertEquals(commandText, approval.command)
+        assertEquals("Deploy to production?", approval.description)
+        assertEquals(NotificationActions.commandSHA(commandText), approval.commandSha)
+        assertTrue(approval.answerViaWaitingPost)
+    }
+
+    @Test
+    fun `an inline waiting approval from a plain command names its sha, and no decision or command offers none`() {
+        val tap = PushTap(
+            sessionId = "local-turn-1",
+            profile = "mira",
+            type = "approval.needed",
+            command = "deploy --prod",
+            description = "Run it?",
+        )
+        val approval = NotificationActions.waitingApproval(tap, fallbackSessionId = "local-turn-1")
+        assertNotNull(approval)
+        assertEquals("local-turn-1", approval!!.sessionId)
+        assertEquals("deploy --prod", approval.command)
+        assertEquals("Run it?", approval.description)
+        assertEquals(NotificationActions.commandSHA("deploy --prod"), approval.commandSha)
+        assertTrue(approval.answerViaWaitingPost)
+
+        val bare = tap.copy(command = null, description = null)
+        assertNull(NotificationActions.waitingApproval(bare, fallbackSessionId = "local-turn-1"))
     }
 
     private fun status(value: String): JsonObject = buildJsonObject { put("status", value) }

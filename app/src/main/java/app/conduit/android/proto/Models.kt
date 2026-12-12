@@ -22,6 +22,13 @@ data class SessionSummary(
      * listing didn't carry it.
      */
     val unread: Boolean? = null,
+    /**
+     * The host's newest-message preview (`last_message_preview`), when it
+     * sends one: unlike [preview] (the first prompt), it follows the chat.
+     * Nil on today's hosts; the list then falls back to the newest message
+     * in the phone's saved copy (issue #150).
+     */
+    val lastMessagePreview: String? = null,
 )
 
 /** The identity a session PATCH/DELETE carries (`GET …/mutation-snapshot`). */
@@ -166,6 +173,20 @@ data class Approval(
     val status: ApprovalStatus = ApprovalStatus.Pending,
     /** Why a withdrawn card can no longer be answered (`request.cancel`). */
     val notice: String? = null,
+    /**
+     * The sha256 of [command], when this card was fed from a notification's
+     * decision rather than a live chat: the host's `POST /waiting/approval`
+     * names the command it showed by it, as a notification's Approve does.
+     */
+    val commandSha: String? = null,
+    /**
+     * This card answers through the host plugin's `POST /waiting/approval`
+     * (its [sessionId] is the decision's `session_key`), not the chat's
+     * `approval.respond`: its chat could not be resumed (a bot workstream's
+     * approval-hook id names no stored session), so the card was drawn from
+     * the push/`/waiting` row instead (issue #145).
+     */
+    val answerViaWaitingPost: Boolean = false,
 ) {
     /**
      * Whether this card still asks what [other] asked — the same request, the

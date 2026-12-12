@@ -50,6 +50,13 @@ data class SessionsUiState(
     /** A listing read is in flight: the list says "Updating…" over its rows (iOS `isReadingStaleChatList`). */
     val reading: Boolean = false,
     val error: String? = null,
+    /**
+     * Chat id -> newest shown message in its saved transcript on this
+     * phone, for the row's second line (issue #150); absent when the chat
+     * was never opened here. Worked out at publish time from
+     * [ChatCache]'s in-memory snippets, so drawing a row is a map lookup.
+     */
+    val chatPreviews: Map<String, String> = emptyMap(),
 )
 
 /**
@@ -134,6 +141,14 @@ class SessionsViewModel(
                     profileSnapshots.remove(_state.value.currentProfile)
                     reload()
                 }
+        }
+        // A chat saved in the background (its screen left, a turn settled)
+        // moves its row's second line at once (issue #150): re-derive the
+        // snippets from the cache's memory, no listing read involved.
+        cache?.let { chatCache ->
+            viewModelScope.launch {
+                chatCache.snippetRevision.collect { publish() }
+            }
         }
         viewModelScope.launch {
             connection.reconnected.collect {
@@ -306,8 +321,26 @@ class SessionsViewModel(
                 pinnedAll = SessionManagement.pinned(visible + visibleCron, order),
                 recent = SessionManagement.recent(filtered, order),
                 doneIds = done,
+                chatPreviews = chatPreviewsFor(visible + visibleCron),
             )
         }
+    }
+
+    /**
+     * The newest saved message per listed chat (issue #150), from
+     * [ChatCache]'s in-memory snippets: the first publish for a chat
+     * reads its saved copy once, later ones are map lookups.
+     */
+    private fun chatPreviewsFor(listed: List<SessionSummary>): Map<String, String> {
+        val chatCache = cache ?: return emptyMap()
+        val dashboard = dashboardKey()
+        val profile = _state.value.currentProfile
+        if (dashboard.isBlank() || profile.isBlank()) return emptyMap()
+        val snippets = LinkedHashMap<String, String>()
+        for (row in listed) {
+            chatCache.latestSnippet(dashboard, profile, row.id)?.let { snippets[row.id] = it }
+        }
+        return snippets
     }
 
     /** The current rows with one changed, then the sections worked out again. */
@@ -629,13 +662,17 @@ class SessionsViewModel(
         return true
     }
 
-    /** Add Dashboard: the sign-in screen opens empty and the open dashboard stays saved. */
-    fun addDashboard() {
-        resetLocalSessionState()
-        registry?.setActive(null)
-        connection.signOut()
-        credentialStore.remember(null)
-    }
+    /**
+     * Add Dashboard (#149): deliberately touches nothing. The open dashboard
+     * stays signed in, active and saved while the sign-in screen sits on top
+     * of this one, so cancelling out of a new-dashboard attempt — Back, the
+     * top-bar arrow, or a force-stop and relaunch — returns to it untouched.
+     * Only a completed sign-in to the new dashboard replaces it (its save
+     * makes the new entry active); a failed one leaves it in force, as
+     * Connection.signIn already restores the saved dashboard's Access token
+     * on failure.
+     */
+    fun addDashboard() = Unit
 
     fun renameDashboard(id: String, name: String) {
         registry?.rename(id, name)
