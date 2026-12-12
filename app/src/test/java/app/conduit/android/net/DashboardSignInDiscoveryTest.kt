@@ -145,6 +145,62 @@ class DashboardSignInDiscoveryTest {
     }
 
     @Test
+    fun `discovery answered by an access team redirect needs interactive sign in`() = runTest {
+        // The reporter shape (#151): Access redirects unauthenticated API
+        // probes to its team domain with a Cloudflare-Access challenge.
+        server.enqueue(
+            MockResponse().setResponseCode(302)
+                .setHeader(
+                    "Location",
+                    "https://your-team.cloudflareaccess.com/cdn-cgi/access/login/app-uuid?redirect_url=%2Fapi%2Fauth%2Fproviders",
+                )
+                .setHeader("WWW-Authenticate", "Cloudflare-Access"),
+        )
+        assertEquals(DashboardSignInDecision.InteractiveRequired, auth().discovery())
+        assertEquals(1, server.requestCount)
+    }
+
+    @Test
+    fun `discovery status probe redirect after unavailable providers needs interactive sign in`() = runTest {
+        // #151 secondary probe: providers answer 503 (token-only shape) but
+        // the /api/status probe behind the session-token check is answered
+        // by the edge. Discovery must land on interactive-required — this is
+        // the answer Connection's expired-cookie re-check acts on — not on
+        // NoSignInMethod or a Server(302).
+        server.enqueue(MockResponse().setResponseCode(503).setBody("""{"detail":"no auth providers registered"}"""))
+        server.enqueue(
+            MockResponse().setResponseCode(302)
+                .setHeader(
+                    "Location",
+                    "https://your-team.cloudflareaccess.com/cdn-cgi/access/login/app-uuid?redirect_url=%2Fapi%2Fstatus",
+                )
+                .setHeader("WWW-Authenticate", "Cloudflare-Access"),
+        )
+        assertEquals(DashboardSignInDecision.InteractiveRequired, auth().discovery())
+        assertEquals(2, server.requestCount)
+        assertEquals("/api/auth/providers", server.takeRequest().path)
+        assertEquals("/api/status", server.takeRequest().path)
+    }
+
+    @Test
+    fun `discovery status probe redirect after oidc providers needs interactive sign in`() = runTest {
+        // #151 secondary probe: providers answer reachable OIDC-only, but
+        // the /api/status auth_flows probe behind the native check is
+        // answered by the edge redirect.
+        server.enqueue(json(oidcOnly))
+        server.enqueue(
+            MockResponse().setResponseCode(302)
+                .setHeader(
+                    "Location",
+                    "https://your-team.cloudflareaccess.com/cdn-cgi/access/login/app-uuid?redirect_url=%2Fapi%2Fstatus",
+                )
+                .setHeader("WWW-Authenticate", "Cloudflare-Access"),
+        )
+        assertEquals(DashboardSignInDecision.InteractiveRequired, auth().discovery())
+        assertEquals(2, server.requestCount)
+    }
+
+    @Test
     fun `exchange sends code and verifier and parses the token set`() = runTest {
         server.enqueue(
             json(

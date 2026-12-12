@@ -257,11 +257,10 @@ class SignInViewModel(
         viewModelScope.launch {
             try {
                 applyCloudflareAccess(baseUrl, s.cfClientId, s.cfClientSecret)
-                val status = authSource.status(baseUrl)
-                val authRequired = (status["auth_required"] as? JsonPrimitive)?.booleanOrNull == true
-                if (!authRequired) {
+                val probe = statusProbe(baseUrl)
+                if (!probe.authRequired) {
                     connect(baseUrl, mode = null, s.cfClientId, s.cfClientSecret)
-                } else if (s.token.isNotBlank()) {
+                } else if (!probe.redirected && s.token.isNotBlank()) {
                     connect(baseUrl, AuthMode.Token(s.token), s.cfClientId, s.cfClientSecret)
                 } else {
                     val harvested = edgeJustHarvested
@@ -350,9 +349,8 @@ class SignInViewModel(
                 // The probe of a dashboard behind Cloudflare Access needs the
                 // token too; a wrong one is corrected on the next attempt.
                 applyCloudflareAccess(baseUrl, s.cfClientId, s.cfClientSecret)
-                val status = authSource.status(baseUrl)
-                val authRequired = (status["auth_required"] as? JsonPrimitive)?.booleanOrNull == true
-                if (!authRequired) {
+                val probe = statusProbe(baseUrl)
+                if (!probe.authRequired) {
                     // loopback token scraped fresh on connect; mode = null
                     connect(baseUrl, mode = null, s.cfClientId, s.cfClientSecret)
                 } else {
@@ -407,6 +405,39 @@ class SignInViewModel(
             }
         }
     }
+
+    /**
+     * The `/api/status` probe's auth answer. A redirect answer is not an
+     * error yet (#151): report auth-required so the caller falls through to
+     * discovery, the one place that classifies it (cross-origin redirect to
+     * an auth proxy -> interactive sign-in; reachable providers ->
+     * password/token/browser). Same-origin redirects never reach here as
+     * [AuthError.Server]: DashboardAuth's interceptor follows them, so a
+     * same-host login answer keeps its old handling instead of being routed
+     * to the edge sheet. Every other error propagates unchanged. Callers
+     * apply any Cloudflare Access token first, so the fallback discovery
+     * sends it too.
+     */
+    private suspend fun statusProbe(baseUrl: String): StatusProbe =
+        try {
+            val status = authSource.status(baseUrl)
+            StatusProbe(
+                authRequired = (status["auth_required"] as? JsonPrimitive)?.booleanOrNull == true,
+                redirected = false,
+            )
+        } catch (e: AuthError.Server) {
+            if (e.status.isRedirectStatus) {
+                StatusProbe(authRequired = true, redirected = true)
+            } else {
+                throw e
+            }
+        }
+
+    private data class StatusProbe(val authRequired: Boolean, val redirected: Boolean)
+
+    /** The codes OkHttp's `Response.isRedirect` surfaces; the set discovery classifies. */
+    private val Int.isRedirectStatus: Boolean
+        get() = this == 301 || this == 302 || this == 303 || this == 307 || this == 308
 
     /** Password mode → [AuthMode.Password]. Over public http, withheld for confirmation first (issue #104). */
     fun signInWithPassword() {

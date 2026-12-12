@@ -61,6 +61,52 @@ class DashboardAuthTest {
     }
 
     @Test
+    fun `status surfaces a cross-origin access redirect as Server 302`() = runTest {
+        // The shape behind issue #151: an unauthenticated probe behind
+        // Cloudflare Access is redirected to the Access team domain. The
+        // same-origin interceptor must not follow it off-origin; the sign-in
+        // flow keys its discovery fallback off this Server(302) (#151).
+        server.enqueue(
+            MockResponse().setResponseCode(302)
+                .setHeader(
+                    "Location",
+                    "https://your-team.cloudflareaccess.com/cdn-cgi/access/login/app-uuid?redirect_url=%2Fapi%2Fstatus",
+                )
+                .setHeader("WWW-Authenticate", "Cloudflare-Access"),
+        )
+
+        try {
+            auth().status()
+            fail("expected AuthError.Server")
+        } catch (e: AuthError.Server) {
+            assertEquals(302, e.status)
+        }
+        assertEquals(1, server.requestCount)
+    }
+
+    @Test
+    fun `status follows a same-origin login redirect instead of treating it as interactive`() = runTest {
+        // A same-host redirect never surfaces as Server(3xx) from status():
+        // the interceptor follows it, so the HTML login answer keeps its old
+        // NotHermes handling and is never routed to the edge sheet (#151).
+        server.enqueue(
+            MockResponse().setResponseCode(302)
+                .setHeader("Location", "/login"),
+        )
+        server.enqueue(MockResponse().setBody("<html><body>login</body></html>"))
+
+        try {
+            auth().status()
+            fail("expected AuthError.NotHermes")
+        } catch (e: AuthError.NotHermes) {
+            // expected
+        }
+        assertEquals(2, server.requestCount)
+        assertEquals("/api/status", server.takeRequest().path)
+        assertEquals("/login", server.takeRequest().path)
+    }
+
+    @Test
     fun `loopbackToken extracts token from html`() = runTest {
         server.enqueue(
             MockResponse().setBody(
