@@ -12,59 +12,124 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 
 /**
- * Approve or Reject on an approval's notification (iOS issue 3548), answered
- * in the background through the host's plugin (`POST /waiting/approval`) on
- * the dashboard the push came from, and the notification Conduit posts when
- * the answer didn't go ([NotificationActions.notSent]).
+ * Handles background notification actions for both Relay and Direct alerts:
+ * - Approve / Reject on tool & room approvals (`POST /waiting/approval` or `POST /rooms/approvals/answer`)
+ * - "Quiet for today" on Pulse notifications (`PUT /pulse`)
  *
- * The button carries the push's original payload, so nothing here trusts the
- * notification's drawn text: the envelope is checked again, Approve only works
- * on a sealed push whose shown command it can name, and each sealed push
- * answers once.
+ * Enforces dashboard binding (failing closed across dashboard switches / sign-out),
+ * lockscreen + biometric AppLock checks (failing closed when keyguard is unavailable),
+ * and one-shot replay deduplication.
  */
 class ApprovalActionReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
         val app = context.applicationContext as? ConduitApp ?: return
-        val approve = intent.getBooleanExtra(EXTRA_APPROVE, false)
-        // The notification goes at once, as iOS withdraws the answered one.
+        // Dismiss immediately, as iOS withdraws the acted-on notification.
         if (intent.hasExtra(PushNotifier.EXTRA_NOTIFICATION_ID)) {
-            NotificationManagerCompat.from(context)
-                .cancel(intent.getIntExtra(PushNotifier.EXTRA_NOTIFICATION_ID, 0))
+            val id = intent.getIntExtra(PushNotifier.EXTRA_NOTIFICATION_ID, 0)
+            NotificationManagerCompat.from(context).cancel(id)
+            app.pushNotifier.tracker.remove(id)
         }
-        val payload = intent.getStringExtra(PushNotifier.EXTRA_PAYLOAD)?.let(::parsePayload)
         val pending = goAsync()
         app.appScope.launch {
             try {
-                answer(app, payload, approve)
+                when {
+                    intent.getBooleanExtra(EXTRA_PULSE_QUIET, false) -> handlePulseQuiet(app, intent)
+                    intent.getBooleanExtra(EXTRA_DIRECT_APPROVAL, false) -> handleDirectApproval(app, intent)
+                    else -> handleRelayApproval(app, intent)
+                }
             } catch (t: Throwable) {
-                // Whatever went wrong, the person hears the answer didn't go
-                // in the notification below, and the result is always handed back.
-                Log.w("ConduitPush", "couldn't answer an approval from its notification", t)
+                Log.w("ConduitPush", "couldn't handle notification action", t)
             } finally {
                 pending.finish()
             }
         }
     }
 
-    private suspend fun answer(app: ConduitApp, payload: JsonObject?, approve: Boolean) {
+    private suspend fun handlePulseQuiet(app: ConduitApp, intent: Intent) {
+        val dashboardId = intent.trimmedExtra(EXTRA_DASHBOARD_ID)
+        if (!matchesActiveDashboard(app, dashboardId) || app.appLock.locked.value) return
+        val response = postDashboardPlugin(
+            app = app,
+            method = "PUT",
+            path = NotificationActions.pulsePath,
+            profile = DirectHostPushWatcher.DEFAULT_PROFILE,
+            body = buildJsonObject { put("quiet_until", "today") },
+        )
+        if (response == null) {
+            app.pushNotifier.postPulseQuietRetry()
+        }
+    }
+
+    private suspend fun handleDirectApproval(app: ConduitApp, intent: Intent) {
+        val approve = intent.getBooleanExtra(EXTRA_APPROVE, false)
+        val sessionId = intent.trimmedExtra(EXTRA_DIRECT_SESSION_ID)
+        val profile = intent.trimmedExtra(EXTRA_DIRECT_PROFILE)
+        val commandSha = intent.trimmedExtra(EXTRA_DIRECT_COMMAND_SHA)
+        val roomRunId = intent.trimmedExtra(EXTRA_ROOM_RUN_ID)
+        val roomRequestId = intent.trimmedExtra(EXTRA_ROOM_REQUEST_ID)
+        val dashboardId = intent.trimmedExtra(EXTRA_DASHBOARD_ID)
+        val alertId = intent.trimmedExtra(EXTRA_DIRECT_ALERT_ID)
+        val tap = sessionId?.let { PushTap(sessionId = it, profile = profile, type = "approval.needed") }
+
+        runApprovalAction(app, approve, tap, sessionId ?: roomRunId) {
+            val isRoomApproval = roomRunId != null && roomRequestId != null
+            when {
+                dashboardId == null || !matchesActiveDashboard(app, dashboardId) -> ApprovalAnswerOutcome.Unavailable
+                approve && isDeviceOrAppLocked(app) -> ApprovalAnswerOutcome.Unavailable
+                alertId == null -> ApprovalAnswerOutcome.Unavailable
+                !isRoomApproval && (sessionId == null || (approve && commandSha == null)) -> ApprovalAnswerOutcome.Unavailable
+                !app.pushSeen.insert(directReplayKey(dashboardId, alertId), "direct_answered") -> ApprovalAnswerOutcome.Unavailable
+                isRoomApproval -> {
+                    val response = postDashboardPlugin(
+                        app = app,
+                        method = "POST",
+                        path = NotificationActions.roomApprovalAnswerPath,
+                        profile = DirectHostPushWatcher.DEFAULT_PROFILE,
+                        body = buildJsonObject {
+                            put("run_id", roomRunId)
+                            put("request_id", roomRequestId)
+                            put("choice", if (approve) "once" else "deny")
+                        },
+                    )
+                    when {
+                        response == null -> ApprovalAnswerOutcome.Failed
+                        response["ok"] == JsonPrimitive(true) -> ApprovalAnswerOutcome.Answered
+                        else -> ApprovalAnswerOutcome.from(response)
+                    }
+                }
+                else -> answerOnDashboard(
+                    app = app,
+                    target = ApprovalAnswerTarget(
+                        dashboardId = dashboardId,
+                        gatewayId = null,
+                        profile = profile,
+                        sessionId = sessionId!!,
+                        commandSha = commandSha,
+                    ),
+                    approve = approve,
+                )
+            }
+        }
+    }
+
+    private suspend fun handleRelayApproval(app: ConduitApp, intent: Intent) {
+        val approve = intent.getBooleanExtra(EXTRA_APPROVE, false)
+        val payload = intent.getStringExtra(PushNotifier.EXTRA_PAYLOAD)?.let(::parsePayload)
         val records = app.pushStore.keyRecords()
         val knownGatewayIds = app.pushStore.knownGatewayIds
         val keysProvisioned = app.pushStore.keysProvisioned
-        // The push's chat, for the not-sent notification's tap: a push that
-        // doesn't verify routes nowhere, as its own tap wouldn't.
         val tap = payload?.let {
             NotificationActions.pushTap(it, records, knownGatewayIds, keysProvisioned)
         }
-
-        var target: ApprovalAnswerTarget? = null
-        val outcome = try {
-            // A lock screen that refused Approve can't answer it (iOS
-            // `.authenticationRequired`): the words wait for the chat instead.
-            val keyguard = app.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
-            val built = if (approve && keyguard?.isDeviceLocked == true) {
+        var targetSessionId: String? = null
+        runApprovalAction(app, approve, tap, fallbackSessionId = null, resolvedSessionId = { targetSessionId }) {
+            val built = if (approve && isDeviceOrAppLocked(app)) {
                 null
             } else {
                 payload?.let {
@@ -78,66 +143,116 @@ class ApprovalActionReceiver : BroadcastReceiver() {
                     )
                 }
             }
-            target = built
+            targetSessionId = built?.sessionId
             when {
                 built == null -> ApprovalAnswerOutcome.Unavailable
-                // The push must be from the dashboard signed in on this phone,
-                // as iOS answers only through that dashboard's kept connection.
                 built.dashboardId != null && built.dashboardId != app.pushService.signedInDashboardId() ->
                     ApprovalAnswerOutcome.Unavailable
                 else -> answerOnDashboard(app, built, approve)
             }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (t: Throwable) {
-            // Nothing the person pressed may vanish: it reads as an answer
-            // that didn't go, and its notification opens the chat to retry.
-            Log.w("ConduitPush", "couldn't answer an approval from its notification", t)
-            ApprovalAnswerOutcome.Failed
-        }
-
-        // One notification per chat: a second failure there replaces the first.
-        NotificationActions.notSent(outcome, approve)?.let { copy ->
-            app.pushNotifier.postApprovalNotSent(copy, tap, target?.sessionId)
         }
     }
 
-    /**
-     * `POST /waiting/approval` on the signed-in dashboard, the host spending
-     * the wait for Hermes to take the answer. A timeout or a refused request
-     * is a failed answer, never a second one.
-     */
+    private suspend fun runApprovalAction(
+        app: ConduitApp,
+        approve: Boolean,
+        tap: PushTap?,
+        fallbackSessionId: String?,
+        resolvedSessionId: () -> String? = { fallbackSessionId },
+        execute: suspend () -> ApprovalAnswerOutcome,
+    ) {
+        val outcome = try {
+            execute()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (t: Throwable) {
+            Log.w("ConduitPush", "couldn't answer an approval from its notification", t)
+            ApprovalAnswerOutcome.Failed
+        }
+        NotificationActions.notSent(outcome, approve)?.let { copy ->
+            app.pushNotifier.postApprovalNotSent(copy, tap, resolvedSessionId() ?: fallbackSessionId)
+        }
+    }
+
     private suspend fun answerOnDashboard(
         app: ConduitApp,
         target: ApprovalAnswerTarget,
         approve: Boolean,
-    ): ApprovalAnswerOutcome = withTimeoutOrNull(ANSWER_TIMEOUT_MS) {
+    ): ApprovalAnswerOutcome {
+        val response = postDashboardPlugin(
+            app = app,
+            method = "POST",
+            path = NotificationActions.answerPath,
+            profile = target.profile ?: DirectHostPushWatcher.DEFAULT_PROFILE,
+            body = target.body(approve),
+        ) ?: return ApprovalAnswerOutcome.Failed
+        return ApprovalAnswerOutcome.from(response)
+    }
+
+    private suspend fun postDashboardPlugin(
+        app: ConduitApp,
+        method: String,
+        path: String,
+        profile: String,
+        body: JsonObject,
+    ): JsonObject? = withTimeoutOrNull(ANSWER_TIMEOUT_MS) {
         try {
-            val response = app.connection.dashboardPluginRequest(
-                method = "POST",
-                path = NotificationActions.answerPath,
-                profile = target.profile ?: "default",
-                body = target.body(approve),
+            app.connection.dashboardPluginRequest(
+                method = method,
+                path = path,
+                profile = profile,
+                body = body,
             )
-            ApprovalAnswerOutcome.from(response)
         } catch (e: CancellationException) {
             throw e
-        } catch (t: Throwable) {
-            ApprovalAnswerOutcome.Failed
+        } catch (_: Throwable) {
+            null
         }
-    } ?: ApprovalAnswerOutcome.Failed
+    }
 
     private fun parsePayload(text: String): JsonObject? = try {
         Json.parseToJsonElement(text) as? JsonObject
-    } catch (e: IllegalArgumentException) {
+    } catch (_: IllegalArgumentException) {
         null
     }
+
+    private fun Intent.trimmedExtra(key: String): String? =
+        getStringExtra(key)?.trim()?.takeIf { it.isNotEmpty() }
 
     companion object {
         /** Approve or Reject (the button's own bool). */
         const val EXTRA_APPROVE = "app.conduit.android.push.approve"
+        const val EXTRA_DIRECT_APPROVAL = "app.conduit.android.push.direct_approval"
+        const val EXTRA_DIRECT_SESSION_ID = "app.conduit.android.push.direct_session_id"
+        const val EXTRA_DIRECT_PROFILE = "app.conduit.android.push.direct_profile"
+        const val EXTRA_DIRECT_COMMAND_SHA = "app.conduit.android.push.direct_command_sha"
+        const val EXTRA_DIRECT_ALERT_ID = "app.conduit.android.push.direct_alert_id"
+        const val EXTRA_ROOM_RUN_ID = "app.conduit.android.push.room_run_id"
+        const val EXTRA_ROOM_REQUEST_ID = "app.conduit.android.push.room_request_id"
+        const val EXTRA_DASHBOARD_ID = "app.conduit.android.push.dashboard_id"
+        const val EXTRA_PULSE_QUIET = "app.conduit.android.push.pulse_quiet"
 
         /** iOS fits the tap's background time: the host waits for Hermes too. */
         private const val ANSWER_TIMEOUT_MS = 20_000L
+
+        /** Scopes Direct approval replay keys by dashboard so identical IDs on two dashboards never collide. */
+        internal fun directReplayKey(dashboardId: String, alertId: String): String =
+            "${dashboardId.trim()}:${alertId.trim()}"
+
+        /** Fails closed if [expectedDashboardId] is missing or does not match the signed-in dashboard. */
+        internal fun matchesDashboard(expectedDashboardId: String?, activeDashboardId: String?): Boolean {
+            val expected = expectedDashboardId?.trim()?.takeIf { it.isNotEmpty() } ?: return false
+            val active = activeDashboardId?.trim()?.takeIf { it.isNotEmpty() } ?: return false
+            return expected == active
+        }
+
+        private fun matchesActiveDashboard(app: ConduitApp, expectedDashboardId: String?): Boolean =
+            matchesDashboard(expectedDashboardId, app.pushService.signedInDashboardId())
+
+        /** Fails closed when keyguard is unavailable, device is locked, or biometric AppLock is locked. */
+        private fun isDeviceOrAppLocked(app: ConduitApp): Boolean {
+            val keyguard = app.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+            return keyguard == null || keyguard.isDeviceLocked || app.appLock.locked.value
+        }
     }
 }

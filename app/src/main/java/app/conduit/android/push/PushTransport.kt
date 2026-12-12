@@ -18,7 +18,7 @@ enum class PushTransportPreference(val key: String, private val titleEn: String,
     DIRECT(
         key = "direct",
         titleEn = "Direct Connection",
-        summaryEn = "Polls your Hermes host directly (~15 min in the background) with no relay or Google services needed.",
+        summaryEn = "Connects straight to your Hermes host for replies, Bot Chat, approvals, questions, calls, Pulse, and rooms with no relay or Google services needed.",
     ),
     UNIFIED_PUSH(
         key = "unified_push",

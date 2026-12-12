@@ -69,6 +69,18 @@ fun AppNav(
         // A call answered on the phone: its chat opens its voice conversation
         // once, and its close ends the call (iOS' answer opens voice).
         if (tap.startVoice) CallVoiceStart.put(tap.sessionId, tap.callId)
+        // Direct Pulse tap or Pulse quiet-retry tap opens the Pulse screen directly.
+        if (NotificationActions.isPulseType(tap.type)) {
+            nav.navigate(pulseRoute(showSettings = false)) { launchSingleTop = true }
+            PushTapBus.consume()
+            return@LaunchedEffect
+        }
+        // Linked Room invite, Inbox feed report, or room-only surface tap opens the home surface.
+        if (tap.type == "room.invite" || tap.type == "feed.report" || tap.sessionId == NotificationActions.SURFACE_SESSION_ID) {
+            nav.navigate(ROUTE_SESSIONS) { launchSingleTop = true }
+            PushTapBus.consume()
+            return@LaunchedEffect
+        }
         // A reply Pulse pushed from its own chat opens the Pulse screen,
         // where it is a card (iOS `opensPulseScreen`); decisions, calls and
         // answered replies still open the chat.
@@ -453,13 +465,28 @@ private fun ChatRoute(
     // every remote push quiet while the app is in front).
     val loading by viewModel.loading.collectAsStateWithLifecycle()
     val resolvedIds by viewModel.resolvedIds.collectAsStateWithLifecycle()
-    LifecycleStartEffect(viewModel, loading, resolvedIds) {
+    var chatStarted by remember { mutableStateOf(false) }
+    LifecycleStartEffect(viewModel) {
+        chatStarted = true
+        onStopOrDispose {
+            chatStarted = false
+            VisibleChat.clear()
+            (nav.context.applicationContext as? ConduitApp)?.chatOnScreenSync?.clear()
+        }
+    }
+    LaunchedEffect(chatStarted, viewModel, loading, resolvedIds) {
+        if (!chatStarted) return@LaunchedEffect
+        val visibleIds = listOfNotNull(resolvedIds.live, resolvedIds.stored)
         VisibleChat.show(
             live = resolvedIds.live,
             stored = resolvedIds.stored,
             profile = viewModel.activeProfile,
         )
-        onStopOrDispose { VisibleChat.clear() }
+        // Clear delivered non-waiting notifications for this chat and tell the host it is on screen.
+        (nav.context.applicationContext as? ConduitApp)?.let { app ->
+            app.pushNotifier.clearForChat(viewModel.activeProfile, visibleIds)
+            app.chatOnScreenSync.show(viewModel.activeProfile, visibleIds)
+        }
     }
     // A Reply's words for THIS chat, taken once (iOS issue 3607): the effect
     // survives recomposition, and a chat another push named never sees them.

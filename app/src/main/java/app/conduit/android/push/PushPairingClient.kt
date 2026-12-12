@@ -135,6 +135,27 @@ interface PushPairingClient {
     val pairedGateways: StateFlow<List<PairedGatewayInfo>>
         get() = MutableStateFlow(emptyList())
 
+    /** Per-type notification preferences honored across Direct, UnifiedPush, and FCM. */
+    val notificationPreferences: StateFlow<NotificationPreferences>
+        get() = MutableStateFlow(NotificationPreferences())
+
+    /** App icon badge counting mode (Chats & waits / Needs you only / Off). */
+    val badgeMode: StateFlow<NotificationBadgeMode>
+        get() = MutableStateFlow(NotificationBadgeMode.Chats)
+
+    /** Whether live background Direct delivery (`DirectNotificationService`) is enabled. */
+    val liveBackgroundEnabled: StateFlow<Boolean>
+        get() = MutableStateFlow(true)
+
+    /** Updates per-type notification preferences locally and syncs to the relay when registered. */
+    suspend fun setNotificationPreferences(preferences: NotificationPreferences) {}
+
+    /** Updates the app icon badge counting mode. */
+    fun setBadgeMode(mode: NotificationBadgeMode) {}
+
+    /** Toggles persistent live background Direct Connection delivery. */
+    fun setLiveBackgroundEnabled(enabled: Boolean) {}
+
     /** Resolves and returns the active push transport right now. */
     fun activeTransport(): ActivePushTransport = activeTransportState.value
 

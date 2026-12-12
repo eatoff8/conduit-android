@@ -7,6 +7,7 @@ import androidx.core.content.edit
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 import app.conduit.android.data.openOrReset
+import app.conduit.android.data.tr
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -23,10 +24,29 @@ import java.security.KeyStore
 import java.util.concurrent.ConcurrentHashMap
 
 /**
+ * Which notifications the app icon badge counts (iOS `AppIconBadge.Mode`):
+ * unread chats + waits (`Chats`), only waits needing you (`NeedsYou`), or `Off`.
+ */
+enum class NotificationBadgeMode(val key: String, private val titleEn: String, private val captionEn: String) {
+    Chats("chats", "Chats & waits", "Counts unread chats alongside approvals and questions waiting on you."),
+    NeedsYou("needs_you", "Needs you only", "Counts only approvals and questions waiting on you."),
+    Off("off", "Off", "Hides the notification badge count."),
+    ;
+
+    val title: String get() = tr(titleEn)
+    val caption: String get() = tr(captionEn)
+
+    companion object {
+        fun fromKey(key: String?): NotificationBadgeMode =
+            entries.firstOrNull { it.key.equals(key?.trim(), ignoreCase = true) } ?: Chats
+    }
+}
+
+/**
  * What the relay is told to send, the Android port of iOS
  * `ConduitNotificationPreferences`. Key names are the relay's own
  * (`relay/src/store.mjs` `defaultPreferences`); a relay fills any key this
- * app leaves out with its default.
+ * app leaves out with its default. Honored across Direct, UnifiedPush, and FCM.
  */
 data class NotificationPreferences(
     val enabled: Boolean = true,
@@ -42,7 +62,37 @@ data class NotificationPreferences(
     val showChatNames: Boolean = true,
     val decisionCards: Boolean = true,
     val roomInvite: Boolean = true,
+    val pulse: Boolean = true,
+    val feedReport: Boolean = true,
+    val phoneChanges: Boolean = true,
+    val calls: Boolean = true,
 ) {
+    /** Whether notifications of [type] should be delivered under these preferences. */
+    fun allows(type: String?): Boolean {
+        if (!enabled) return false
+        val normalized = type?.trim()?.lowercase().orEmpty()
+        if (normalized.isEmpty()) return true
+        return when {
+            normalized == "approval.needed" -> approvalNeeded
+            normalized == "input.needed" -> inputNeeded
+            normalized == "response.ready" -> responseReady
+            normalized == "turn.failed" -> turnFailed
+            normalized == "background_task.finished" -> backgroundTaskFinished
+            normalized == "room.invite" -> roomInvite
+            normalized == "feed.report" -> feedReport
+            normalized == "phone.changes" || normalized.startsWith("phone.") -> phoneChanges
+            normalized == "call.requested" -> calls
+            normalized.startsWith("pulse.") -> pulse
+            else -> true
+        }
+    }
+
+    /** Returns a copy whose `showPreviews`/`showChatNames` flags match [detail]. */
+    fun withDetail(detail: NotificationDetail): NotificationPreferences = copy(
+        showPreviews = detail == NotificationDetail.Previews,
+        showChatNames = detail != NotificationDetail.Generic,
+    )
+
     fun toJson(): JsonObject = buildJsonObject {
         put("enabled", enabled)
         put("approval_needed", approvalNeeded)
@@ -56,6 +106,10 @@ data class NotificationPreferences(
         put("show_chat_names", showChatNames)
         put("decision_cards", decisionCards)
         put("room_invite", roomInvite)
+        put("pulse", pulse)
+        put("feed_report", feedReport)
+        put("phone_changes", phoneChanges)
+        put("call_requested", calls)
     }
 
     companion object {
@@ -78,6 +132,10 @@ data class NotificationPreferences(
                 showChatNames = bool("show_chat_names", defaults.showChatNames),
                 decisionCards = bool("decision_cards", defaults.decisionCards),
                 roomInvite = bool("room_invite", defaults.roomInvite),
+                pulse = bool("pulse", defaults.pulse),
+                feedReport = bool("feed_report", defaults.feedReport),
+                phoneChanges = bool("phone_changes", defaults.phoneChanges),
+                calls = (stored["call_requested"] as? JsonPrimitive)?.booleanOrNull ?: bool("calls", defaults.calls),
             )
         }
     }
@@ -142,14 +200,39 @@ interface PushStore {
     var directPollMemory: List<String>
 
     /**
-     * Persisted Direct Connection reply watermarks (host epoch seconds) keyed
-     * by scope/profile so background [DirectPushJobService] wakes survive
-     * process death without re-notifying old chats or dropping replies.
+     * Persisted Direct Connection watermarks (host epoch seconds) keyed by
+     * namespaced scope/profile (`""` for legacy replies, `"wait:"` for
+     * `/waiting?after=`, `"ring:"` for `/calls/rings`).
      */
     var directReplyCursors: Map<String, Double>
 
+    /** Persisted host profile roster so background sweeps cover every bot even when WS is closed. */
+    var directKnownProfiles: List<String>
+
+    /** Persisted dashboard-scoped `profile -> displayName` mapping so Direct alerts name each bot cleanly. */
+    var directProfileNames: Map<String, String>
+
+    /** Persisted dashboard-scoped `profile -> canonicalBotChatIds` (comma-separated) for legacy Bot Chat detection. */
+    var directCanonicalBotChats: Map<String, String>
+
+    /** Persisted dashboard-scoped Pulse home chat IDs so cold wakes never leak Pulse's hidden home chat. */
+    var directPulseHomeChats: Map<String, String>
+
     /** Lock-screen notification detail preference (persisted even in Direct/UnifiedPush mode). */
     var notificationDetail: NotificationDetail
+
+    /** Per-type notification preferences honored across Direct, UnifiedPush, and FCM. */
+    var notificationPreferences: NotificationPreferences
+
+    /** App icon badge counting mode (Chats & waits / Needs you only / Off). */
+    var badgeMode: NotificationBadgeMode
+
+    /**
+     * Whether Direct Connection runs the persistent live background service
+     * (`DirectNotificationService`) for instant delivery of replies, approvals,
+     * calls, and Pulse alerts; when false, falls back to 15-min [DirectPushJobService].
+     */
+    var liveBackgroundEnabled: Boolean
 
     fun keyRecords(): List<NotificationE2E.KeyRecord>
 
@@ -180,7 +263,14 @@ class InMemoryPushStore : PushStore {
     @Volatile override var isMainGateway: Boolean = false
     @Volatile override var directPollMemory: List<String> = emptyList()
     @Volatile override var directReplyCursors: Map<String, Double> = emptyMap()
+    @Volatile override var directKnownProfiles: List<String> = emptyList()
+    @Volatile override var directProfileNames: Map<String, String> = emptyMap()
+    @Volatile override var directCanonicalBotChats: Map<String, String> = emptyMap()
+    @Volatile override var directPulseHomeChats: Map<String, String> = emptyMap()
     @Volatile override var notificationDetail: NotificationDetail = NotificationDetail.ChatNames
+    @Volatile override var notificationPreferences: NotificationPreferences = NotificationPreferences()
+    @Volatile override var badgeMode: NotificationBadgeMode = NotificationBadgeMode.Chats
+    @Volatile override var liveBackgroundEnabled: Boolean = true
 
     private val keys = ConcurrentHashMap<String, NotificationE2E.KeyRecord>()
     private val dashboards = ConcurrentHashMap<String, String>()
@@ -346,31 +436,46 @@ class EncryptedPushStore(context: Context) : PushStore {
     @get:Synchronized
     @set:Synchronized
     override var directReplyCursors: Map<String, Double>
-        get() {
-            val stored = prefs.getString(KEY_DIRECT_REPLY_CURSORS, null) ?: return emptyMap()
-            return try {
-                val obj = Json.parseToJsonElement(stored) as? JsonObject ?: return emptyMap()
-                obj.mapNotNull { (key, value) ->
-                    val ts = (value as? JsonPrimitive)?.doubleOrNull
-                        ?.takeIf { it.isFinite() && it >= 0.0 }
-                        ?: return@mapNotNull null
-                    key to ts
-                }.toMap()
-            } catch (_: IllegalArgumentException) {
-                emptyMap()
-            }
-        }
+        get() = readJsonMap(KEY_DIRECT_REPLY_CURSORS) { p -> p.doubleOrNull?.takeIf { it.isFinite() && it >= 0.0 } }
+        set(value) = writeJsonMap(
+            KEY_DIRECT_REPLY_CURSORS,
+            value.filter { (k, v) -> k.isNotBlank() && v.isFinite() && v >= 0.0 },
+        ) { JsonPrimitive(it) }
+
+    @get:Synchronized
+    @set:Synchronized
+    override var directKnownProfiles: List<String>
+        get() = prefs.getString(KEY_DIRECT_KNOWN_PROFILES, null)
+            ?.split('\n')
+            ?.map { it.trim() }
+            ?.filter { it.isNotEmpty() }
+            ?.distinct()
+            ?: emptyList()
         set(value) {
-            val clean = value.entries
-                .filter { (k, v) -> k.isNotBlank() && v.isFinite() && v >= 0.0 }
-                .toList()
-                .takeLast(MAX_DIRECT_REPLY_CURSORS)
-                .associate { it.key to JsonPrimitive(it.value) }
+            val clean = value.map { it.trim() }.filter { it.isNotEmpty() }.distinct().take(MAX_DIRECT_REPLY_CURSORS)
             prefs.edit {
-                if (clean.isEmpty()) remove(KEY_DIRECT_REPLY_CURSORS)
-                else putString(KEY_DIRECT_REPLY_CURSORS, JsonObject(clean).toString())
+                if (clean.isEmpty()) remove(KEY_DIRECT_KNOWN_PROFILES)
+                else putString(KEY_DIRECT_KNOWN_PROFILES, clean.joinToString("\n"))
             }
         }
+
+    @get:Synchronized
+    @set:Synchronized
+    override var directProfileNames: Map<String, String>
+        get() = readStringMap(KEY_DIRECT_PROFILE_NAMES)
+        set(value) = writeStringMap(KEY_DIRECT_PROFILE_NAMES, value)
+
+    @get:Synchronized
+    @set:Synchronized
+    override var directCanonicalBotChats: Map<String, String>
+        get() = readStringMap(KEY_DIRECT_BOT_CHATS)
+        set(value) = writeStringMap(KEY_DIRECT_BOT_CHATS, value)
+
+    @get:Synchronized
+    @set:Synchronized
+    override var directPulseHomeChats: Map<String, String>
+        get() = readStringMap(KEY_DIRECT_PULSE_HOME_CHATS)
+        set(value) = writeStringMap(KEY_DIRECT_PULSE_HOME_CHATS, value)
 
     override var notificationDetail: NotificationDetail
         get() {
@@ -388,6 +493,69 @@ class EncryptedPushStore(context: Context) : PushStore {
         set(value) {
             prefs.edit { putString(KEY_NOTIFICATION_DETAIL, value.name) }
         }
+
+    @get:Synchronized
+    @set:Synchronized
+    override var notificationPreferences: NotificationPreferences
+        get() {
+            val stored = prefs.getString(KEY_NOTIFICATION_PREFS, null)
+            if (stored != null) {
+                val parsed = try {
+                    Json.parseToJsonElement(stored) as? JsonObject
+                } catch (_: IllegalArgumentException) {
+                    null
+                }
+                if (parsed != null) return NotificationPreferences.fromJson(parsed)
+            }
+            val base = registration?.preferences ?: NotificationPreferences()
+            return base.withDetail(notificationDetail)
+        }
+        set(value) {
+            prefs.edit { putString(KEY_NOTIFICATION_PREFS, value.toJson().toString()) }
+        }
+
+    override var badgeMode: NotificationBadgeMode
+        get() = NotificationBadgeMode.fromKey(prefs.getString(KEY_BADGE_MODE, null))
+        set(value) {
+            prefs.edit { putString(KEY_BADGE_MODE, value.key) }
+        }
+
+    override var liveBackgroundEnabled: Boolean
+        get() = prefs.getBoolean(KEY_LIVE_BACKGROUND_ENABLED, true)
+        set(value) {
+            prefs.edit { putBoolean(KEY_LIVE_BACKGROUND_ENABLED, value) }
+        }
+
+    private fun <T> readJsonMap(key: String, parse: (JsonPrimitive) -> T?): Map<String, T> {
+        val stored = prefs.getString(key, null) ?: return emptyMap()
+        return try {
+            val obj = Json.parseToJsonElement(stored) as? JsonObject ?: return emptyMap()
+            obj.mapNotNull { (k, value) ->
+                val parsed = (value as? JsonPrimitive)?.let(parse) ?: return@mapNotNull null
+                k to parsed
+            }.toMap()
+        } catch (_: IllegalArgumentException) {
+            emptyMap()
+        }
+    }
+
+    private fun <T> writeJsonMap(key: String, value: Map<String, T>, encode: (T) -> JsonPrimitive) {
+        val clean = value.entries
+            .filter { (k, _) -> k.isNotBlank() }
+            .toList()
+            .takeLast(MAX_DIRECT_REPLY_CURSORS)
+            .associate { it.key.trim() to encode(it.value) }
+        prefs.edit {
+            if (clean.isEmpty()) remove(key)
+            else putString(key, JsonObject(clean).toString())
+        }
+    }
+
+    private fun readStringMap(key: String): Map<String, String> =
+        readJsonMap(key) { p -> p.contentOrNull?.trim()?.takeIf { it.isNotEmpty() } }
+
+    private fun writeStringMap(key: String, value: Map<String, String>) =
+        writeJsonMap(key, value.filterValues { it.isNotBlank() }) { JsonPrimitive(it.trim()) }
 
     @Synchronized
     override fun keyRecords(): List<NotificationE2E.KeyRecord> =
@@ -458,8 +626,15 @@ class EncryptedPushStore(context: Context) : PushStore {
         private const val KEY_IS_MAIN_GATEWAY = "is_main_gateway"
         private const val KEY_DIRECT_POLL_MEMORY = "direct_poll_memory"
         private const val KEY_DIRECT_REPLY_CURSORS = "direct_reply_cursors"
+        private const val KEY_DIRECT_KNOWN_PROFILES = "direct_known_profiles"
+        private const val KEY_DIRECT_PROFILE_NAMES = "direct_profile_names"
+        private const val KEY_DIRECT_BOT_CHATS = "direct_canonical_bot_chats"
+        private const val KEY_DIRECT_PULSE_HOME_CHATS = "direct_pulse_home_chats"
         private const val KEY_NOTIFICATION_DETAIL = "notification_detail"
-        private const val MAX_DIRECT_REPLY_CURSORS = 64
+        private const val KEY_NOTIFICATION_PREFS = "notification_preferences"
+        private const val KEY_BADGE_MODE = "notification_badge_mode"
+        private const val KEY_LIVE_BACKGROUND_ENABLED = "live_background_enabled"
+        private const val MAX_DIRECT_REPLY_CURSORS = 128
     }
 }
 

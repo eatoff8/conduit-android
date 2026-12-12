@@ -166,6 +166,10 @@ class MainActivity : FragmentActivity() {
         if (answeredCall != null) {
             androidx.core.app.NotificationManagerCompat.from(this).cancel(answeredCall)
         }
+        if (intent.hasExtra(PushNotifier.EXTRA_NOTIFICATION_ID)) {
+            val tappedId = intent.getIntExtra(PushNotifier.EXTRA_NOTIFICATION_ID, 0)
+            (application as? ConduitApp)?.pushNotifier?.tracker?.remove(tappedId)
+        }
         // A notification's tap names the chat it opens (iOS routes it to the
         // same conversation); AppNav opens it once signed in. An answered call
         // opens its chat's voice too, and hangs the call up when that closes.

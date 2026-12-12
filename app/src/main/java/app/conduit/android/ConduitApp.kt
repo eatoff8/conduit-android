@@ -20,13 +20,17 @@ import app.conduit.android.data.PinnedReplies
 import app.conduit.android.data.ReplySpeedSetting
 import app.conduit.android.net.CloudflareAccessHolder
 import app.conduit.android.net.CloudflareAccessInterceptor
+import app.conduit.android.push.ChatOnScreenSync
 import app.conduit.android.push.DashboardRequest
 import app.conduit.android.push.DirectHostPushWatcher
+import app.conduit.android.push.DirectNotificationService
 import app.conduit.android.push.DirectPollMemory
 import app.conduit.android.push.DirectPushJobService
+import app.conduit.android.push.DirectWebSocketBridge
 import app.conduit.android.push.EncryptedPushStore
 import app.conduit.android.push.FileSeenStore
 import app.conduit.android.push.FirebaseMessagingToken
+import app.conduit.android.push.NotificationAvatarCache
 import app.conduit.android.push.PushNotifier
 import app.conduit.android.push.PushPairingClient
 import app.conduit.android.push.PushService
@@ -41,6 +45,7 @@ import app.conduit.android.ui.ConnectionAdapter
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 import java.io.File
 import java.util.concurrent.TimeUnit
@@ -102,12 +107,26 @@ class ConduitApp : Application() {
     lateinit var pushNotifier: PushNotifier
         private set
 
-    /** Direct Connection host poller (foreground loop + JobScheduler background sweep). */
+    /** Disk + memory cache of circular bot avatars for notifications. */
+    lateinit var notificationAvatarCache: NotificationAvatarCache
+        private set
+
+    /** Direct Connection host poller (foreground loop, live Foreground Service, and JobScheduler sweep). */
     lateinit var directPushWatcher: DirectHostPushWatcher
+        private set
+
+    /** Bridges live WebSocket events into instant Direct alerts and immediate watcher sweeps. */
+    lateinit var directWebSocketBridge: DirectWebSocketBridge
+        private set
+
+    /** Reports the currently visible chat to `PUT /notifications/on-screen`. */
+    lateinit var chatOnScreenSync: ChatOnScreenSync
         private set
 
     @Volatile
     private var startedActivities: Int = 0
+
+    fun hasForegroundActivity(): Boolean = startedActivities > 0
 
     /** This phone's voice choices (Settings > Voice). */
     lateinit var voicePrefs: app.conduit.android.voice.VoicePrefs
@@ -304,21 +323,7 @@ class ConduitApp : Application() {
         // encrypted store, and every dashboard call goes over the signed-in connection.
         pushStore = EncryptedPushStore(this)
         pushSeen = FileSeenStore(File(filesDir, "e2e-seen.json"))
-        // One Direct dedupe memory for watcher and notifier alike: the call id
-        // whichever transport (relay push or rings feed) claims first is the
-        // one that rings, and the other copy stands down.
-        val directPollMemory = DirectPollMemory(pushStore)
-        pushNotifier = PushNotifier(this, pushStore, pushSeen, sharedPollMemory = directPollMemory)
-        // Every notification category exists from the first launch, not only
-        // once its first notification posts: Android Settings lists a channel
-        // only after creation, and a channel's settings lock at creation, so
-        // these run the same idempotent ensures the post paths run.
-        pushNotifier.ensureChannels()
-        IncomingCalls(this).ensureStartupChannels()
-        UpdateNotifier(this).ensureChannel()
-        val pushDashboard = DashboardRequest { method, path, profile, query, body ->
-            connection.dashboardPluginRequest(method, path, profile, query, body)
-        }
+        notificationAvatarCache = NotificationAvatarCache(this)
         val currentDashboardScope = {
             (connection.savedCredentials()?.baseUrl ?: credentialStore.load()?.baseUrl)
                 ?.trim()
@@ -326,19 +331,84 @@ class ConduitApp : Application() {
                 ?.lowercase()
                 .orEmpty()
         }
+        val scopedProfileKey = { profile: String ->
+            val p = profile.trim().lowercase()
+            val scope = currentDashboardScope()
+            if (scope.isEmpty()) p else "$scope|$p"
+        }
+        val activeProfile = {
+            connection.savedCredentials()?.profile ?: credentialStore.load()?.profile ?: DirectHostPushWatcher.DEFAULT_PROFILE
+        }
+        val readProfileName = { profile: String ->
+            pushStore.directProfileNames[scopedProfileKey(profile)]
+        }
+        val readCanonicalBotChatIds = { profile: String ->
+            pushStore.directCanonicalBotChats[scopedProfileKey(profile)]
+                ?.split(',')
+                ?.map { it.trim() }
+                ?.filter { it.isNotEmpty() }
+                ?.toSet()
+                ?: emptySet()
+        }
+        val isSignedIn = { connection.savedCredentials() != null || credentialStore.load() != null }
+        val directPollMemory = DirectPollMemory(pushStore)
+        pushNotifier = PushNotifier(
+            context = this,
+            store = pushStore,
+            seen = pushSeen,
+            sharedPollMemory = directPollMemory,
+            avatarCache = notificationAvatarCache,
+            dashboardIdProvider = { pushService.signedInDashboardId() },
+            dashboardScopeProvider = currentDashboardScope,
+        )
+        // Every notification category exists from the first launch, not only
+        // once its first notification posts: Android Settings lists a channel
+        // only after creation, and a channel's settings lock at creation, so
+        // these run the same idempotent ensures the post paths run.
+        pushNotifier.ensureChannels()
+        DirectNotificationService.ensureChannel(this)
+        IncomingCalls(this).ensureStartupChannels()
+        UpdateNotifier(this).ensureChannel()
+        val pushDashboard = DashboardRequest { method, path, profile, query, body ->
+            connection.dashboardPluginRequest(method, path, profile, query, body)
+        }
+        connection.onBotRosterLoaded = { snapshot ->
+            val names = snapshot.bots.map { it.name.trim() }.filter { it.isNotEmpty() }.distinct()
+            if (names.isNotEmpty()) {
+                pushStore.directKnownProfiles = names
+            }
+            val displayNames = buildMap {
+                putAll(pushStore.directProfileNames)
+                for (bot in snapshot.bots) {
+                    val label = bot.botTitle?.trim()?.takeIf { it.isNotEmpty() }
+                        ?: bot.displayName.trim().takeIf { it.isNotEmpty() }
+                    if (label != null) put(scopedProfileKey(bot.name), label)
+                }
+            }
+            if (displayNames.isNotEmpty()) pushStore.directProfileNames = displayNames
+            val canonicalChats = buildMap {
+                putAll(pushStore.directCanonicalBotChats)
+                for (bot in snapshot.bots) {
+                    val ids = listOfNotNull(
+                        bot.canonicalSession?.id?.trim()?.takeIf { it.isNotEmpty() },
+                        bot.canonicalSession?.resolvedId?.trim()?.takeIf { it.isNotEmpty() },
+                    ).distinct()
+                    if (ids.isNotEmpty()) put(scopedProfileKey(bot.name), ids.joinToString(","))
+                }
+            }
+            if (canonicalChats.isNotEmpty()) pushStore.directCanonicalBotChats = canonicalChats
+        }
+        connection.onBotAvatarLoaded = { name, bytes ->
+            notificationAvatarCache.put(name, bytes, scope = currentDashboardScope())
+        }
         directPushWatcher = DirectHostPushWatcher(
             dashboard = pushDashboard,
-            activeProfile = { connection.savedCredentials()?.profile ?: credentialStore.load()?.profile ?: "default" },
-            isSignedIn = { connection.savedCredentials() != null || credentialStore.load() != null },
+            activeProfile = activeProfile,
+            isSignedIn = isSignedIn,
             memory = directPollMemory,
             onAlert = { alert -> pushNotifier.postDirectNotification(alert) },
-            // One /calls read per sweep gates rings polling (calls enabled for
-            // the profile); a failed read fails closed for that sweep.
             callsStatus = { profile -> app.conduit.android.data.HermesCallsApi(pushDashboard).status(profile) },
-            // Rings ride every profile on the host, not only the active one:
-            // a bot profile's call must be recorded (the host requires its
-            // rings polled lately) and ring while another bot is on screen.
-            ringProfiles = { connection.profiles() },
+            ringProfiles = { connection.profilesForBackground() },
             readReplyCursor = { key -> pushStore.directReplyCursors[key] },
             writeReplyCursor = { key, cursor ->
                 val current = pushStore.directReplyCursors
@@ -347,6 +417,35 @@ class ConduitApp : Application() {
                 }
             },
             replyCursorScope = currentDashboardScope,
+            readKnownProfiles = { pushStore.directKnownProfiles },
+            writeKnownProfiles = { profiles -> pushStore.directKnownProfiles = profiles },
+            readProfileName = readProfileName,
+            readCanonicalBotChatIds = readCanonicalBotChatIds,
+            readPulseHomeChatId = {
+                val scope = currentDashboardScope()
+                if (scope.isEmpty()) null else pushStore.directPulseHomeChats[scope]
+            },
+            writePulseHomeChatId = { homeChatId ->
+                val scope = currentDashboardScope()
+                if (scope.isNotEmpty() && pushStore.directPulseHomeChats[scope] != homeChatId) {
+                    pushStore.directPulseHomeChats = (pushStore.directPulseHomeChats - scope) + (scope to homeChatId)
+                }
+            },
+        )
+        directWebSocketBridge = DirectWebSocketBridge(
+            events = connection.events,
+            activeProfile = activeProfile,
+            readProfileName = readProfileName,
+            isEnabled = { pushService.shouldRunDirectWatcher() },
+            memory = directPollMemory,
+            memoryScope = currentDashboardScope,
+            onAlert = { alert -> pushNotifier.postDirectNotification(alert) },
+            onTriggerSweep = { profile -> directPushWatcher.checkNow(appScope, profile) },
+        )
+        chatOnScreenSync = ChatOnScreenSync(
+            dashboard = pushDashboard,
+            isSignedIn = isSignedIn,
+            scope = appScope,
         )
         pushService = PushService(
             store = pushStore,
@@ -357,24 +456,20 @@ class ConduitApp : Application() {
             baseUrl = { connection.savedCredentials()?.baseUrl ?: credentialStore.load()?.baseUrl },
             onPaired = { connection.reportPresentedCapabilities() },
             unifiedPush = UnifiedPushConnector(this, pushStore),
-            onDirectStateChanged = { enabled ->
-                if (enabled) {
-                    DirectPushJobService.schedule(this)
-                    if (startedActivities > 0) {
-                        directPushWatcher.start(appScope)
-                        directPushWatcher.checkNow(appScope)
-                    }
-                } else {
-                    directPushWatcher.stop()
-                    directPushWatcher.clearReplyCursors()
-                    DirectPushJobService.cancel(this)
-                }
-            },
+            onDirectStateChanged = { syncDirectNotificationRuntime(checkNow = it) },
             onSendLocalTestNotification = { pushNotifier.sendLocalTestNotification() },
         )
-        if (pushService.shouldRunDirectWatcher()) {
-            DirectPushJobService.schedule(this)
+        connection.onSignedOut = {
+            clearDashboardNotificationCaches()
+            syncDirectNotificationRuntime()
         }
+        connection.onDashboardChanged = {
+            clearDashboardNotificationCaches()
+            directPushWatcher.clearReplyCursors()
+            syncDirectNotificationRuntime(checkNow = true)
+            primeBotRosterIfEmpty(currentDashboardScope)
+        }
+        syncDirectNotificationRuntime()
 
         // Staged files outlive their drafts (a sent bubble previews from
         // them), so the old ones go at launch (iOS `sweepStaleFiles`).
@@ -453,10 +548,8 @@ class ConduitApp : Application() {
                 if (credentialStore.load() == null) return
                 locationController.onAppOpened()
                 healthController.onAppOpened()
-                if (pushService.shouldRunDirectWatcher()) {
-                    directPushWatcher.start(appScope)
-                    directPushWatcher.checkNow(appScope)
-                }
+                syncDirectNotificationRuntime(checkNow = true)
+                primeBotRosterIfEmpty(currentDashboardScope)
             }
             override fun onActivityCreated(activity: android.app.Activity, savedInstanceState: android.os.Bundle?) {}
             override fun onActivityResumed(activity: android.app.Activity) {}
@@ -465,12 +558,69 @@ class ConduitApp : Application() {
                 startedActivities = (startedActivities - 1).coerceAtLeast(0)
                 if (startedActivities == 0) {
                     appUpdater.setAppInForeground(false)
-                    directPushWatcher.stop()
+                    chatOnScreenSync.clear()
+                    syncDirectNotificationRuntime()
                 }
             }
             override fun onActivitySaveInstanceState(activity: android.app.Activity, outState: android.os.Bundle) {}
             override fun onActivityDestroyed(activity: android.app.Activity) {}
         })
+    }
+
+    /**
+     * Single source of truth for starting/stopping Direct Connection watchers,
+     * [DirectNotificationService], and [DirectPushJobService].
+     *
+     * Never calls `startForegroundService()` while backgrounded (`startedActivities == 0`),
+     * preventing Android 12-16 `ForegroundServiceStartNotAllowedException` and watcher leaks.
+     */
+    private fun syncDirectNotificationRuntime(checkNow: Boolean = false) {
+        val signedIn = connection.savedCredentials() != null || credentialStore.load() != null
+        if (!pushService.shouldRunDirectWatcher() || !signedIn) {
+            directPushWatcher.stop()
+            directWebSocketBridge.stop()
+            directPushWatcher.clearReplyCursors()
+            DirectNotificationService.stop(this)
+            DirectPushJobService.cancel(this)
+            return
+        }
+        DirectPushJobService.schedule(this)
+        if (startedActivities > 0) {
+            directWebSocketBridge.start(appScope)
+            directPushWatcher.start(appScope)
+            if (checkNow) directPushWatcher.checkNow(appScope)
+            if (pushStore.liveBackgroundEnabled) {
+                DirectNotificationService.startIfEligible(this)
+            } else {
+                DirectNotificationService.stop(this)
+            }
+        } else {
+            if (!pushStore.liveBackgroundEnabled) {
+                DirectNotificationService.stop(this)
+            }
+            if (!DirectNotificationService.isActive) {
+                directPushWatcher.stop()
+                directWebSocketBridge.stop()
+            }
+        }
+    }
+
+    private fun clearDashboardNotificationCaches() {
+        pushStore.directKnownProfiles = emptyList()
+        chatOnScreenSync.resetForDashboardChange()
+        notificationAvatarCache.clear()
+        pushNotifier.tracker.clear()
+    }
+
+    private fun primeBotRosterIfEmpty(currentDashboardScope: () -> String) {
+        val scope = currentDashboardScope()
+        if (scope.isEmpty() || !pushService.shouldRunDirectWatcher()) return
+        val hasCanonicalForScope = pushStore.directCanonicalBotChats.keys.any { it.startsWith("$scope|") }
+        if (!hasCanonicalForScope) {
+            appScope.launch {
+                runCatching { connection.botRoster() }
+            }
+        }
     }
 
     /**

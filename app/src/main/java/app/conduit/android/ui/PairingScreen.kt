@@ -83,7 +83,9 @@ import app.conduit.android.data.formattingLocale
 import app.conduit.android.data.tr
 import app.conduit.android.data.trf
 import app.conduit.android.push.ActivePushTransport
+import app.conduit.android.push.NotificationBadgeMode
 import app.conduit.android.push.NotificationDetail
+import app.conduit.android.push.NotificationPreferences
 import app.conduit.android.push.PairedDevice
 import app.conduit.android.push.PairedGatewayInfo
 import app.conduit.android.push.ProfilePairing
@@ -326,7 +328,39 @@ fun PairingScreen(
             }
         }
 
-        // 5. Lock-Screen Privacy (NotificationDetail)
+        // 5. Direct Live Background Connection (when Direct Connection is active)
+        if (state.activeTransport == ActivePushTransport.DIRECT) {
+            item(key = "pairing-direct-live") {
+                ConduitSectionHeader(title = tr("Background delivery"), horizontalPadding = 0.dp)
+                ConduitSettingsCard(modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        SettingsToggleRow(
+                            title = tr("Instant background delivery"),
+                            subtitle = if (state.liveBackgroundEnabled) {
+                                tr("Keeps a quiet Direct Connection to Hermes for instant replies, Bot Chat, approvals, and calls.")
+                            } else {
+                                tr("Off · falls back to ~15 min periodic background checks (calls may miss while backgrounded).")
+                            },
+                            icon = Icons.Rounded.Hub,
+                            iconTint = if (state.liveBackgroundEnabled) ConduitColors.Success else ConduitColors.TextSecondary,
+                            checked = state.liveBackgroundEnabled,
+                            enabled = !state.working,
+                            onCheckedChange = vm::setLiveBackgroundEnabled,
+                        )
+                        ConduitHairlineDivider(insetStart = 14.dp, insetEnd = 14.dp)
+                        SettingsBadgeRow(
+                            title = tr("Battery optimization"),
+                            subtitle = tr("Allow Unrestricted battery use so Android doesn't pause background delivery"),
+                            icon = Icons.Rounded.Smartphone,
+                            iconTint = ConduitColors.Accent,
+                            onClick = { openBatteryOptimizationSettings(context) },
+                        )
+                    }
+                }
+            }
+        }
+
+        // 6. Lock-Screen Privacy (NotificationDetail)
         item(key = "pairing-detail") {
             ConduitSectionHeader(title = tr("Lock-screen privacy"), horizontalPadding = 0.dp)
             ConduitSettingsCard(modifier = Modifier.fillMaxWidth()) {
@@ -347,7 +381,37 @@ fun PairingScreen(
             }
         }
 
-        // 6. End-to-End Encryption Card
+        // 7. App Icon Badge Mode
+        item(key = "pairing-badge-mode") {
+            ConduitSectionHeader(title = tr("App icon badge"), horizontalPadding = 0.dp)
+            ConduitSettingsCard(modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    SettingsSegmentedBar(
+                        options = NotificationBadgeMode.entries,
+                        selectedOption = state.badgeMode,
+                        labelOf = { it.title },
+                        onSelect = vm::setBadgeMode,
+                    )
+                    Footnote(state.badgeMode.caption)
+                }
+            }
+        }
+
+        // 8. Notification Types (per-event toggles)
+        item(key = "pairing-event-types") {
+            NotificationTypesCard(
+                prefs = state.notificationPreferences,
+                enabled = !state.working,
+                onUpdate = vm::updateNotificationPreferences,
+            )
+        }
+
+        // 9. End-to-End Encryption Card
         item(key = "pairing-e2ee") {
             ConduitSectionHeader(title = tr("End-to-end encryption"), horizontalPadding = 0.dp)
             ConduitSettingsCard(modifier = Modifier.fillMaxWidth()) {
@@ -550,13 +614,19 @@ private fun isTransportReady(state: PairingUiState): Boolean = when (state.activ
 
 private fun activeTransportReadinessNote(state: PairingUiState): String = when (state.activeTransport) {
     ActivePushTransport.DIRECT -> if (state.isRegistered) {
-        tr("Polling your Hermes host directly for replies, approvals, questions, calls, and Pulse (~20 s while open, ~15 min in the background). Use UnifiedPush or Firebase for instant background delivery.")
+        if (state.liveBackgroundEnabled) {
+            tr("Connected directly to your Hermes host for replies, Bot Chat, cron reports, approvals, questions, calls, Pulse, rooms, and feeds — no relay or Firebase needed.")
+        } else {
+            tr("Polling your Hermes host directly (~20 s while open, ~15 min in the background). Turn on Instant background delivery below for real-time background alerts and calls.")
+        }
     } else {
-        tr("Ready for Direct Connection with zero Push Relay setup. Polls directly (~15 min in the background); turn on Notifications to start immediately.")
+        tr("Ready for Direct Connection with zero Push Relay setup. Turn on Notifications to receive all Hermes alerts immediately.")
     }
     ActivePushTransport.UNIFIED_PUSH -> when {
+        !state.unifiedPushEndpoint.isNullOrBlank() && state.relayUrl.isNotBlank() ->
+            tr("UnifiedPush endpoint is registered with your push relay and ready to deliver alerts.")
         !state.unifiedPushEndpoint.isNullOrBlank() ->
-            tr("UnifiedPush endpoint is registered and ready to deliver alerts.")
+            tr("UnifiedPush endpoint is ready. Enter a Push Relay URL under Advanced below to deliver through UnifiedPush — Direct Connection covers alerts meanwhile.")
         !state.selectedDistributor.isNullOrBlank() ->
             tr("Waiting for your UnifiedPush distributor to assign an endpoint. Direct Connection covers alerts meanwhile.")
         else ->
@@ -1329,6 +1399,58 @@ private fun SetupCommand(step: Int, title: String, command: String) {
     }
 }
 
+private data class NotificationTypeToggle(
+    val title: String,
+    val subtitle: String,
+    val checked: Boolean,
+    val apply: (NotificationPreferences, Boolean) -> NotificationPreferences,
+)
+
+@Composable
+private fun NotificationTypesCard(
+    prefs: NotificationPreferences,
+    enabled: Boolean,
+    onUpdate: ((NotificationPreferences) -> NotificationPreferences) -> Unit,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    val toggles = listOf(
+        NotificationTypeToggle(tr("Replies & Bot Chat"), tr("Finished replies in chats, Bot Chats, and scheduled jobs"), prefs.responseReady) { p, on -> p.copy(responseReady = on) },
+        NotificationTypeToggle(tr("Approvals"), tr("Tool and command approvals waiting on you"), prefs.approvalNeeded) { p, on -> p.copy(approvalNeeded = on) },
+        NotificationTypeToggle(tr("Questions"), tr("Clarifying questions and workstream waits"), prefs.inputNeeded) { p, on -> p.copy(inputNeeded = on) },
+        NotificationTypeToggle(tr("Failures & background tasks"), tr("Failed turns and finished delegated workstreams"), prefs.turnFailed && prefs.backgroundTaskFinished) { p, on -> p.copy(turnFailed = on, backgroundTaskFinished = on) },
+        NotificationTypeToggle(tr("Pulse"), tr("Morning briefs, noticed items, and follow-ups"), prefs.pulse) { p, on -> p.copy(pulse = on) },
+        NotificationTypeToggle(tr("Room invites & asks"), tr("Linked Room invitations and cross-bot asks"), prefs.roomInvite && prefs.phoneChanges) { p, on -> p.copy(roomInvite = on, phoneChanges = on) },
+        NotificationTypeToggle(tr("Inbox feeds"), tr("Reports posted to your Inbox feeds"), prefs.feedReport) { p, on -> p.copy(feedReport = on) },
+        NotificationTypeToggle(tr("Calls from Hermes"), tr("Incoming rings when Hermes calls you"), prefs.calls) { p, on -> p.copy(calls = on) },
+    )
+    ConduitSectionHeader(
+        title = tr("Notification types"),
+        collapsed = !expanded,
+        onToggleCollapse = { expanded = !expanded },
+        horizontalPadding = 0.dp,
+    )
+    AnimatedVisibility(
+        visible = expanded,
+        enter = expandVertically() + fadeIn(),
+        exit = shrinkVertically() + fadeOut(),
+    ) {
+        ConduitSettingsCard(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                toggles.forEachIndexed { index, item ->
+                    if (index > 0) ConduitHairlineDivider(insetStart = 14.dp, insetEnd = 14.dp)
+                    SettingsToggleRow(
+                        title = item.title,
+                        subtitle = item.subtitle,
+                        checked = item.checked,
+                        enabled = enabled,
+                        onCheckedChange = { on -> onUpdate { item.apply(it, on) } },
+                    )
+                }
+            }
+        }
+    }
+}
+
 private fun formatTimestamp(epochMs: Long): String =
     DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT, formattingLocale())
         .format(Date(epochMs))
@@ -1339,4 +1461,17 @@ private fun openAppNotificationSettings(context: Context) {
         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     }
     runCatching { context.startActivity(intent) }
+}
+
+private fun openBatteryOptimizationSettings(context: Context) {
+    val intent = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).apply {
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+    runCatching { context.startActivity(intent) }.onFailure {
+        val fallback = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+            data = android.net.Uri.fromParts("package", context.packageName, null)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        runCatching { context.startActivity(fallback) }
+    }
 }

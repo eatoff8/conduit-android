@@ -57,6 +57,10 @@ class UnifiedPushReceiver : BroadcastReceiver() {
                 Log.w(TAG, "UnifiedPush registration failed")
             }
             is UnifiedPushProtocol.Event.Message -> {
+                if (TokenProofChallenges.isChallengePayload(event.payload)) {
+                    TokenProofChallenges.nonceFromPayload(event.payload)?.let { app.pushService.onTokenChallenge(it) }
+                    return
+                }
                 app.pushNotifier.handle(event.payload, collapseId = event.collapseId)
             }
         }

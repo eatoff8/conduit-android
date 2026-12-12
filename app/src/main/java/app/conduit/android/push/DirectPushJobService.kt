@@ -70,6 +70,7 @@ class DirectPushJobService : JobService() {
             val info = JobInfo.Builder(JOB_ID, component)
                 .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
                 .setPeriodic(PERIODIC_INTERVAL_MS, FLEX_MS)
+                .setPersisted(true)
                 .build()
             scheduler.schedule(info)
         }

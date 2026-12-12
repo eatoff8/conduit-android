@@ -41,11 +41,14 @@ class PushNotifierChannelsTest {
     private fun notifier() = PushNotifier(context, InMemoryPushStore(), MemorySeenStore())
 
     @Test
-    fun ensureChannelsCreatesApprovalsAndRepliesChannels() {
+    fun ensureChannelsCreatesApprovalsRepliesPassiveAndLiveConnectionChannels() {
         assertNull(manager.getNotificationChannel("approvals"))
         assertNull(manager.getNotificationChannel("replies"))
+        assertNull(manager.getNotificationChannel("passive"))
+        assertNull(manager.getNotificationChannel(DirectNotificationService.CHANNEL_LIVE_CONNECTION))
 
         notifier().ensureChannels()
+        DirectNotificationService.ensureChannel(context)
 
         val approvals = manager.getNotificationChannel("approvals")
         assertNotNull("approvals channel", approvals)
@@ -54,6 +57,14 @@ class PushNotifierChannelsTest {
         val replies = manager.getNotificationChannel("replies")
         assertNotNull("replies channel", replies)
         assertEquals(NotificationManager.IMPORTANCE_DEFAULT, replies!!.importance)
+
+        val passive = manager.getNotificationChannel("passive")
+        assertNotNull("passive channel", passive)
+        assertEquals(NotificationManager.IMPORTANCE_LOW, passive!!.importance)
+
+        val live = manager.getNotificationChannel(DirectNotificationService.CHANNEL_LIVE_CONNECTION)
+        assertNotNull("live_connection channel", live)
+        assertEquals(NotificationManager.IMPORTANCE_MIN, live!!.importance)
     }
 
     @Test
