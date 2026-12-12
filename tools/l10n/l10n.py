@@ -1054,6 +1054,8 @@ OVERRIDES = {
     "Downloaded APK is empty": {"zh-Hant": "已下載的 APK 為空", "zh-Hans": "已下载的 APK 为空"},
     "Downloaded APK failed SHA-256 integrity verification": {"zh-Hant": "已下載的 APK 未通過 SHA-256 完整性驗證", "zh-Hans": "已下载的 APK 未通过 SHA-256 完整性校验"},
     "Blocked untrusted update URL": {"zh-Hant": "已封鎖不受信任的更新網址", "zh-Hans": "已拦截不受信任的更新网址"},
+    "Show chat preview in session list": {"zh-Hant": "在工作階段清單顯示聊天預覽", "zh-Hans": "在会话列表显示聊天预览"},
+    "Each chat shows its newest message under its name. Turn this off for a plainer list with only names and times.": {"zh-Hant": "每個聊天都會在名稱下方顯示最新一則訊息。關閉後，清單只顯示名稱與時間，版面更簡潔。", "zh-Hans": "每个聊天都会在名称下方显示最新一条消息。关闭后，列表只显示名称与时间，版面更简洁。"},
 }
 
 def cmd_gen(cat):

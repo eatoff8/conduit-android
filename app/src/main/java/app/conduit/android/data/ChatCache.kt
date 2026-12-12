@@ -8,6 +8,9 @@ import app.conduit.android.proto.SessionSummary
 import app.conduit.android.proto.ToolStep
 import java.io.File
 import java.security.MessageDigest
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -49,6 +52,25 @@ class ChatCache(
 
     /** Whether there is a directory to write to (tests may pass none). */
     val enabled: Boolean get() = root != null
+
+    /**
+     * Each saved transcript's newest shown message ([SessionSubtitle]),
+     * keyed by its file's absolute path, worked out once when the copy is
+     * read or written: the Chats list reads these while drawing rows, so
+     * a row never re-reads a file per frame (issue #150). A transcript
+     * with no copy maps to null, so unopened chats are not re-stat'd on
+     * every publish either; [saveTranscript] refreshes the entry.
+     */
+    private val latestSnippets = mutableMapOf<String, String?>()
+
+    private val _snippetRevision = MutableStateFlow(0L)
+
+    /**
+     * Bumped whenever a saved transcript's newest message may have
+     * changed (written, forgotten, wiped, trimmed away). The Chats list
+     * collects this and re-derives its subtitles; no poller involved.
+     */
+    val snippetRevision: StateFlow<Long> = _snippetRevision.asStateFlow()
 
     // ------------------------------------------------------------------
     // Chats list
@@ -93,7 +115,28 @@ class ChatCache(
         val rows = (obj["messages"] as? JsonArray) ?: return null
         val messages = rows.mapNotNull { decodeMessage(it) }
         if (messages.isEmpty() && rows.isNotEmpty()) return null
-        return SavedTranscript(sessionId, obj.long("saved_at") ?: 0L, messages)
+        val transcript = SavedTranscript(sessionId, obj.long("saved_at") ?: 0L, messages)
+        latestSnippets[file.absolutePath] = SessionSubtitle.fromMessages(messages)
+        return transcript
+    }
+
+    /**
+     * The newest shown message in this scope's saved copy of a chat, as
+     * its one-line snippet (issue #150), or null when the chat was never
+     * opened on this device (or its copy holds nothing to show). The
+     * first ask reads the copy once; later asks are a map lookup until
+     * the copy is saved, forgotten or trimmed.
+     */
+    @Synchronized
+    fun latestSnippet(dashboard: String, profile: String, sessionId: String): String? {
+        if (sessionId.isBlank()) return null
+        val file = transcriptFile(dashboard, profile, sessionId) ?: return null
+        val key = file.absolutePath
+        if (latestSnippets.containsKey(key)) return latestSnippets[key]
+        loadTranscript(dashboard, profile, sessionId) // remembers the snippet when a copy exists
+        if (latestSnippets.containsKey(key)) return latestSnippets[key]
+        latestSnippets[key] = null
+        return null
     }
 
     /**
@@ -113,6 +156,7 @@ class ChatCache(
         if (sessionId.isBlank()) return false
         val storable = messages.filter { it.role != Role.Clarify && !it.pending }
         if (storable.isEmpty()) return false
+        val file = transcriptFile(dashboard, profile, sessionId) ?: return false
         val existing = loadTranscript(dashboard, profile, sessionId)
         if (existing != null) {
             val onDisk = existing.messages.mapNotNull { it.timestamp }.maxOrNull()
@@ -120,7 +164,6 @@ class ChatCache(
             if (onDisk != null && incoming != null && onDisk > incoming + TIMESTAMP_SLACK) return false
             if (existing.messages == storable && savedAt - existing.savedAt < UNCHANGED_REWRITE_MS) return true
         }
-        val file = transcriptFile(dashboard, profile, sessionId) ?: return false
         val json = buildJsonObject {
             put("version", FORMAT_VERSION)
             put("session_id", sessionId)
@@ -128,14 +171,21 @@ class ChatCache(
             put("messages", JsonArray(storable.map(::encodeMessage)))
         }
         if (!writeAtomically(file, json.toString())) return false
+        latestSnippets[file.absolutePath] = SessionSubtitle.fromMessages(storable)
         trimScope(file.parentFile ?: return true, keep = file)
+        _snippetRevision.value += 1
         return true
     }
 
     /** Forgets one conversation's saved rows (deleted or archived from this phone). */
     @Synchronized
     fun removeTranscript(dashboard: String, profile: String, sessionId: String) {
-        transcriptFile(dashboard, profile, sessionId)?.delete()
+        val file = transcriptFile(dashboard, profile, sessionId) ?: return
+        file.delete()
+        if (latestSnippets.containsKey(file.absolutePath)) {
+            latestSnippets.remove(file.absolutePath)
+            _snippetRevision.value += 1
+        }
     }
 
     // ------------------------------------------------------------------
@@ -146,13 +196,22 @@ class ChatCache(
     @Synchronized
     fun wipeAll() {
         root?.deleteRecursively()
+        if (latestSnippets.isNotEmpty()) {
+            latestSnippets.clear()
+            _snippetRevision.value += 1
+        }
     }
 
     /** Remove Dashboard: forget the address's cache, whichever profile was last shown. */
     @Synchronized
     fun wipeDashboard(dashboard: String) {
         if (dashboard.isBlank()) return
-        File(root ?: return, scopeKey(dashboard)).deleteRecursively()
+        val directory = File(root ?: return, scopeKey(dashboard))
+        directory.deleteRecursively()
+        val prefix = directory.absolutePath + File.separator
+        val forgotten = latestSnippets.keys.filter { it.startsWith(prefix) }
+        forgotten.forEach { latestSnippets.remove(it) }
+        if (forgotten.isNotEmpty()) _snippetRevision.value += 1
     }
 
     // ------------------------------------------------------------------
@@ -213,6 +272,7 @@ class ChatCache(
             if (count <= maxTranscripts && bytes <= maxScopeBytes) break
             val length = file.length()
             if (file.delete()) {
+                latestSnippets.remove(file.absolutePath)
                 count -= 1
                 bytes -= length
             }
@@ -227,6 +287,7 @@ class ChatCache(
         put("id", s.id)
         put("title", s.title)
         s.preview?.let { put("preview", it) }
+        s.lastMessagePreview?.let { put("last_message_preview", it) }
         s.updatedAt?.let { put("updated_at", it) }
         s.profile?.let { put("profile", it) }
         put("archived", s.archived)
@@ -242,6 +303,7 @@ class ChatCache(
             id = id,
             title = obj.string("title") ?: "",
             preview = obj.string("preview"),
+            lastMessagePreview = obj.string("last_message_preview")?.takeIf { it.isNotBlank() },
             updatedAt = obj.double("updated_at"),
             profile = obj.string("profile")?.takeIf { it.isNotBlank() },
             archived = obj.boolean("archived") ?: false,
