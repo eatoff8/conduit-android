@@ -83,6 +83,8 @@ class FakeConnection(val signInError: Throwable? = null) : ConduitConnection {
     var resumeMessages: List<ChatMessage> = emptyList()
     var resumeRunning: Boolean = false
     var resumeError: Throwable? = null
+    /** Per-id resume failures, thrown before [resumeError]/[resumeHandler]; ids not named pass. */
+    val resumeErrorsById = mutableMapOf<String, Throwable>()
     var resumeHandler: ((String, String?) -> Resumed)? = null
     /** Events the gateway sends while the resume answer is on its way. */
     var resumeEmits: List<StreamEvent> = emptyList()
@@ -90,6 +92,19 @@ class FakeConnection(val signInError: Throwable? = null) : ConduitConnection {
     // approval
     val approvalCalls = mutableListOf<Pair<Approval, String>>()
     var approvalError: Throwable? = null
+
+    // waiting approval answered from a push/row (`POST /waiting/approval`, #145)
+    data class WaitingApprovalCall(val approval: Approval, val choice: String, val profile: String?)
+    val waitingApprovalCalls = mutableListOf<WaitingApprovalCall>()
+    var waitingApprovalOutcome: app.conduit.android.push.ApprovalAnswerOutcome =
+        app.conduit.android.push.ApprovalAnswerOutcome.Answered
+    var waitingApprovalError: Throwable? = null
+
+    // bot chat lookup for a workstream tap's Bot Chat surface (#145)
+    var botChatRows: List<app.conduit.android.proto.BotChatLookupRow>? = null
+    var botChatCreateResult: String? = null
+    val botChatFindCalls = mutableListOf<String>()
+    val botChatCreateCalls = mutableListOf<String>()
 
     // clarify (plan 2, task 2.4)
     data class ClarifyCall(val requestId: String, val questionId: String?, val answer: String)
@@ -179,6 +194,7 @@ class FakeConnection(val signInError: Throwable? = null) : ConduitConnection {
             resumeEmits.forEach { events.tryEmit(it) }
             kotlinx.coroutines.yield()
         }
+        resumeErrorsById[stored]?.let { throw it }
         resumeHandler?.let { return it(stored, profile) }
         resumeError?.let { throw it }
         resumeResult?.let { return it }
@@ -251,6 +267,22 @@ class FakeConnection(val signInError: Throwable? = null) : ConduitConnection {
     override suspend fun answerApproval(a: Approval, choice: String) {
         approvalCalls += a to choice
         approvalError?.let { throw it }
+    }
+
+    override suspend fun answerWaitingApproval(a: Approval, choice: String, profile: String?): app.conduit.android.push.ApprovalAnswerOutcome {
+        waitingApprovalCalls += WaitingApprovalCall(a, choice, profile)
+        waitingApprovalError?.let { throw it }
+        return waitingApprovalOutcome
+    }
+
+    override suspend fun findBotChatSession(profile: String): List<app.conduit.android.proto.BotChatLookupRow>? {
+        botChatFindCalls += profile
+        return botChatRows
+    }
+
+    override suspend fun createBotChat(profile: String): String? {
+        botChatCreateCalls += profile
+        return botChatCreateResult
     }
 
     override suspend fun answerClarify(requestId: String, questionId: String?, answer: String): ClarifyOutcome {

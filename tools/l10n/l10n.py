@@ -299,6 +299,7 @@ OVERRIDES = {
     "Rings like a phone call when Hermes calls you.": {"zh-Hant": "Hermes 呼叫你時，會像一般電話一樣響起。", "zh-Hans": "Hermes 呼叫你时，会像一般电话一样响起。"},
     "Calls from Hermes you didn't answer.": {"zh-Hant": "你未接聽的 Hermes 來電。", "zh-Hans": "你未接听的 Hermes 来电。"},
     "This bot's chat could not be looked up. Try again.": {"zh-Hant": "找不到這個機器人的聊天室，請再試一次。", "zh-Hans": "找不到这个机器人的聊天室，请再试一次。"},
+    "Hermes is waiting on an approval, but Conduit couldn't open that chat. Go back and try again.": {"zh-Hant": "Hermes 正在等待一項核准，但 Conduit 無法開啟該聊天室。請返回後再試一次。", "zh-Hans": "Hermes 正在等待一项批准，但 Conduit 无法打开该聊天室。请返回后重试。"},
     "You are %s, a persistent named agent (profile `%s`) on this machine.": {"zh-Hant": "你是 %s，是一台機器上具名且持續存在的代理程式（設定檔 `%s`）。", "zh-Hans": "你是 %s，是这台机器上具名且持续存在的代理（配置文件 `%s`）。"},
     "Hermes sent a profile the app can't read.": {"zh-Hant": "Hermes 傳回的設定檔無法讀取。", "zh-Hans": "Hermes 返回的配置文件无法读取。"},
     "Could not build a safe Hermes request (invalid toolset name).": {"zh-Hant": "無法建立安全的 Hermes 請求（工具集名稱無效）。", "zh-Hans": "无法建立安全的 Hermes 请求（工具集名称无效）。"},

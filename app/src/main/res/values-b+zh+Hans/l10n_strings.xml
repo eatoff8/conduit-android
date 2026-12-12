@@ -1332,6 +1332,7 @@
     <string name="l_80c557e536b8" formatted="false">"所有人回答"</string>
     <string name="l_80d7dc789e70" formatted="false">"本轮失败"</string>
     <string name="l_80e5b63db804" formatted="false">"供 Hermes 使用的健康数据"</string>
+    <string name="l_80feae5ac6ac" formatted="false">"Hermes 正在等待一项批准，但 Conduit 无法打开该聊天室。请返回后重试。"</string>
     <string name="l_80ff2ee99a22" formatted="false">"Grok Live 拒绝了连接：%s"</string>
     <string name="l_8109e6b03ffd" formatted="false">"开启后，当你在 Hermes Desktop、仪表板或终端中与 Hermes 交谈，或在 Conduit 中打开了该聊天时，它会等更久（最多 10 分钟）再打电话，此时请求失败只会发送通知。"</string>
     <string name="l_8137f9f0343b" formatted="false">"编写配置的描述。"</string>

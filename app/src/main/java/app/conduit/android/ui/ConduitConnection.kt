@@ -144,6 +144,20 @@ interface ConduitConnection {
     /** `approval.respond {session_id, request_id, choice}`. */
     suspend fun answerApproval(a: Approval, choice: String)
 
+    /**
+     * Answers an approval drawn from a push/`/waiting` row whose chat could
+     * not be resumed, through the host plugin's `POST /waiting/approval`
+     * (#145): [choice] is only `once` or `deny` there — the caller maps an
+     * approve-side choice to `once`. The default (a connection with no
+     * dashboard route) answers nothing.
+     */
+    suspend fun answerWaitingApproval(
+        a: Approval,
+        choice: String,
+        profile: String?,
+    ): app.conduit.android.push.ApprovalAnswerOutcome =
+        app.conduit.android.push.ApprovalAnswerOutcome.Failed
+
     // --- clarify (plan 2, task 2.4) ---
 
     /**
@@ -401,6 +415,34 @@ class ConnectionAdapter(val inner: Connection) : ConduitConnection {
     override suspend fun branchSession(id: String, throughCount: Int?, idempotencyKey: String?): String =
         inner.branchSession(id, throughCount, idempotencyKey)
     override suspend fun answerApproval(a: Approval, choice: String) = inner.answerApproval(a, choice)
+
+    override suspend fun answerWaitingApproval(
+        a: Approval,
+        choice: String,
+        profile: String?,
+    ): app.conduit.android.push.ApprovalAnswerOutcome {
+        val target = app.conduit.android.push.ApprovalAnswerTarget(
+            dashboardId = null,
+            gatewayId = null,
+            profile = profile,
+            sessionId = a.sessionId,
+            commandSha = a.commandSha,
+        )
+        return try {
+            val response = inner.dashboardPluginRequest(
+                method = "POST",
+                path = app.conduit.android.push.NotificationActions.answerPath,
+                profile = profile?.trim()?.takeIf { it.isNotEmpty() } ?: "default",
+                query = emptyList(),
+                body = target.body(approve = choice != "deny"),
+            )
+            app.conduit.android.push.ApprovalAnswerOutcome.from(response)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            app.conduit.android.push.ApprovalAnswerOutcome.Failed
+        }
+    }
 
     override suspend fun answerClarify(requestId: String, questionId: String?, answer: String): ClarifyOutcome =
         inner.answerClarify(requestId, questionId, answer)

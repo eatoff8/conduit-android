@@ -944,6 +944,7 @@
     <string name="l_80c557e536b8" formatted="false">"모두가 답해요"</string>
     <string name="l_80d7dc789e70" formatted="false">"턴 실패"</string>
     <string name="l_80e5b63db804" formatted="false">"Hermes용 건강 데이터"</string>
+    <string name="l_80feae5ac6ac" formatted="false">"Hermes is waiting on an approval, but Conduit couldn't open that chat. Go back and try again."</string>
     <string name="l_80ff2ee99a22" formatted="false">"Grok Live가 연결을 거부했어요: %s"</string>
     <string name="l_8109e6b03ffd" formatted="false">"켜 두면 Hermes Desktop, 대시보드, 터미널에서 대화 중이거나 Conduit에서 채팅을 열어 두었을 때 Hermes가 전화하기 전에 더 오래(최대 10분) 기다려요. 이때 실패한 요청은 알림만 보내요."</string>
     <string name="l_8137f9f0343b" formatted="false">"프로필 설명을 작성합니다."</string>

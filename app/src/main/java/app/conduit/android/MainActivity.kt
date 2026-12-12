@@ -190,6 +190,14 @@ class MainActivity : FragmentActivity() {
                             .orEmpty()
                             .filterNotNull(),
                     ),
+                    workRef = intent.getStringExtra(PushNotifier.EXTRA_WORK_REF),
+                    decision = intent.getStringExtra(PushNotifier.EXTRA_DECISION)?.let { text ->
+                        runCatching {
+                            kotlinx.serialization.json.Json.parseToJsonElement(text) as? kotlinx.serialization.json.JsonObject
+                        }.getOrNull()
+                    },
+                    command = intent.getStringExtra(PushNotifier.EXTRA_COMMAND),
+                    description = intent.getStringExtra(PushNotifier.EXTRA_DESCRIPTION),
                 ),
             )
         }

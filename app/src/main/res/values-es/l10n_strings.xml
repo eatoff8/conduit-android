@@ -972,6 +972,7 @@
     <string name="l_80c557e536b8" formatted="false">"Responden todos"</string>
     <string name="l_80d7dc789e70" formatted="false">"Turno fallido"</string>
     <string name="l_80e5b63db804" formatted="false">"Datos de salud para Hermes"</string>
+    <string name="l_80feae5ac6ac" formatted="false">"Hermes is waiting on an approval, but Conduit couldn't open that chat. Go back and try again."</string>
     <string name="l_80ff2ee99a22" formatted="false">"Grok Live rechazó la conexión: %s"</string>
     <string name="l_8109e6b03ffd" formatted="false">"Si está activado, Hermes espera más antes de llamar, hasta 10 minutos, mientras hablas con él en Hermes Desktop, el panel o un terminal, o tienes el chat abierto en Conduit, y ahí una solicitud fallida solo envía una notificación."</string>
     <string name="l_8137f9f0343b" formatted="false">"Escribe la descripción de un perfil."</string>

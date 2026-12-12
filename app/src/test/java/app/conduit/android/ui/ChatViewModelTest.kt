@@ -11,7 +11,11 @@ import app.conduit.android.net.AuthMode
 import app.conduit.android.net.RpcError
 import app.conduit.android.net.RpcSocketClosedException
 import app.conduit.android.net.SocketState
+import app.conduit.android.push.ApprovalAnswerOutcome
+import app.conduit.android.push.WaitingApprovalHandoff
+import app.conduit.android.push.WaitingChatOpen
 import app.conduit.android.proto.Approval
+import app.conduit.android.proto.ApprovalStatus
 import app.conduit.android.proto.BotProfile
 import app.conduit.android.proto.BotRosterSnapshot
 import app.conduit.android.proto.ChatMessage
@@ -48,8 +52,12 @@ class ChatViewModelTest {
     @Before fun setUp() {
         Dispatchers.setMain(dispatcher)
         HeldSends.clear()
+        WaitingApprovalHandoff.clear()
     }
-    @After fun tearDown() { Dispatchers.resetMain() }
+    @After fun tearDown() {
+        WaitingApprovalHandoff.clear()
+        Dispatchers.resetMain()
+    }
 
     // --- seeding ---
 
@@ -705,6 +713,156 @@ class ChatViewModelTest {
         advanceUntilIdle()
 
         assertTrue("nothing to answer, nothing sent", conn.approvalCalls.isEmpty())
+        assertTrue(conn.waitingApprovalCalls.isEmpty())
+    }
+
+    // --- a notification tap for a bot workstream (#145) ---
+
+    private fun notFound() = RpcError(4000, "not_found", null, method = "session.resume")
+
+    private fun waitingApproval() = Approval(
+        sessionId = "hook-1",
+        requestId = "req-1",
+        command = "deploy --prod",
+        description = "Run it?",
+        commandSha = "0".repeat(64),
+        answerViaWaitingPost = true,
+    )
+
+    @Test
+    fun `a tap resume that misses not_found tries the next id the row listed`() = runTest {
+        val conn = FakeConnection()
+        conn.resumeErrorsById["hook-1"] = notFound()
+        val approval = Approval(sessionId = "live-turn", requestId = "req-9", command = "ls", description = null)
+        conn.resumeResult = app.conduit.android.data.Resumed(
+            ids = ChatIds(live = "live-turn", stored = "local-turn-1"),
+            messages = emptyList(),
+            running = true,
+            approval = approval,
+        )
+        WaitingApprovalHandoff.put("hook-1", WaitingChatOpen(approvalTap = true))
+
+        val vm = ChatViewModel.forStored(
+            conn, "hook-1",
+            alternateSessionIds = listOf("local-turn-1", "stored-1"),
+        )
+        advanceUntilIdle()
+
+        assertEquals(listOf("hook-1", "local-turn-1"), conn.resumeCalls)
+        assertEquals("local-turn-1", vm.ids.stored)
+        assertEquals(approval, vm.state.value.approval)
+        assertNull(vm.state.value.error)
+    }
+
+    @Test
+    fun `when no id resumes a tap drawn approval shows inline and answers through the waiting route`() = runTest {
+        val conn = FakeConnection()
+        conn.resumeErrorsById["hook-1"] = notFound()
+        conn.resumeErrorsById["local-turn-1"] = notFound()
+        conn.resumeErrorsById["stored-1"] = notFound()
+        val approval = waitingApproval()
+        WaitingApprovalHandoff.put(
+            "hook-1",
+            WaitingChatOpen(approval = approval, approvalTap = true),
+        )
+
+        val vm = ChatViewModel.forStored(
+            conn, "hook-1",
+            alternateSessionIds = listOf("local-turn-1", "stored-1"),
+        )
+        advanceUntilIdle()
+
+        assertEquals(listOf("hook-1", "local-turn-1", "stored-1"), conn.resumeCalls)
+        assertEquals(approval, vm.state.value.approval)
+        assertNull(vm.state.value.error)
+
+        // The shared card's Always reaches the waiting route as Once: that
+        // route knows only once/deny, and never more than once (#145).
+        vm.answerApproval("always")
+        advanceUntilIdle()
+
+        assertEquals(
+            listOf(FakeConnection.WaitingApprovalCall(approval, "once", "default")),
+            conn.waitingApprovalCalls,
+        )
+        assertTrue("approval.respond is not used for a drawn card", conn.approvalCalls.isEmpty())
+        assertNull(vm.state.value.approval)
+    }
+
+    @Test
+    fun `an inline approval the host no longer waits on stays answerable with why`() = runTest {
+        val conn = FakeConnection()
+        conn.resumeErrorsById["hook-1"] = notFound()
+        conn.waitingApprovalOutcome = ApprovalAnswerOutcome.NotWaiting
+        val approval = waitingApproval()
+        WaitingApprovalHandoff.put(
+            "hook-1",
+            WaitingChatOpen(approval = approval, approvalTap = true),
+        )
+
+        val vm = ChatViewModel.forStored(conn, "hook-1")
+        advanceUntilIdle()
+        assertEquals(approval, vm.state.value.approval)
+
+        vm.answerApproval("deny")
+        advanceUntilIdle()
+
+        assertEquals(
+            listOf(FakeConnection.WaitingApprovalCall(approval, "deny", "default")),
+            conn.waitingApprovalCalls,
+        )
+        assertEquals(ApprovalStatus.Pending, vm.state.value.approval?.status)
+        assertEquals("Hermes wasn't waiting on it any more. Tap to open the chat.", vm.state.value.error)
+    }
+
+    @Test
+    fun `an exhausted approval tap with no decision says what waits instead of a bare refusal`() = runTest {
+        val conn = FakeConnection()
+        conn.resumeErrorsById["hook-1"] = notFound()
+        conn.resumeErrorsById["local-turn-1"] = notFound()
+        WaitingApprovalHandoff.put("hook-1", WaitingChatOpen(approvalTap = true))
+
+        val vm = ChatViewModel.forStored(conn, "hook-1", alternateSessionIds = listOf("local-turn-1"))
+        advanceUntilIdle()
+
+        assertEquals(listOf("hook-1", "local-turn-1"), conn.resumeCalls)
+        assertNull(vm.state.value.approval)
+        assertEquals(
+            "Hermes is waiting on an approval, but Conduit couldn't open that chat. Go back and try again.",
+            vm.state.value.error,
+        )
+    }
+
+    @Test
+    fun `a resume failure that is not not_found does not try the next id`() = runTest {
+        val conn = FakeConnection()
+        conn.resumeErrorsById["hook-1"] = RpcError(4000, "invalid_params", null, method = "session.resume")
+        WaitingApprovalHandoff.put(
+            "hook-1",
+            WaitingChatOpen(approval = waitingApproval(), approvalTap = true),
+        )
+
+        val vm = ChatViewModel.forStored(conn, "hook-1", alternateSessionIds = listOf("local-turn-1"))
+        advanceUntilIdle()
+
+        assertEquals(listOf("hook-1"), conn.resumeCalls)
+        assertNull(vm.state.value.approval)
+        assertEquals("Hermes refused session.resume (invalid_params)", vm.state.value.error)
+    }
+
+    @Test
+    fun `a tap handoff for another chat is not taken by this chat`() = runTest {
+        val conn = FakeConnection()
+        WaitingApprovalHandoff.put(
+            "someone-elses-chat",
+            WaitingChatOpen(approval = waitingApproval(), approvalTap = true),
+        )
+
+        val vm = ChatViewModel.forStored(conn, stored)
+        advanceUntilIdle()
+
+        assertEquals(listOf(stored), conn.resumeCalls)
+        assertNull(vm.state.value.approval)
     }
 
     // --- Plan 2 Task 2.1: quote, reactions, steer, queue, slash commands, held sends ---

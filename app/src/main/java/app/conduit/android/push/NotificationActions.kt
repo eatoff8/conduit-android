@@ -1,6 +1,8 @@
 package app.conduit.android.push
 
 import app.conduit.android.data.tr
+import app.conduit.android.proto.Approval
+import app.conduit.android.proto.Parse
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -145,6 +147,18 @@ object NotificationActions {
         } catch (t: Throwable) {
             return null
         }
+        return routingTap(routing)
+    }
+
+    /**
+     * The tap one authenticated routing payload names: its chat (the stored
+     * id when it carries one, else the session id, else the first listed
+     * session id), the alternates derived only from its `session_ids`, the
+     * workstream ref it carries (`work`, a bot workstream's chat) and its
+     * structured decision, so a tap can draw the approval inline when no id
+     * resumes (#145). Null when it names no chat.
+     */
+    fun routingTap(routing: JsonObject): PushTap? {
         val routingSessionIds = (routing["session_ids"] as? JsonArray).orEmpty()
             .mapNotNull {
                 (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.contentOrNull?.trim()?.takeIf { id -> id.isNotEmpty() }
@@ -153,14 +167,53 @@ object NotificationActions {
             ?: routing.text("session_id")
             ?: routingSessionIds.firstOrNull()
             ?: return null
+        val decision = routing["decision"] as? JsonObject
         return PushTap(
             sessionId = chat,
             profile = routing.text("profile"),
             type = routing.text("type"),
             durableSessionId = routing.text("stored_session_id") ?: routing.text("session_key"),
-            hasDecision = routing["decision"] is JsonObject,
+            hasDecision = decision != null,
             hasCall = routing["call"] is JsonObject,
             alternateSessionIds = TapChat.sanitizeAlternates(chat, routingSessionIds),
+            workRef = routing.text("work"),
+            decision = decision,
+            command = decision?.text("command") ?: routing.text("command"),
+            description = decision?.text("description") ?: routing.text("summary") ?: routing.text("description"),
+        )
+    }
+
+    /**
+     * The approval a tap can draw and answer inline when its chat cannot be
+     * resumed (#145): built from the push's structured decision, or from a
+     * plain command the row carried, keyed on the decision's `session_key`
+     * (the id `POST /waiting/approval` takes) and answered through that
+     * route. Null when the tap carries neither — nothing was shown to
+     * approve, so nothing is offered.
+     *
+     * @param fallbackSessionId the id the tap opens, used when the decision
+     * names no session of its own.
+     */
+    fun waitingApproval(tap: PushTap, fallbackSessionId: String): Approval? {
+        val decision = tap.decision
+        val command = decision?.text("command")?.trim()?.takeIf { it.isNotEmpty() }
+            ?: tap.command?.trim()?.takeIf { it.isNotEmpty() }
+        if (decision == null && command == null) return null
+        val sessionId = decision?.text("session_key")?.trim()?.takeIf { it.isNotEmpty() }
+            ?: fallbackSessionId.trim().takeIf { it.isNotEmpty() }
+            ?: return null
+        val base = decision?.let { Parse.approval(it, sessionId) }
+            ?: Approval(
+                sessionId = sessionId,
+                requestId = "",
+                command = command.orEmpty(),
+                description = tap.description,
+            )
+        return base.copy(
+            command = base.command.ifBlank { command.orEmpty() },
+            commandSha = decision?.text("command_sha")?.trim()?.takeIf { it.isNotEmpty() }
+                ?: command?.let { commandSHA(it) },
+            answerViaWaitingPost = true,
         )
     }
 
