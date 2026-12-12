@@ -124,7 +124,9 @@ data class RingFeedPage(
  * computer on every poll), and the call then rings through the same
  * `call.requested` plan the relay path uses. Each sweep also reads the
  * profile's call settings once (when [callsStatus] is wired) and only polls
- * rings while calls are enabled for the profile.
+ * rings while calls are enabled for the profile. Rings are polled for every
+ * profile the host roster names ([ringProfiles]), not only the active one,
+ * so a bot profile's call rings while another bot is on screen.
  *
  * Older hosts returning HTTP 404/405/501 on any endpoint are backed off
  * quietly for [unsupportedBackoffMs] with zero spam; transient network errors
@@ -146,6 +148,17 @@ class DirectHostPushWatcher(
      * fails closed for that sweep: this cycle's rings wait for the next one.
      */
     private val callsStatus: (suspend (String) -> HermesCallsStatus?)? = null,
+    /**
+     * Every profile on the signed-in host (the bot roster's names), read by
+     * [pollOnce] to poll `/calls/rings` for each one, not only the active
+     * profile: a bot profile's call rings this phone while another bot is on
+     * screen too, and the host records such a call only while its rings are
+     * being polled `computer_listens` lately, which a poll of another profile
+     * never satisfies. Null (unwired) keeps the active-profile poll only.
+     * Read at most once per [RINGS_PROFILES_REFRESH_MS]; a failed read keeps
+     * the last good list, and with none, the active profile alone.
+     */
+    private val ringProfiles: (suspend () -> List<String>)? = null,
     /** Persisted per-profile reply watermark read (host epoch seconds); defaults to memory-only for JVM tests. */
     private val readReplyCursor: (String) -> Double? = { null },
     /** Persisted per-profile reply watermark write (host epoch seconds); defaults to no-op for JVM tests. */
@@ -183,6 +196,10 @@ class DirectHostPushWatcher(
 
     /** Per-profile rings-feed cursor (epoch seconds); touched only under [pollMutex], like the polls it serves. */
     private val ringCursors = mutableMapOf<String, Double>()
+
+    /** Last good [ringProfiles] answer and when it was read (clock millis); touched only under [pollMutex]. */
+    private var ringProfileCache: List<String> = emptyList()
+    private var ringProfileFetchedMs: Long = 0L
 
     /** Per-profile reply watermark cache (host epoch seconds), hydrated from [readReplyCursor]. */
     private val replyCursors = mutableMapOf<String, Double>()
@@ -269,17 +286,25 @@ class DirectHostPushWatcher(
             }
         }
 
-        if (nowMs >= ringsUnsupportedUntilMs && ringsGateAllows(profile)) {
-            when (val result = pollRings(profile)) {
-                is PollOutcome.Ok -> {
-                    dispatched += result.dispatched
-                    anySuccess = true
-                }
-                PollOutcome.Unsupported -> {
-                    ringsUnsupportedUntilMs = nowMs + unsupportedBackoffMs
-                }
-                PollOutcome.TransientError -> {
-                    anyTransientError = true
+        // Rings are polled for the active profile and every other profile on
+        // the host the roster names: a bot profile's call must ring (and be
+        // recorded at all) while another bot is on screen, which a poll of
+        // the active profile alone never gives it.
+        if (nowMs >= ringsUnsupportedUntilMs) {
+            for (ringProfile in ringProfilesToPoll(profile, nowMs)) {
+                if (!ringsGateAllows(ringProfile)) continue
+                when (val result = pollRings(ringProfile)) {
+                    is PollOutcome.Ok -> {
+                        dispatched += result.dispatched
+                        anySuccess = true
+                    }
+                    PollOutcome.Unsupported -> {
+                        ringsUnsupportedUntilMs = nowMs + unsupportedBackoffMs
+                        break
+                    }
+                    PollOutcome.TransientError -> {
+                        anyTransientError = true
+                    }
                 }
             }
         }
@@ -340,6 +365,33 @@ class DirectHostPushWatcher(
             count += 1
         }
         return PollOutcome.Ok(count)
+    }
+
+    /**
+     * The profiles whose rings this sweep polls: the active one first, then
+     * the host roster's others ([ringProfiles], read at most once per
+     * [RINGS_PROFILES_REFRESH_MS], keeping its last good answer on failure).
+     * Unwired, the active profile alone, as before.
+     */
+    private suspend fun ringProfilesToPoll(active: String, nowMs: Long): List<String> {
+        val provider = ringProfiles ?: return listOf(active)
+        if (ringProfileCache.isEmpty() || nowMs - ringProfileFetchedMs >= RINGS_PROFILES_REFRESH_MS) {
+            try {
+                val fresh = provider()
+                    .map { it.trim() }
+                    .filter { it.isNotEmpty() }
+                    .distinct()
+                if (fresh.isNotEmpty()) {
+                    ringProfileCache = fresh
+                    ringProfileFetchedMs = nowMs
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                // Keep the last good roster (or the active profile alone).
+            }
+        }
+        return (listOf(active) + ringProfileCache).distinct()
     }
 
     /**
@@ -424,6 +476,31 @@ class DirectHostPushWatcher(
             ringCursors[profile] = if (previous == null) handledChanged else maxOf(previous, handledChanged)
         }
         return PollOutcome.Ok(dispatched)
+    }
+
+    /**
+     * One immediate `/calls/rings` poll for [profile] (under [pollMutex],
+     * outside a sweep), returning how many calls it dispatched: the test
+     * call's own fetch. Before the host's test ring it notes this phone as
+     * asking for [profile]'s rings, which the host requires within its
+     * listens window to record the ring at all; after, it carries the
+     * just-recorded ring to the phone at once instead of waiting for the
+     * next sweep (or a background job many minutes away, past the ring's
+     * late window). No calls-settings gate: the user asked for this ring
+     * by name. An unsupported host backs off as a sweep's rings poll does.
+     */
+    suspend fun pollRingsOnce(profile: String): Int = pollMutex.withLock {
+        val target = profile.trim().ifEmpty { DEFAULT_PROFILE }
+        val nowMs = clock()
+        if (nowMs < ringsUnsupportedUntilMs) return@withLock 0
+        when (val result = pollRings(target)) {
+            is PollOutcome.Ok -> result.dispatched
+            PollOutcome.Unsupported -> {
+                ringsUnsupportedUntilMs = nowMs + unsupportedBackoffMs
+                0
+            }
+            PollOutcome.TransientError -> 0
+        }
     }
 
     internal suspend fun pollReplies(profile: String, nowMs: Long = clock()): PollOutcome {
@@ -649,6 +726,8 @@ class DirectHostPushWatcher(
         const val MUTED_CHATS_PATH = "/api/plugins/conduit_push/notifications/muted-chats"
         const val DEFAULT_PROFILE = "default"
         const val DEFAULT_POLL_INTERVAL_MS = 20_000L
+        /** How long one [ringProfiles] roster read serves sweeps before the next read. */
+        const val RINGS_PROFILES_REFRESH_MS = 5L * 60L * 1000L
         const val MAX_BACKOFF_MS = 5L * 60L * 1000L
         const val UNSUPPORTED_BACKOFF_MS = 10L * 60L * 1000L
         private const val SESSION_REPLIES_LIMIT = 50

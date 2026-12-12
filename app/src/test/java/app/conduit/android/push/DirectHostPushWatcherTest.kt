@@ -466,6 +466,77 @@ class DirectHostPushWatcherTest {
     }
 
     @Test
+    fun `pollOnce polls rings for every roster profile, not only the active one`() = runBlocking {
+        val feed = RingFeedFake(
+            rows = listOf(ringRow("a1b2c3d4e5f6a7b8c9d0e1f2", "done", 1800000000.0)),
+            now = 1800000100.0,
+        )
+        val queried = mutableListOf<String>()
+        val dashboard = DashboardRequest { _, path, profile, query, _ ->
+            when (path) {
+                DirectHostPushWatcher.RINGS_PATH -> {
+                    queried += profile
+                    if (profile == "conduit-chan") feed.answer(query)
+                    else json("""{"rings":[],"now":1800000100.0,"paired":false}""")
+                }
+                else -> json("""{"waiting":[],"questions":[],"replies":[],"cards":[]}""")
+            }
+        }
+        val announced = mutableListOf<DirectAlert>()
+        val watcher = DirectHostPushWatcher(
+            dashboard = dashboard,
+            activeProfile = { "default" },
+            isSignedIn = { true },
+            memory = DirectPollMemory(InMemoryPushStore()),
+            onAlert = { announced += it },
+            callsStatus = { HermesCallsStatus(paired = false, settings = HermesCallSettings(enabled = true)) },
+            ringProfiles = { listOf("default", "conduit-chan") },
+        )
+
+        // The active bot is default, but conduit-chan's ring is polled and
+        // rings: its feed is the only way a bot profile's call is heard.
+        assertEquals(1, watcher.pollOnce())
+        assertEquals(listOf("default", "conduit-chan"), queried)
+        assertEquals(1, announced.size)
+        assertEquals("conduit-chan", announced[0].profile)
+
+        // Each profile's cursor is its own: the next sweep re-polls both
+        // and neither rings again.
+        assertEquals(0, watcher.pollOnce())
+        assertEquals(listOf("default", "conduit-chan", "default", "conduit-chan"), queried)
+    }
+
+    @Test
+    fun `pollRingsOnce fetches another profile's ring at once and only once`() = runBlocking {
+        val feed = RingFeedFake(
+            rows = listOf(ringRow("a1b2c3d4e5f6a7b8c9d0e1f2", "done", 1800000000.0)),
+            now = 1800000100.0,
+        )
+        val dashboard = DashboardRequest { _, path, _, query, _ ->
+            if (path == DirectHostPushWatcher.RINGS_PATH) feed.answer(query)
+            else json("""{"waiting":[],"cards":[]}""")
+        }
+        val announced = mutableListOf<DirectAlert>()
+        val watcher = DirectHostPushWatcher(
+            dashboard = dashboard,
+            activeProfile = { "default" },
+            isSignedIn = { true },
+            memory = DirectPollMemory(InMemoryPushStore()),
+            onAlert = { announced += it },
+        )
+
+        // No calls-settings gate and no active-profile limit: the test
+        // call's own fetch, by name, dispatching the recorded ring.
+        assertEquals(1, watcher.pollRingsOnce("conduit-chan"))
+        assertEquals(1, announced.size)
+        assertEquals("conduit-chan", announced[0].profile)
+
+        assertEquals(0, watcher.pollRingsOnce("conduit-chan"))
+        assertEquals(listOf(null, 1800000000.0), feed.afters)
+        assertEquals(1, announced.size)
+    }
+
+    @Test
     fun `pollOnce does not poll rings while calls are disabled for the profile`() = runBlocking {
         var enabled = false
         var ringsCalls = 0
