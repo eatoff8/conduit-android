@@ -22,6 +22,13 @@ data class SessionSummary(
      * listing didn't carry it.
      */
     val unread: Boolean? = null,
+    /**
+     * The host's newest-message preview (`last_message_preview`), when it
+     * sends one: unlike [preview] (the first prompt), it follows the chat.
+     * Nil on today's hosts; the list then falls back to the newest message
+     * in the phone's saved copy (issue #150).
+     */
+    val lastMessagePreview: String? = null,
 )
 
 /** The identity a session PATCH/DELETE carries (`GET …/mutation-snapshot`). */

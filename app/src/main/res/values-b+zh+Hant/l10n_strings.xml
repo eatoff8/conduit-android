@@ -1930,6 +1930,7 @@
     <string name="l_ba164282ffe9" formatted="false">"無法連線到你的語音伺服器。"</string>
     <string name="l_ba20f294bc39" formatted="false">"對此回覆加上表情回應"</string>
     <string name="l_ba36b00ab3d0" formatted="false">"只接受 GET 回呼。"</string>
+    <string name="l_ba389c8fb4f9" formatted="false">"每個聊天都會在名稱下方顯示最新一則訊息。關閉後，清單只顯示名稱與時間，版面更簡潔。"</string>
     <string name="l_ba7a94241a78" formatted="false">"用兩個或以上機器人開始一個。"</string>
     <string name="l_ba9081f084ad" formatted="false">"已移至「已完成並清理」。Pulse 沒有從中學習任何內容。"</string>
     <string name="l_bad3509736ea" formatted="false">"Hermes 傳回了無效的 Qwen Live 權杖。"</string>
@@ -2470,6 +2471,7 @@
     <string name="l_edeba88513b9" formatted="false">"輪詢同步"</string>
     <string name="l_edf95fb10ed1" formatted="false">"請檢查 Hermes 的網頁應用程式目前是否正在執行：閘道的網頁應用程式（config.yaml 中的 webapp.enabled）或獨立執行的 `hermes dashboard`。如果其中一個正在執行，就繼續用它，並告訴我它使用哪個連接埠。如果都沒有在執行，請在閘道上開啟網頁應用程式，而不要另外啟動一個 `hermes dashboard`。請確保儀表板的身分驗證保持啟用。"</string>
     <string name="l_edfb4c56600a" formatted="false">"打開模型與執行設定"</string>
+    <string name="l_ee40ac7be9d8" formatted="false">"在工作階段清單顯示聊天預覽"</string>
     <string name="l_ee6d6afa9f3a" formatted="false">"指令碼"</string>
     <string name="l_ee87a4049b65" formatted="false">"Hermes 不接受該回答。"</string>
     <string name="l_eeabad79a71f" formatted="false">"僅最新位置"</string>

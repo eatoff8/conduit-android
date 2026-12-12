@@ -72,6 +72,7 @@ import app.conduit.android.ui.theme.CustomAccentColor
 import app.conduit.android.ui.theme.CustomAccentColorPick
 import app.conduit.android.ui.theme.SettingsSegmentedBar
 import app.conduit.android.ui.theme.SettingsSubpageScaffold
+import app.conduit.android.ui.theme.SettingsToggleRow
 import app.conduit.android.ui.theme.ThemePreference
 import app.conduit.android.ui.theme.conduitPressable
 
@@ -160,7 +161,22 @@ fun AppearanceSettingsScreen(onBack: () -> Unit) {
             }
         }
 
-        // 4. App language
+        // 4. Chat preview in the session list (issue #150)
+        item(key = "chat-preview") {
+            ConduitSectionHeader(title = tr("Chats"), horizontalPadding = 0.dp)
+            ConduitSettingsCard(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    SettingsToggleRow(
+                        title = tr("Show chat preview in session list"),
+                        subtitle = tr("Each chat shows its newest message under its name. Turn this off for a plainer list with only names and times."),
+                        checked = AppearanceSettings.showChatPreview,
+                        onCheckedChange = { AppearanceSettings.setShowChatPreview(context, it) },
+                    )
+                }
+            }
+        }
+
+        // 5. App language
         item(key = "app-language") {
             ConduitSectionHeader(title = tr("App language"), horizontalPadding = 0.dp)
             ConduitSettingsCard(modifier = Modifier.fillMaxWidth()) {

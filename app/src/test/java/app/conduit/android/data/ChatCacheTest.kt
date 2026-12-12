@@ -148,6 +148,71 @@ class ChatCacheTest {
         assertTrue(cache.loadList("https://two.example", "default") != null)
     }
 
+    // --- newest-message snippets for the session list (issue #150) ---
+
+    @Test
+    fun `latestSnippet reads the newest shown message of the saved copy`() {
+        val cache = cache()
+        val messages = listOf(
+            message("u1", "the opening prompt", timestamp = 1.0),
+            message("a1", "the latest reply\nwith a newline", timestamp = 2.0),
+            ChatMessage(id = "s1", role = Role.System, text = "A trailing notice.", timestamp = 3.0),
+            message("a2", "", timestamp = 4.0),
+        )
+
+        assertTrue(cache.saveTranscript("https://one.example", "default", "s1", messages))
+        assertEquals(
+            "the latest reply with a newline",
+            cache.latestSnippet("https://one.example", "default", "s1"),
+        )
+        // A fresh cache over the same files derives it from disk, once.
+        assertEquals(
+            "the latest reply with a newline",
+            cache().latestSnippet("https://one.example", "default", "s1"),
+        )
+    }
+
+    @Test
+    fun `latestSnippet follows a streamed message saved after the first read`() {
+        val cache = cache()
+        val first = listOf(message("u1", "the opening prompt", timestamp = 1.0))
+        assertTrue(cache.saveTranscript("https://one.example", "default", "s1", first))
+        assertEquals("the opening prompt", cache.latestSnippet("https://one.example", "default", "s1"))
+        val revision = cache.snippetRevision.value
+
+        val streamed = first + listOf(
+            message("a1", "the streamed reply", timestamp = 2.0),
+            message("u2", "and my follow-up", timestamp = 3.0),
+        )
+        assertTrue(cache.saveTranscript("https://one.example", "default", "s1", streamed))
+        assertEquals("and my follow-up", cache.latestSnippet("https://one.example", "default", "s1"))
+        assertTrue(cache.snippetRevision.value > revision)
+    }
+
+    @Test
+    fun `latestSnippet is null for a chat never opened on this device`() {
+        val cache = cache()
+        assertNull(cache.latestSnippet("https://one.example", "default", "never-opened"))
+        // Saving another chat does not invent one here.
+        assertTrue(cache.saveTranscript(
+            "https://one.example", "default", "s1",
+            listOf(message("u1", "hello", timestamp = 1.0)),
+        ))
+        assertNull(cache.latestSnippet("https://one.example", "default", "never-opened"))
+        // Forgetting the saved chat forgets its snippet too.
+        cache.removeTranscript("https://one.example", "default", "s1")
+        assertNull(cache.latestSnippet("https://one.example", "default", "s1"))
+    }
+
+    @Test
+    fun `a saved list keeps the host newest-message preview`() {
+        val cache = cache()
+        val newest = row("a").copy(lastMessagePreview = "the newest words")
+        cache.saveList("https://one.example", "default", listOf(newest))
+
+        assertEquals("the newest words", cache.loadList("https://one.example", "default")!!.sessions.single().lastMessagePreview)
+    }
+
     @Test
     fun `a pre-fix cached cron preamble heals into a system row on decode`() {
         val cache = cache()

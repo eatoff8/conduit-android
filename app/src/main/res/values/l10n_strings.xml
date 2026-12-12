@@ -1993,6 +1993,7 @@
     <string name="l_ba164282ffe9" formatted="false">"Could not reach your speech server."</string>
     <string name="l_ba20f294bc39" formatted="false">"React to this response"</string>
     <string name="l_ba36b00ab3d0" formatted="false">"Only GET callbacks are accepted."</string>
+    <string name="l_ba389c8fb4f9" formatted="false">"Each chat shows its newest message under its name. Turn this off for a plainer list with only names and times."</string>
     <string name="l_ba7a94241a78" formatted="false">"Start one with two or more bots."</string>
     <string name="l_ba9081f084ad" formatted="false">"Moved to Done and cleared. Pulse learned nothing from it."</string>
     <string name="l_bad3509736ea" formatted="false">"Hermes returned an invalid Qwen Live token."</string>
@@ -2545,6 +2546,7 @@
     <string name="l_edeba88513b9" formatted="false">"Polling sync"</string>
     <string name="l_edf95fb10ed1" formatted="false">"Please check whether Hermes' web app is currently running: the gateway's web app (webapp.enabled in config.yaml) or a standalone `hermes dashboard`. If one is, keep using it and tell me which port it uses. If neither is, turn the web app on in the gateway rather than starting a separate `hermes dashboard`. Make sure dashboard authentication remains enabled."</string>
     <string name="l_edfb4c56600a" formatted="false">"Open the model and run settings"</string>
+    <string name="l_ee40ac7be9d8" formatted="false">"Show chat preview in session list"</string>
     <string name="l_ee6d6afa9f3a" formatted="false">"Script"</string>
     <string name="l_ee87a4049b65" formatted="false">"Hermes did not accept that answer."</string>
     <string name="l_eeabad79a71f" formatted="false">"Latest only"</string>

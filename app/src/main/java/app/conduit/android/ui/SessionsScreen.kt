@@ -156,6 +156,7 @@ import app.conduit.android.data.BotWorkFeed
 import app.conduit.android.data.ChatListSections
 import app.conduit.android.data.InstallationId
 import app.conduit.android.data.ProfileSettingsPage
+import app.conduit.android.data.SessionSubtitle
 import app.conduit.android.data.SessionsFilter
 import app.conduit.android.data.tr
 import app.conduit.android.data.trf
@@ -1021,7 +1022,11 @@ fun SessionsScreen(
                                         if (index > 0) ConduitHairlineDivider(insetStart = 58.dp, insetEnd = 14.dp)
                                         SettingsBadgeRow(
                                             title = session.title.ifBlank { tr("Untitled chat") },
-                                            subtitle = session.preview?.takeIf { it.isNotBlank() } ?: session.model,
+                                            subtitle = if (AppearanceSettings.showChatPreview) {
+                                                SessionSubtitle.derive(session, cachedSnippet = state.chatPreviews[session.id])
+                                            } else {
+                                                null
+                                            },
                                             icon = Icons.Rounded.Forum,
                                             iconTint = ConduitColors.Accent,
                                             onClick = {
@@ -1198,6 +1203,9 @@ private fun V2ChatsTab(
     val isFilterActive = state.filter != SessionsFilter.All || localFilter != LocalChatFilter.None
     val currentStatus = botStatuses[state.currentProfile]
     val profileHasUnread = remember(state.sessions) { state.sessions.any { it.unread == true } }
+    // Settings > Appearance > Show chat preview in session list (issue #150):
+    // a Compose-state pick, so flipping it redraws the rows at once.
+    val showChatPreview = AppearanceSettings.showChatPreview
 
     Column(modifier = Modifier.fillMaxSize()) {
         // Exact 2-row V2TopBar: Row 1 = V2ProfileStrip, Row 2 = Filter pill + ConduitControlCapsule
@@ -1448,6 +1456,12 @@ private fun V2ChatsTab(
                                     done = session.id in state.doneIds,
                                     isRunning = activeProfileRunning && session.unread == true,
                                     needsApproval = activeProfileNeedsApproval && session.unread == true,
+                                    subtitle = SessionSubtitle.derive(
+                                        session,
+                                        cachedSnippet = state.chatPreviews[session.id],
+                                        showPreview = showChatPreview,
+                                    ),
+                                    showSubtitle = showChatPreview,
                                     onOpen = { onOpenChat(session.id, session.profile) },
                                     onAction = { onAction(session, it) },
                                 )
@@ -1463,6 +1477,12 @@ private fun V2ChatsTab(
                                 done = session.id in state.doneIds,
                                 isRunning = activeProfileRunning && session.unread == true,
                                 needsApproval = activeProfileNeedsApproval && session.unread == true,
+                                subtitle = SessionSubtitle.derive(
+                                    session,
+                                    cachedSnippet = state.chatPreviews[session.id],
+                                    showPreview = showChatPreview,
+                                ),
+                                showSubtitle = showChatPreview,
                                 onOpen = { onOpenChat(session.id, session.profile) },
                                 onAction = { onAction(session, it) },
                             )
@@ -1487,6 +1507,12 @@ private fun V2ChatsTab(
                                         done = session.id in state.doneIds,
                                         isRunning = activeProfileRunning && session.unread == true,
                                         needsApproval = activeProfileNeedsApproval && session.unread == true,
+                                        subtitle = SessionSubtitle.derive(
+                                            session,
+                                            cachedSnippet = state.chatPreviews[session.id],
+                                            showPreview = showChatPreview,
+                                        ),
+                                        showSubtitle = showChatPreview,
                                         onOpen = { onOpenChat(session.id, session.profile) },
                                         onAction = { onAction(session, it) },
                                     )
@@ -2092,6 +2118,8 @@ private fun SessionRowWithMenu(
     done: Boolean,
     isRunning: Boolean,
     needsApproval: Boolean,
+    subtitle: String? = null,
+    showSubtitle: Boolean = true,
     onOpen: () -> Unit,
     onAction: (SessionAction) -> Unit,
 ) {
@@ -2109,6 +2137,8 @@ private fun SessionRowWithMenu(
             pinned = pinned,
             isRunning = isRunning,
             needsApproval = needsApproval,
+            subtitle = subtitle,
+            showSubtitle = showSubtitle,
         )
         DropdownMenu(
             expanded = menuOpen,
@@ -2231,9 +2261,22 @@ internal fun SessionRow(
     pinned: Boolean = session.pinned,
     isRunning: Boolean = false,
     needsApproval: Boolean = false,
+    /**
+     * The derived second line (issue #150: [SessionSubtitle.derive] over
+     * the server preview, the saved copy's newest message and the model).
+     * Null derives from the row alone, as callers without a saved copy do.
+     */
+    subtitle: String? = null,
+    /** Settings > Appearance > Show chat preview in session list. */
+    showSubtitle: Boolean = true,
 ) {
     val context = LocalContext.current
-    val preview = session.preview?.takeIf { it.isNotBlank() }
+    // Callers without the setting (Projects) still honour it: the pick is
+    // Compose state, read here so the row redraws when it flips (issue #150).
+    val showPreviewLine = showSubtitle && AppearanceSettings.showChatPreview
+    val preview = subtitle?.takeIf { it.isNotBlank() }
+        ?: session.lastMessagePreview?.takeIf { it.isNotBlank() }
+        ?: session.preview?.takeIf { it.isNotBlank() }
         ?: session.model?.takeIf { it.isNotBlank() }
     val sourceTint = sessionSourceTint(session, pinned = pinned, needsApproval = needsApproval)
     val sourceIcon = sessionSourceIcon(session)
@@ -2327,50 +2370,58 @@ internal fun SessionRow(
                     }
                 }
 
-                // Row 2: Live status glyph + preview + trailing status label
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    when {
-                        needsApproval -> Icon(
-                            imageVector = Icons.Rounded.Shield,
-                            contentDescription = null,
-                            tint = ConduitColors.Attention,
-                            modifier = Modifier.size(14.dp),
-                        )
-                        isRunning -> CircularProgressIndicator(
-                            modifier = Modifier
-                                .size(13.dp)
-                                .semantics { stateDescription = tr("Working") },
-                            strokeWidth = 1.8.dp,
-                            color = ConduitColors.Accent,
-                        )
-                    }
-                    Text(
-                        text = preview ?: tr("No messages yet"),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = ConduitColors.TextPrimary.copy(alpha = if (done) 0.35f else 0.54f),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
-                    when {
-                        needsApproval -> Text(
-                            text = tr("Approve"),
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = ConduitColors.Attention,
-                            maxLines = 1,
-                        )
-                        isRunning -> Text(
-                            text = tr("Working"),
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = ConduitColors.Accent,
-                            maxLines = 1,
-                        )
+                // Row 2: Live status glyph + preview + trailing status label.
+                // With the preview setting off the line goes entirely, unless
+                // a status word still has to show (issue #150).
+                if (showPreviewLine || needsApproval || isRunning) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        when {
+                            needsApproval -> Icon(
+                                imageVector = Icons.Rounded.Shield,
+                                contentDescription = null,
+                                tint = ConduitColors.Attention,
+                                modifier = Modifier.size(14.dp),
+                            )
+                            isRunning -> CircularProgressIndicator(
+                                modifier = Modifier
+                                    .size(13.dp)
+                                    .semantics { stateDescription = tr("Working") },
+                                strokeWidth = 1.8.dp,
+                                color = ConduitColors.Accent,
+                            )
+                        }
+                        if (showPreviewLine) {
+                            Text(
+                                text = preview ?: tr("No messages yet"),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = ConduitColors.TextPrimary.copy(alpha = if (done) 0.35f else 0.54f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                        } else {
+                            Spacer(Modifier.weight(1f))
+                        }
+                        when {
+                            needsApproval -> Text(
+                                text = tr("Approve"),
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = ConduitColors.Attention,
+                                maxLines = 1,
+                            )
+                            isRunning -> Text(
+                                text = tr("Working"),
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = ConduitColors.Accent,
+                                maxLines = 1,
+                            )
+                        }
                     }
                 }
             }
