@@ -52,7 +52,6 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -76,6 +75,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.conduit.android.ConduitApp
 import app.conduit.android.data.EdgeSpeakingVoices
 import app.conduit.android.data.SpeakingVoiceModel
@@ -151,7 +151,7 @@ fun VoiceSettingsScreen(onBack: () -> Unit, profile: String? = null) {
             },
         )
     }
-    val speakingVoiceState by speakingVoiceModel.state.collectAsState()
+    val speakingVoiceState by speakingVoiceModel.state.collectAsStateWithLifecycle()
     LaunchedEffect(speakingVoiceModel) { speakingVoiceModel.load() }
 
     // The host's word on the live provider, asked when the page opens in that mode.
@@ -891,7 +891,7 @@ private fun SpeakingVoicePicker(
             if (selectedProfile.isBlank() || selectedProfile.equals("default", ignoreCase = true)) {
                 Footnote(tr("This sets the Hermes speaking voice for the default profile. Other bots keep their own."))
             } else {
-                Footnote(trf("This sets the Hermes speaking voice for profile %s. Other bots keep their own.", selectedProfile))
+                Footnote(trf("This sets the Hermes speaking voice for profile %s. Other bots keep their own.", profileDisplayName(selectedProfile)))
             }
         }
     }

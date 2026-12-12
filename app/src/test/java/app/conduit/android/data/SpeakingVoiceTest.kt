@@ -428,7 +428,7 @@ class SpeakingVoiceTest {
     }
 
     @Test
-    fun `an unset voice reads as the Hermes default in force`() = runTest {
+    fun `an unset voice selects nothing and picking the Hermes default writes it`() = runTest {
         val fake = FakeBackend()
         val model = model(fake, initial = "mira")
         model.load()
@@ -436,7 +436,17 @@ class SpeakingVoiceTest {
 
         val state = model.state.value
         assertNull(state.profileState.config?.edgeVoice)
-        assertEquals("en-US-AriaNeural", state.selectedVoiceId)
+        assertNull(state.selectedVoiceId)
+        assertTrue(state.canPick)
+
+        model.pick("en-US-AriaNeural")
+        advanceUntilIdle()
+
+        assertEquals(listOf("mira" to "en-US-AriaNeural"), fake.picks)
+        val picked = model.state.value
+        assertEquals("en-US-AriaNeural", picked.selectedVoiceId)
+        assertEquals("en-US-AriaNeural", picked.profileState.config?.edgeVoice)
+        assertFalse(picked.profileState.saveFailed)
     }
 
     @Test

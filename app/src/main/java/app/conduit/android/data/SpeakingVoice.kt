@@ -175,9 +175,14 @@ class SpeakingVoiceModel(
         val canPick: Boolean
             get() = config?.isEdgeProvider == true && savingVoiceId == null && !loadFailed
 
-        /** The confirmed Edge selection; null while Edge is not the provider. */
+        /**
+         * The Edge voice this bot has explicitly saved; null while Edge is
+         * not the provider or no voice was ever written (Hermes' default
+         * is in force then, but nothing is shown selected and picking any
+         * voice — the default included — writes it explicitly).
+         */
         val selectedVoiceId: String?
-            get() = config?.takeIf { it.isEdgeProvider }?.edgeSelectionId
+            get() = config?.takeIf { it.isEdgeProvider }?.edgeVoice
     }
 
     data class State(
@@ -269,7 +274,7 @@ class SpeakingVoiceModel(
         scope.launch {
             try {
                 val confirmed = backend.pick(target, voiceId)
-                if (confirmed.isEdgeProvider && confirmed.edgeSelectionId == voiceId) {
+                if (confirmed.isEdgeProvider && confirmed.edgeVoice == voiceId) {
                     updateProfile(target) { it.copy(config = confirmed, savingVoiceId = null) }
                 } else {
                     // Hermes holds something else: that read is the host's
