@@ -4,7 +4,13 @@ import android.app.Application
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Network
+import android.os.PowerManager
+import android.os.SystemClock
+import java.util.concurrent.atomic.AtomicBoolean
 import app.conduit.android.data.AttachmentStaging
+import app.conduit.android.data.BotPictureStore
+import app.conduit.android.data.BotWorkDiskCache
+import app.conduit.android.data.BotWorkStore
 import app.conduit.android.data.ChatCache
 import app.conduit.android.data.Connection
 import app.conduit.android.data.AppLock
@@ -14,12 +20,16 @@ import app.conduit.android.data.CronPins
 import app.conduit.android.data.DashboardRegistry
 import app.conduit.android.data.EncryptedCredentialStore
 import app.conduit.android.data.EncryptedRegistryStorage
+import app.conduit.android.data.NeedsYouStore
+import app.conduit.android.data.NotifierPluginCapabilities
 import app.conduit.android.data.RegistryCredentialStore
 import app.conduit.android.data.InstallationId
 import app.conduit.android.data.PinnedReplies
 import app.conduit.android.data.ReplySpeedSetting
+import app.conduit.android.data.WorkspaceTextCache
 import app.conduit.android.net.CloudflareAccessHolder
 import app.conduit.android.net.CloudflareAccessInterceptor
+import app.conduit.android.net.SocketState
 import app.conduit.android.push.ChatOnScreenSync
 import app.conduit.android.push.DashboardRequest
 import app.conduit.android.push.DirectHostPushWatcher
@@ -38,6 +48,8 @@ import app.conduit.android.push.PushStore
 import app.conduit.android.push.RelayClient
 import app.conduit.android.push.SeenStore
 import app.conduit.android.push.UnifiedPushConnector
+import app.conduit.android.push.directPollIntervalMs
+import app.conduit.android.push.directRingsPollIntervalMs
 import app.conduit.android.calls.IncomingCalls
 import app.conduit.android.update.UpdateNotifier
 import app.conduit.android.ui.ConduitConnection
@@ -84,9 +96,43 @@ class ConduitApp : Application() {
     /** The biometric unlock a saved sign-in can ask for at launch. */
     val appLock = AppLock()
 
-    /** Offline copy of the Chats list and opened chats, in the app cache. */
+    /** Offline copy of the Chats list and opened chats, kept in `filesDir` so the OS cannot evict it. */
     lateinit var chatCache: ChatCache
         private set
+
+    /** Bot pictures kept on this device (`filesDir/bot-pictures`), shared by every face. */
+    lateinit var botPictureStore: BotPictureStore
+        private set
+
+    /** Workspace text previews kept on this device (`filesDir/workspace-cache`). */
+    lateinit var workspaceTextCache: WorkspaceTextCache
+        private set
+
+    /** Offline disk cache for raw `/api/plugins/conduit_push/workstreams` JSON (`filesDir/bot-work-cache`). */
+    lateinit var botWorkCache: BotWorkDiskCache
+        private set
+
+    /** App-scoped reactive store for all bots' workstreams, resolved lists, and unlisted session IDs. */
+    lateinit var botWorkStore: BotWorkStore
+        private set
+
+    /** Active dashboard identifier shared by [botWorkCache] and [needsYouStore]. */
+    fun activeWorkDashboardScope(): String? =
+        (dashboardRegistry.activeId()?.takeIf { it.isNotBlank() }
+            ?: (connection.savedCredentials()?.baseUrl ?: credentialStore.load()?.baseUrl)
+                ?.trim()
+                ?.trimEnd('/')
+                ?.lowercase())
+            ?.takeIf { it.isNotBlank() }
+
+    /** App-scoped store for `GET /api/plugins/conduit_push/waiting` items (approvals, questions, workstreams). */
+    val needsYouStore: NeedsYouStore = NeedsYouStore()
+
+    @Volatile
+    private var lastKnownBotProfiles: List<String> = emptyList()
+
+    @Volatile
+    private var lastPluginCapabilities: NotifierPluginCapabilities? = null
 
     /** The push pairing service: relay registration, pairing and encryption keys. */
     lateinit var pushService: PushService
@@ -321,14 +367,41 @@ class ConduitApp : Application() {
             installationId = InstallationId.of(this),
             deviceName = android.os.Build.MODEL.orEmpty(),
             appVersion = appVersionName(),
+            autoRefreshPluginCapabilities = true,
         )
 
         conduitConnection = ConnectionAdapter(connection)
 
-        // The offline copy lives in the app's cache directory (iOS
-        // `OfflineChatCacheStore.defaultDirectory`): it is disposable, and
-        // the system may reclaim it.
-        chatCache = ChatCache(java.io.File(cacheDir, "chat-cache"))
+        // The offline copy lives in the app's files directory, where the
+        // system cannot reclaim it; a copy an older build left in the
+        // cache directory is migrated there before its first read (and
+        // kept readable in place if that move ever fails).
+        chatCache = ChatCache(
+            root = File(filesDir, "chat-cache"),
+            legacyRoot = File(cacheDir, "chat-cache"),
+        )
+        botPictureStore = BotPictureStore(File(filesDir, "bot-pictures"))
+        workspaceTextCache = WorkspaceTextCache(File(filesDir, "workspace-cache"))
+
+        val workDashboardScope = { activeWorkDashboardScope().orEmpty() }
+        needsYouStore.reset(dashboardId = activeWorkDashboardScope())
+        botWorkCache = BotWorkDiskCache(
+            root = File(filesDir, BotWorkDiskCache.DIR_NAME),
+            dashboardId = workDashboardScope,
+        )
+        botWorkStore = BotWorkStore(
+            api = {
+                if (connection.savedCredentials() != null || credentialStore.load() != null) {
+                    connection.botWorkApi()
+                } else {
+                    null
+                }
+            },
+            cache = botWorkCache,
+            isConnected = { connection.state.value == SocketState.Open },
+            servesWorkstreams = { connection.servesBotWorkstreams },
+            backgroundScope = appScope,
+        )
 
         // Push transports (Direct Connection, UnifiedPush, FCM relay): the relay
         // registration, transport preferences, and pairing keys live in their own
@@ -384,10 +457,22 @@ class ConduitApp : Application() {
         val pushDashboard = DashboardRequest { method, path, profile, query, body ->
             connection.dashboardPluginRequest(method, path, profile, query, body)
         }
+        val workstreamsDashboard = DashboardRequest { method, path, profile, query, body ->
+            connection.dashboardPluginRequest(
+                method = method,
+                path = path,
+                profile = profile,
+                query = query,
+                body = body,
+                useConduitProfileParam = connection.usesConduitProfileParam,
+            )
+        }
         connection.onBotRosterLoaded = { snapshot ->
             val names = snapshot.bots.map { it.name.trim() }.filter { it.isNotEmpty() }.distinct()
             if (names.isNotEmpty()) {
                 pushStore.directKnownProfiles = names
+                lastKnownBotProfiles = names
+                readUnreadBotsWork(names)
             }
             val displayNames = buildMap {
                 putAll(pushStore.directProfileNames)
@@ -410,6 +495,24 @@ class ConduitApp : Application() {
             }
             if (canonicalChats.isNotEmpty()) pushStore.directCanonicalBotChats = canonicalChats
         }
+        val powerManager = getSystemService(Context.POWER_SERVICE) as? PowerManager
+        val connectivityManager = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+        val isPowerSave = { powerManager?.isPowerSaveMode == true }
+        val isMetered = { connectivityManager?.isActiveNetworkMetered == true }
+        connection.onPluginCapabilitiesLoaded = { caps ->
+            val prev = lastPluginCapabilities
+            lastPluginCapabilities = caps
+            if (prev != null && prev != caps) {
+                directPushWatcher.resetBackoff()
+                if (directPushWatcher.isRunning) directPushWatcher.wake()
+            }
+            if (caps.servesBotWorkstreams) {
+                val profiles = lastKnownBotProfiles.ifEmpty {
+                    pushStore.directKnownProfiles.ifEmpty { listOf(activeProfile()) }
+                }
+                readUnreadBotsWork(profiles)
+            }
+        }
         connection.onBotAvatarLoaded = { name, bytes ->
             notificationAvatarCache.put(name, bytes, scope = currentDashboardScope())
         }
@@ -419,6 +522,18 @@ class ConduitApp : Application() {
             isSignedIn = isSignedIn,
             memory = directPollMemory,
             onAlert = { alert -> pushNotifier.postDirectNotification(alert) },
+            // Issue #208: 20 s on screen or without the socket, 5 min off screen with it, stretched
+            // by battery saver / metered network (iOS PowerPolicy.swift `PollCadence.stretched`).
+            pollIntervalMs = { directPollIntervalMs(hasForegroundActivity(), connection.status.value.connected, isPowerSave(), isMetered()) },
+            ringsPollIntervalMs = { directRingsPollIntervalMs(isPowerSave(), isMetered()) },
+            elapsedClock = SystemClock::elapsedRealtime,
+            callsAllowed = {
+                pushStore.notificationPreferences.calls &&
+                    connection.pluginCapabilities.value.mightSupport(NotifierPluginCapabilities.CAPABILITY_HERMES_CALLS)
+            },
+            workstreamsAllowed = {
+                connection.pluginCapabilities.value.mightSupport(NotifierPluginCapabilities.CAPABILITY_BOT_WORKSTREAMS)
+            },
             callsStatus = { profile -> app.conduit.android.data.HermesCallsApi(pushDashboard).status(profile) },
             ringProfiles = { connection.profilesForBackground() },
             readReplyCursor = { key -> pushStore.directReplyCursors[key] },
@@ -443,6 +558,7 @@ class ConduitApp : Application() {
                     pushStore.directPulseHomeChats = (pushStore.directPulseHomeChats - scope) + (scope to homeChatId)
                 }
             },
+            workstreamsDashboard = workstreamsDashboard,
         )
         directWebSocketBridge = DirectWebSocketBridge(
             events = connection.events,
@@ -452,7 +568,7 @@ class ConduitApp : Application() {
             memory = directPollMemory,
             memoryScope = currentDashboardScope,
             onAlert = { alert -> pushNotifier.postDirectNotification(alert) },
-            onTriggerSweep = { profile -> directPushWatcher.checkNow(appScope, profile) },
+            onTriggerSweep = { profile -> directPushWatcher.checkWaitingNow(appScope, profile) },
         )
         chatOnScreenSync = ChatOnScreenSync(
             dashboard = pushDashboard,
@@ -472,10 +588,19 @@ class ConduitApp : Application() {
             onSendLocalTestNotification = { pushNotifier.sendLocalTestNotification() },
         )
         connection.onSignedOut = {
+            lastKnownBotProfiles = emptyList()
+            lastPluginCapabilities = null
+            botWorkStore.switchDashboard()
+            botWorkCache.wipeAll()
+            needsYouStore.reset()
             clearDashboardNotificationCaches()
             syncDirectNotificationRuntime()
         }
         connection.onDashboardChanged = {
+            lastKnownBotProfiles = emptyList()
+            lastPluginCapabilities = null
+            botWorkStore.switchDashboard()
+            needsYouStore.reset(dashboardId = activeWorkDashboardScope())
             clearDashboardNotificationCaches()
             directPushWatcher.clearReplyCursors()
             syncDirectNotificationRuntime(checkNow = true)
@@ -489,8 +614,7 @@ class ConduitApp : Application() {
 
         // Whether a path exists now, so the status doesn't claim a reconnect
         // nobody can make (iOS `networkPathUsable`, AppState.swift:257).
-        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
-        connection.networkChanged(available = cm.activeNetwork != null)
+        connection.networkChanged(available = connectivityManager?.activeNetwork != null)
 
         // Resume saved credentials once per process (not per Activity/onCreate):
         // marks signed in + starts reconnect; offline at launch still retries.
@@ -520,12 +644,15 @@ class ConduitApp : Application() {
         }
 
         // Network change detection: drop the socket so the reconnect loop runs.
+        // Skip the initial registration callback when a path was already active (iOS `sawFirstPath`).
+        val skipInitialAvailable = AtomicBoolean(connectivityManager?.activeNetwork != null)
         val callback = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
+                if (skipInitialAvailable.compareAndSet(true, false)) return
                 connection.networkChanged(available = true)
                 appUpdater?.refreshNetworkState()
                 if (pushService.shouldRunDirectWatcher()) {
-                    directPushWatcher.checkNow(appScope)
+                    if (directPushWatcher.isRunning) directPushWatcher.wake() else directPushWatcher.checkNow(appScope)
                 }
             }
 
@@ -537,11 +664,21 @@ class ConduitApp : Application() {
             }
 
             override fun onLost(network: Network) {
+                skipInitialAvailable.set(false)
                 connection.networkChanged(available = false)
                 appUpdater?.refreshNetworkState()
             }
         }
-        cm.registerDefaultNetworkCallback(callback)
+        connectivityManager?.registerDefaultNetworkCallback(callback)
+
+        // Issue #208: wake running loop on recoverable socket drop to return to 20 s pace.
+        appScope.launch {
+            var wasConnected = false
+            connection.status.collect { status ->
+                if (wasConnected && !status.connected && status.recovering && directPushWatcher.isRunning) directPushWatcher.wake()
+                wasConnected = status.connected
+            }
+        }
 
         // Location and health send what the user turned on when Conduit comes to the front, and
         // a sent message takes a location fix (both do nothing until sharing is on).
@@ -562,6 +699,9 @@ class ConduitApp : Application() {
                 healthController.onAppOpened()
                 syncDirectNotificationRuntime(checkNow = true)
                 primeBotRosterIfEmpty(currentDashboardScope)
+                if (connection.pluginCapabilities.value.state == NotifierPluginCapabilities.State.Unknown) {
+                    appScope.launch { connection.refreshPluginCapabilities() }
+                }
             }
             override fun onActivityCreated(activity: android.app.Activity, savedInstanceState: android.os.Bundle?) {}
             override fun onActivityResumed(activity: android.app.Activity) {}
@@ -599,8 +739,9 @@ class ConduitApp : Application() {
         DirectPushJobService.schedule(this)
         if (startedActivities > 0) {
             directWebSocketBridge.start(appScope)
-            directPushWatcher.start(appScope)
-            if (checkNow) directPushWatcher.checkNow(appScope)
+            // Start or wake atomically: a fresh start sweeps at once without buffering a second
+            // sweep, while an already-running background loop wakes immediately (issue #208).
+            directPushWatcher.start(appScope, wakeIfRunning = checkNow)
             if (pushStore.liveBackgroundEnabled) {
                 DirectNotificationService.startIfEligible(this)
             } else {
@@ -631,6 +772,37 @@ class ConduitApp : Application() {
         if (!hasCanonicalForScope) {
             appScope.launch {
                 runCatching { connection.botRoster() }
+            }
+        }
+    }
+
+    /**
+     * Eagerly hydrates cached work and fetches unread bots' workstreams once roster +
+     * `servesBotWorkstreams` land (iOS `AppState.readUnreadBotsWork`).
+     *
+     * Resolved workstreams are listed by Hermes, so hydrating/fetching every bot's work ensures
+     * `botWorkStore.allWorkstreamSessionIds()` filters them out of Chats, search, and auto-resume
+     * even before the user opens a Bot Chat.
+     */
+    fun readUnreadBotsWork(profiles: Collection<String> = lastKnownBotProfiles) {
+        val targets = profiles.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        if (targets.isEmpty()) return
+        val caps = connection.pluginCapabilities.value
+        if (!caps.mayServe(NotifierPluginCapabilities.CAPABILITY_BOT_WORKSTREAMS)) return
+        val canFetchLive = caps.servesBotWorkstreams
+        for (profile in targets) {
+            val existing = botWorkStore.snapshot(profile)
+            if (existing == null) {
+                appScope.launch(Dispatchers.IO) {
+                    botWorkStore.hydrateFromCache(profile)
+                    if (canFetchLive) {
+                        botWorkStore.refresh(profile)
+                    }
+                }
+            } else if (existing.isKept && canFetchLive) {
+                appScope.launch {
+                    botWorkStore.refresh(profile)
+                }
             }
         }
     }

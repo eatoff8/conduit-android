@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -58,6 +59,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
@@ -66,6 +68,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -135,7 +138,7 @@ fun ProjectsScreen(
     var opened by remember { mutableStateOf<ProjectSummary?>(null) }
     var page by remember { mutableStateOf<ProjectPageState?>(null) }
     var pageLoading by remember { mutableStateOf(false) }
-    var createOpen by remember { mutableStateOf(false) }
+    var createOpen by rememberSaveable { mutableStateOf(false) }
     var renameProject by remember { mutableStateOf<ProjectSummary?>(null) }
     var deleteProject by remember { mutableStateOf<ProjectSummary?>(null) }
     var renameSession by remember { mutableStateOf<SessionSummary?>(null) }
@@ -166,7 +169,7 @@ fun ProjectsScreen(
     if (shown != null) {
         ProjectPageScreen(
             project = shown,
-            page = page,
+            page = page?.copy(workstreamSessionIds = state.workstreamSessionIds),
             loading = pageLoading,
             onBack = { closePage() },
             onRetry = { loadPage(shown) },
@@ -639,7 +642,7 @@ internal fun ProjectTile(project: ProjectSummary, size: Dp) {
 internal fun projectColor(project: ProjectSummary): Color {
     val hex = project.colorHex?.trim().orEmpty()
     if (hex.isNotEmpty()) parseHexColor(hex)?.let { return it }
-    return if (project.isHome) ConduitColors.Accent else Color(0xFFF5A63D)
+    return if (project.isHome) ConduitColors.Accent else ConduitColors.Attention
 }
 
 private fun parseHexColor(value: String): Color? {
@@ -671,7 +674,7 @@ private fun ProjectPageScreen(
     val mixed = page?.mixedProfiles.orEmpty()
     val shownFilter = profileFilter?.takeIf { filter -> mixed.any { it.equals(filter, ignoreCase = true) } }
     val lanes = page?.lanes(shownFilter).orEmpty()
-    val allSessions = page?.parts.orEmpty().flatMap { it.lanes }.flatMap { it.sessions }
+    val allSessions = page?.lanes(null).orEmpty().flatMap { it.sessions }
     val hasFolder = !project.primaryPath.isNullOrBlank()
     val canStartConversation = hasFolder || project.isHome
     val newChatProfiles = (listOf(ownerProfile) + page?.parts.orEmpty().map { it.profile })
@@ -1033,6 +1036,7 @@ private fun ProfileFilterChip(label: String, selected: Boolean, onClick: () -> U
     val shape = CircleShape
     Box(
         modifier = Modifier
+            .minimumInteractiveComponentSize()
             .heightIn(min = 34.dp)
             .clip(shape)
             .background(
@@ -1044,7 +1048,7 @@ private fun ProfileFilterChip(label: String, selected: Boolean, onClick: () -> U
                 color = if (selected) ConduitColors.Accent.copy(alpha = 0.45f) else ConduitColors.CardStroke,
                 shape = shape,
             )
-            .clickable(role = Role.Tab, onClick = onClick)
+            .selectable(selected = selected, role = Role.Tab, onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 6.dp),
         contentAlignment = Alignment.Center,
     ) {

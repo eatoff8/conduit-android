@@ -348,6 +348,20 @@ OVERRIDES = {
     "The push relay's address isn't a URL Conduit can use.": {"zh-Hant": "推播中繼器的位址不是 Conduit 可用的網址。", "zh-Hans": "推送中继器的地址不是 Conduit 可用的网址。"},
     "The push relay must use HTTPS (or this phone's own loopback address).": {"zh-Hant": "推播中繼器必須使用 HTTPS（或這支手機本身的環回位址）。", "zh-Hans": "推送中继器必须使用 HTTPS（或这部手机本身的回环地址）。"},
     "The push relay's answer wasn't one Conduit understands.": {"zh-Hant": "推播中繼器的回應是 Conduit 無法理解的內容。", "zh-Hans": "推送中继器的响应是 Conduit 无法理解的内容。"},
+    "The push relay no longer knows this phone. Turn notifications off and on again.": {"zh-Hant": "推播中繼器已不再認識這支手機。請先關閉通知，再重新開啟。", "zh-Hans": "推送中继器已不再识别这部手机。请先关闭通知，再重新开启。"},
+    "This relay sends to another app, not Conduit. Check the relay's app id.": {"zh-Hant": "這個中繼器會傳送給其他應用程式，而非 Conduit。請檢查中繼器的應用程式 ID。", "zh-Hans": "这个中继器会发送到其他应用，而非 Conduit。请检查中继器的应用 ID。"},
+    "The push relay refused this phone's notification token. Turn notifications off and on again.": {"zh-Hant": "推播中繼器拒絕了這支手機的通知權杖。請先關閉通知，再重新開啟。", "zh-Hans": "推送中继器拒绝了这部手机的通知令牌。请先关闭通知，再重新开启。"},
+    "The push relay wants registration proof Conduit couldn't complete. Turn notifications off and on again, then try again.": {"zh-Hant": "推播中繼器要求註冊驗證，但 Conduit 無法完成。請先關閉通知再重新開啟，然後再試一次。", "zh-Hans": "推送中继器要求注册验证，但 Conduit 无法完成。请先关闭通知再重新开启，然后重试。"},
+    "The push relay refused this phone's registration proof. Turn notifications off and on again, then try again.": {"zh-Hant": "推播中繼器拒絕了這支手機的註冊驗證。請先關閉通知再重新開啟，然後再試一次。", "zh-Hans": "推送中继器拒绝了这部手机的注册验证。请先关闭通知再重新开启，然后重试。"},
+    "The push relay is full. Try again later, or raise the relay's limit.": {"zh-Hant": "推播中繼器已滿。請稍後再試，或提高中繼器的上限。", "zh-Hans": "推送中继器已满。请稍后再试，或提高中继器的上限。"},
+    "The push relay is busy right now. Wait a moment, then try again.": {"zh-Hant": "推播中繼器目前忙碌中。請稍候一下再試一次。", "zh-Hans": "推送中继器当前正忙。请稍候再试。"},
+    "The push relay refused this request (%s).": {"zh-Hant": "推播中繼器拒絕了此請求（%s）。", "zh-Hans": "推送中继器拒绝了此请求（%s）。"},
+    "The push relay refused this request.": {"zh-Hant": "推播中繼器拒絕了此請求。", "zh-Hans": "推送中继器拒绝了此请求。"},
+    "The push relay had a problem. Check the relay's logs, then try again.": {"zh-Hant": "推播中繼器發生問題。請檢查中繼器的紀錄後再試一次。", "zh-Hans": "推送中继器出现问题。请检查中继器的日志后重试。"},
+    "The push relay didn't accept this request (%s).": {"zh-Hant": "推播中繼器未接受此請求（%s）。", "zh-Hans": "推送中继器未接受此请求（%s）。"},
+    "The push relay didn't accept this request.": {"zh-Hant": "推播中繼器未接受此請求。", "zh-Hans": "推送中继器未接受此请求。"},
+    "The push relay sent a registration proof to this phone, but it didn't arrive. Check this device's network connection, then try again.": {"zh-Hant": "推播中繼器已將註冊驗證傳送給這支手機，但尚未送達。請檢查此裝置的網路連線後再試一次。", "zh-Hans": "推送中继器已将注册验证发送到这部手机，但尚未送达。请检查此设备的网络连接后重试。"},
+    "Conduit couldn't reach the push relay. Check this device's network connection, then try again.": {"zh-Hant": "Conduit 無法連線到推播中繼器。請檢查此裝置的網路連線後再試一次。", "zh-Hans": "Conduit 无法连接到推送中继器。请检查此设备的网络连接后重试。"},
     "This session": {"zh-Hant": "此工作階段", "zh-Hans": "此会话"},
     "Couldn't load Hermes' model catalog.": {"zh-Hant": "無法載入 Hermes 的模型目錄。", "zh-Hans": "无法载入 Hermes 的模型目录。"},
     "Bots Home, New Group Chat and Mention a Bot follow this order. Pinned bots stay first.": {"zh-Hant": "機器人首頁、新群組聊天與「提及機器人」都會依此順序排列；釘選的機器人始終排在最前。", "zh-Hans": "机器人首页、新群组聊天与「提及机器人」都会依此顺序排列；置顶的机器人始终排在最前。"},
@@ -1078,6 +1092,8 @@ OVERRIDES = {
     "This sets the Hermes speaking voice for the default profile. Other bots keep their own.": {"zh-Hant": "此設定會將 Hermes 說話聲音設為預設設定檔的聲音。其他機器人維持各自的設定。", "zh-Hans": "此设置会将 Hermes 说话声音设为默认配置文件的声音。其他机器人维持各自的设置。"},
     "Hermes voice": {"zh-Hant": "Hermes 的聲音", "zh-Hans": "Hermes 的声音"},
     "This applies when Hermes speaks replies. Choose Hermes above to change this voice.": {"zh-Hant": "當 Hermes 發聲回覆時，此設定才會生效。請在上方選擇 Hermes 以變更此聲音。", "zh-Hans": "当 Hermes 发声回复时，此设置才会生效。请在上方选择 Hermes 以更改此声音。"},
+    "Voice saved, but the preview couldn't play.": {"zh-Hant": "聲音已儲存，但預覽無法播放。", "zh-Hans": "声音已保存，但预览无法播放。"},
+    "Hear a sample": {"zh-Hant": "聽範例", "zh-Hans": "听示例"},
 }
 
 def cmd_gen(cat):
@@ -1119,7 +1135,9 @@ def cmd_gen(cat):
         if is_plural(p):
             for c, t in forms(p, 'en').items(): dflt['%s_%s' % (names[p], c)] = to_android(t)
             dflt.setdefault('%s_other' % names[p], p)
-        else: dflt[names[p]] = p
+        else:
+            en_val = cat[p][1].get('en')
+            dflt[names[p]] = to_android(en_val) if isinstance(en_val, str) else p
     per_lang = {}
     dropped = []
     for lang, folder in FOLDER.items():

@@ -1,18 +1,20 @@
 package app.conduit.android.push
 
+import app.conduit.android.data.NeedsYouWorkWait
 import app.conduit.android.data.tr
 import app.conduit.android.net.DashboardHttpException
 import app.conduit.android.proto.BotMode
 import app.conduit.android.proto.HermesCallsStatus
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
@@ -160,10 +162,19 @@ class DirectHostPushWatcher(
     private val isSignedIn: () -> Boolean,
     private val memory: DirectPollMemory,
     private val onAlert: (DirectAlert) -> Unit,
-    private val pollIntervalMs: Long = DEFAULT_POLL_INTERVAL_MS,
+    /**
+     * The loop's base interval, read before every wait so a change of state
+     * (screen, socket, battery saver, metered network) applies at the next
+     * one: [directPollIntervalMs] in the app (issue #208).
+     */
+    private val pollIntervalMs: () -> Long = { DEFAULT_POLL_INTERVAL_MS },
+    private val ringsPollIntervalMs: (() -> Long)? = null,
     private val maxBackoffMs: Long = MAX_BACKOFF_MS,
     private val unsupportedBackoffMs: Long = UNSUPPORTED_BACKOFF_MS,
     private val clock: () -> Long = System::currentTimeMillis,
+    private val elapsedClock: () -> Long = clock,
+    private val callsAllowed: () -> Boolean = { true },
+    private val workstreamsAllowed: () -> Boolean = { true },
     /**
      * The profile's call settings (`GET /calls`), read once per sweep to gate
      * rings polling; null (unwired) means no gate. A null or failed answer
@@ -194,6 +205,11 @@ class DirectHostPushWatcher(
     private val readPulseHomeChatId: () -> String? = { null },
     /** Persists Pulse hidden home chat ID for the current dashboard. */
     private val writePulseHomeChatId: (String) -> Unit = {},
+    /**
+     * Optional transport for `/api/plugins/conduit_push/workstreams` that honors the host plugin's
+     * `dashboard-profiles` capability (`?conduit_profile=` vs `?profile=`); falls back to [dashboard].
+     */
+    private val workstreamsDashboard: DashboardRequest? = null,
 ) {
     private val pollMutex = Mutex()
     private val loopLock = Any()
@@ -205,8 +221,24 @@ class DirectHostPushWatcher(
     @Volatile
     private var consecutiveFailures: Int = 0
 
-    /** Endpoint path -> epoch ms until which it is backed off after HTTP 404/405/501. */
+    /**
+     * Cuts the loop's wait short ([wake]). Conflated: wakes that arrive while
+     * a sweep runs make one more sweep, not one each. iOS `WakeableSleep`
+     * (Conduit/Services/PowerPolicy.swift).
+     */
+    private val wakeups = Channel<Unit>(Channel.CONFLATED)
+
+    /** Endpoint key (`path` or `path|profile`) -> epoch ms until which it is backed off after HTTP 404/405/501. */
     private val unsupportedUntilMs = ConcurrentHashMap<String, Long>()
+
+    /** Cached `callsStatus` result per profile (lowercase key); guarded by [stateLock]. */
+    private val callsStatusCache = mutableMapOf<String, CachedCallsStatus>()
+    private var callsStatusGeneration: Long = 0L
+
+    /** Monotonic [elapsedClock] timestamp of the last completed full sweep (0L if none yet). */
+    @Volatile
+    var lastFullSweepElapsedMs: Long = 0L
+        private set
 
     /** Namespaced per-profile cursors (host epoch seconds); guarded by [stateLock]. */
     private val cursors = mutableMapOf<String, Double>()
@@ -236,16 +268,41 @@ class DirectHostPushWatcher(
     val isRunning: Boolean
         get() = loopJob?.isActive == true
 
-    /** Starts the periodic polling loop if not already active. */
-    fun start(scope: CoroutineScope) {
+    /** Starts the periodic loop; if already running and [wakeIfRunning] is true, wakes it immediately. */
+    fun start(scope: CoroutineScope, wakeIfRunning: Boolean = false) {
         synchronized(loopLock) {
-            if (loopJob?.isActive == true) return
+            if (loopJob?.isActive == true) {
+                if (wakeIfRunning) wake()
+                return
+            }
             loopJob = scope.launch {
                 while (currentCoroutineContext().isActive) {
-                    pollOnce()
-                    delay(nextDelayMs())
+                    // Drain stale/burst wakeups before sweeping; wakes during pollOnce still trigger a follow-up.
+                    wakeups.tryReceive()
+                    if (!runGuarded(false) { pollOnce(); true }) {
+                        consecutiveFailures = (consecutiveFailures + 1).coerceAtMost(MAX_BACKOFF_SHIFT)
+                    }
+                    if (!currentCoroutineContext().isActive) break
+                    waitUntilNextFullSweep()
                 }
             }
+        }
+    }
+
+    private suspend fun waitUntilNextFullSweep() {
+        val fullWaitMs = nextDelayMs()
+        val startElapsed = elapsedClock()
+        val nextFullAt = if (fullWaitMs > Long.MAX_VALUE - startElapsed) Long.MAX_VALUE else startElapsed + fullWaitMs
+        while (currentCoroutineContext().isActive) {
+            val remainingMs = (nextFullAt - elapsedClock()).coerceIn(0L, fullWaitMs)
+            if (remainingMs <= 0L) break
+            val ringsInterval = ringsPollIntervalMs
+                ?.takeIf { callsAllowed() && cachedCallEnabledProfiles(clock()).isNotEmpty() }
+                ?.let(::safeIntervalMs)
+                ?.takeIf { it < remainingMs }
+            val woken = withTimeoutOrNull(ringsInterval ?: remainingMs) { wakeups.receive() } != null
+            if (ringsInterval == null || woken || !currentCoroutineContext().isActive) break
+            if (nextFullAt - elapsedClock() in 1L..fullWaitMs) runGuarded(Unit) { pollRingsOnly() }
         }
     }
 
@@ -257,16 +314,61 @@ class DirectHostPushWatcher(
         }
     }
 
-    /** Triggers an immediate one-shot check (optionally scoped to a single [profileOverride]). */
-    fun checkNow(scope: CoroutineScope, profileOverride: String? = null) {
-        scope.launch {
-            pollOnce(profileOverride)
-        }
+    /** Ends the loop's current wait so it sweeps now and re-evaluates its cadence (iOS `WakeableSleep.wake`). */
+    fun wake() {
+        wakeups.trySend(Unit)
     }
 
-    /** Clears backoff timers (e.g., after signing into a new dashboard or tapping Refresh). */
+    /** Triggers an immediate one-shot check (optionally scoped to a single [profileOverride]). */
+    fun checkNow(scope: CoroutineScope, profileOverride: String? = null) {
+        scope.launch { runGuarded(Unit) { pollOnce(profileOverride) } }
+    }
+
+    /** Triggers a lightweight `/waiting` (and fallback reply) check for [profile] (e.g. WS `MessageComplete`). */
+    fun checkWaitingNow(scope: CoroutineScope, profile: String) {
+        scope.launch { runGuarded(Unit) { pollWaitingOnly(profile) } }
+    }
+
+    /** Updates cached calls-enabled state for [profile] and wakes the running loop when newly enabled. */
+    fun updateCallsEnabled(profile: String, enabled: Boolean) {
+        val canonical = profile.trim().ifEmpty { DEFAULT_PROFILE }
+        val key = canonical.lowercase()
+        val wasEnabled = synchronized(stateLock) {
+            callsStatusGeneration += 1L
+            val prev = callsStatusCache[key]?.enabled == true
+            callsStatusCache[key] = CachedCallsStatus(canonical, enabled, clock())
+            prev
+        }
+        val clearedBackoff = unsupportedUntilMs.remove(unsupportedKey(CALLS_STATUS_PATH, key)) != null ||
+            unsupportedUntilMs.remove(unsupportedKey(RINGS_PATH, key)) != null
+        if (enabled && isRunning && (!wasEnabled || clearedBackoff)) wake()
+    }
+
+    private inline fun <T> runGuarded(fallback: T, block: () -> T): T = try {
+        block()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Throwable) {
+        fallback
+    }
+
+    private suspend inline fun runSupported(
+        path: String,
+        nowMs: Long,
+        profile: String? = null,
+        block: () -> PollOutcome,
+    ): PollOutcome? {
+        if (!isSupported(path, nowMs, profile)) return null
+        return block().also { if (it is PollOutcome.Unsupported) markUnsupported(path, nowMs, profile) }
+    }
+
+    /** Clears backoff timers (e.g., after signing into a new dashboard, plugin update, or tapping Refresh). */
     fun resetBackoff() {
         consecutiveFailures = 0
+        synchronized(stateLock) {
+            callsStatusGeneration += 1L
+            callsStatusCache.clear()
+        }
         unsupportedUntilMs.clear()
     }
 
@@ -274,24 +376,30 @@ class DirectHostPushWatcher(
     fun clearReplyCursors() {
         synchronized(stateLock) {
             replyCursorGeneration += 1L
+            callsStatusGeneration += 1L
             cursors.clear()
             lastWaitingPollHostNow.clear()
             lastSeenMessageCounts.clear()
             ringProfileCache = emptyList()
             ringProfileFetchedMs = 0L
+            callsStatusCache.clear()
             pulseHomeChatId = null
             feedReportsSeeded = false
             knownActiveWorkstreams.clear()
             workstreamsSeededProfiles.clear()
         }
+        lastFullSweepElapsedMs = 0L
         unsupportedUntilMs.clear()
     }
 
-    private fun isSupported(path: String, nowMs: Long): Boolean =
-        nowMs >= (unsupportedUntilMs[path] ?: 0L)
+    private fun unsupportedKey(path: String, profile: String? = null): String =
+        if (profile == null) path else "$path|${profile.trim().lowercase()}"
 
-    private fun markUnsupported(path: String, nowMs: Long) {
-        unsupportedUntilMs[path] = nowMs + unsupportedBackoffMs
+    private fun isSupported(path: String, nowMs: Long, profile: String? = null): Boolean =
+        nowMs >= (unsupportedUntilMs[unsupportedKey(path, profile)] ?: 0L)
+
+    private fun markUnsupported(path: String, nowMs: Long, profile: String? = null) {
+        unsupportedUntilMs[unsupportedKey(path, profile)] = nowMs + unsupportedBackoffMs
     }
 
     private suspend fun requestEndpoint(
@@ -300,8 +408,9 @@ class DirectHostPushWatcher(
         query: List<Pair<String, String>> = emptyList(),
         body: JsonObject? = null,
         method: String = "GET",
+        transport: DashboardRequest = dashboard,
     ): RequestResult = try {
-        RequestResult.Ok(dashboard.request(method, path, profile, query, body))
+        RequestResult.Ok(transport.request(method, path, profile, query, body))
     } catch (e: CancellationException) {
         throw e
     } catch (e: DashboardHttpException) {
@@ -317,6 +426,7 @@ class DirectHostPushWatcher(
      */
     suspend fun pollOnce(profileOverride: String? = null): Int = pollMutex.withLock {
         if (!isSignedIn()) return@withLock 0
+        val startGeneration = replyCursorGeneration
         val primary = (profileOverride ?: activeProfile()).trim().ifEmpty { DEFAULT_PROFILE }
         val nowMs = clock()
         var dispatched = 0
@@ -328,18 +438,22 @@ class DirectHostPushWatcher(
         } else {
             profilesToPoll(primary, nowMs)
         }
+        if (profileOverride == null && replyCursorGeneration == startGeneration) {
+            val activeKeys = profiles.map { it.trim().lowercase() }.toSet()
+            synchronized(stateLock) {
+                if (replyCursorGeneration == startGeneration) {
+                    callsStatusCache.keys.retainAll(activeKeys)
+                }
+            }
+        }
 
         val waitingRepliesCovered = mutableSetOf<String>()
 
         suspend fun runEndpoint(path: String, block: suspend () -> PollOutcome) {
-            if (!isSupported(path, nowMs)) return
-            when (val result = block()) {
-                is PollOutcome.Ok -> {
-                    dispatched += result.dispatched
-                    anySuccess = true
-                }
-                PollOutcome.Unsupported -> markUnsupported(path, nowMs)
+            when (val result = runSupported(path, nowMs) { block() }) {
+                is PollOutcome.Ok -> { dispatched += result.dispatched; anySuccess = true }
                 PollOutcome.TransientError -> anyTransientError = true
+                else -> Unit
             }
         }
 
@@ -349,19 +463,11 @@ class DirectHostPushWatcher(
             onOk: (String, PollOutcome.Ok) -> Unit = { _, _ -> },
             block: suspend (String) -> PollOutcome,
         ) {
-            if (!isSupported(path, nowMs)) return
             for (profile in targets) {
-                when (val result = block(profile)) {
-                    is PollOutcome.Ok -> {
-                        dispatched += result.dispatched
-                        anySuccess = true
-                        onOk(profile, result)
-                    }
-                    PollOutcome.Unsupported -> {
-                        markUnsupported(path, nowMs)
-                        break
-                    }
+                when (val result = runSupported(path, nowMs, profile) { block(profile) }) {
+                    is PollOutcome.Ok -> { dispatched += result.dispatched; anySuccess = true; onOk(profile, result) }
                     PollOutcome.TransientError -> anyTransientError = true
+                    else -> Unit
                 }
             }
         }
@@ -375,7 +481,7 @@ class DirectHostPushWatcher(
         // 2. Incoming call rings across every host profile.
         runPerProfile(
             path = RINGS_PATH,
-            targets = profiles.filter { ringsGateAllows(it) },
+            targets = profiles.filter { ringsGateAllows(it, nowMs) },
         ) { profile -> pollRings(profile) }
 
         // 3. Root-scoped Pulse feed runs BEFORE legacy `pollReplies()` so `pulseHomeChatId`
@@ -389,7 +495,9 @@ class DirectHostPushWatcher(
         ) { profile -> pollReplies(profile, nowMs) }
 
         // 5. Workstream terminal transitions (`background_task.finished` / `turn.failed`).
-        runPerProfile(WORKSTREAMS_PATH) { profile -> pollWorkstreams(profile) }
+        if (workstreamsAllowed()) {
+            runPerProfile(WORKSTREAMS_PATH) { profile -> pollWorkstreams(profile) }
+        }
 
         // 6. Root-scoped rooms, feeds, and link asks.
         runEndpoint(ROOM_INVITES_PATH) { pollSimpleFeed(ROOM_INVITES_PATH, ::parseRoomInviteAlerts) }
@@ -397,12 +505,38 @@ class DirectHostPushWatcher(
         runEndpoint(FEED_REPORTS_PATH) { pollFeedReports() }
         runEndpoint(LINK_ASKS_PATH) { pollSimpleFeed(LINK_ASKS_PATH, ::parseLinkAskAlerts) }
 
-        consecutiveFailures = when {
-            anySuccess -> 0
-            anyTransientError -> (consecutiveFailures + 1).coerceAtMost(MAX_BACKOFF_SHIFT)
-            else -> consecutiveFailures
+        if (replyCursorGeneration == startGeneration) {
+            consecutiveFailures = when {
+                anySuccess -> 0
+                anyTransientError -> (consecutiveFailures + 1).coerceAtMost(MAX_BACKOFF_SHIFT)
+                else -> consecutiveFailures
+            }
+            if (profileOverride == null && (anySuccess || !anyTransientError)) {
+                lastFullSweepElapsedMs = elapsedClock()
+            }
         }
         dispatched
+    }
+
+    /** Lightweight single-profile `/waiting` sweep (falls back to sessions if replies feed inactive). */
+    suspend fun pollWaitingOnly(profile: String): Int = pollMutex.withLock {
+        if (!isSignedIn()) return@withLock 0
+        val target = profile.trim().ifEmpty { DEFAULT_PROFILE }
+        val nowMs = clock()
+        val waiting = runSupported(WAITING_PATH, nowMs, target) { pollWaiting(target, nowMs) } as? PollOutcome.Ok
+        val fallback = if (waiting?.repliesFeedActive != true) {
+            runSupported(PROFILE_SESSIONS_PATH, nowMs, target) { pollReplies(target, nowMs) } as? PollOutcome.Ok
+        } else null
+        (waiting?.dispatched ?: 0) + (fallback?.dispatched ?: 0)
+    }
+
+    /** Off-screen rings-only tick for cached call-enabled profiles (no `GET /calls`). */
+    internal suspend fun pollRingsOnly(): Int = pollMutex.withLock {
+        if (!isSignedIn() || !callsAllowed()) return@withLock 0
+        val nowMs = clock()
+        cachedCallEnabledProfiles(nowMs).sumOf { profile ->
+            (runSupported(RINGS_PATH, nowMs, profile) { pollRings(profile) } as? PollOutcome.Ok)?.dispatched ?: 0
+        }
     }
 
     internal suspend fun pollWaiting(profile: String, nowMs: Long = clock()): PollOutcome {
@@ -425,13 +559,8 @@ class DirectHostPushWatcher(
         // Parse `waiting` + `questions` once. If a `waiting` row has `kind == "reply"` and no
         // top-level `replies` array exists, dispatch it cleanly instead of dropping it.
         val coreAlerts = parseWaitingCoreAlerts(response, profile, profileName)
-        var count = 0
-        for (alert in coreAlerts) {
-            if (replyCursorGeneration != startGeneration) return PollOutcome.Ok(count)
-            if (!claimScoped(alert.id)) continue
-            onAlert(alert)
-            count += 1
-        }
+        var count = dispatchGuarded(coreAlerts, startGeneration)
+        if (replyCursorGeneration != startGeneration) return PollOutcome.Ok(count)
 
         if (rawReplies != null && hostNow != null) {
             val parsedReplies = parseWaitingReplyRows(rawReplies, profile, profileName)
@@ -468,7 +597,7 @@ class DirectHostPushWatcher(
                     .mapNotNull { it.alert.sessionId }
                     .distinct()
                 val previews = if (needPreviewIds.isNotEmpty()) {
-                    fetchLatestPreviewsBestEffort(profile, needPreviewIds)
+                    fetchLatestPreviewsBestEffort(profile, needPreviewIds, nowMs)
                 } else {
                     emptyMap()
                 }
@@ -529,12 +658,7 @@ class DirectHostPushWatcher(
 
         // Legacy/fixture `/waiting` with `replies` but no `now`: parse once and dispatch with dedupe.
         if (rawReplies != null) {
-            for (alert in parseWaitingReplyAlerts(rawReplies, profile, profileName)) {
-                if (replyCursorGeneration != startGeneration) return PollOutcome.Ok(count)
-                if (!claimScoped(alert.id)) continue
-                onAlert(alert)
-                count += 1
-            }
+            count += dispatchGuarded(parseWaitingReplyAlerts(rawReplies, profile, profileName), startGeneration)
         }
         return PollOutcome.Ok(count, repliesFeedActive = false)
     }
@@ -583,16 +707,43 @@ class DirectHostPushWatcher(
             .distinct()
     }
 
-    internal suspend fun ringsGateAllows(profile: String): Boolean {
+    internal suspend fun ringsGateAllows(profile: String, nowMs: Long = clock()): Boolean {
+        if (!callsAllowed() || !isSupported(RINGS_PATH, nowMs, profile)) return false
         val provider = callsStatus ?: return true
-        val status = try {
-            provider(profile)
+        val canonical = profile.trim().ifEmpty { DEFAULT_PROFILE }
+        val key = canonical.lowercase()
+        val startGeneration = replyCursorGeneration
+        val startCallsGen = synchronized(stateLock) {
+            callsStatusCache[key]?.takeIf { nowMs - it.fetchedMs in 0L until CALLS_STATUS_CACHE_MS }?.let { return it.enabled }
+            callsStatusGeneration
+        }
+        if (!isSupported(CALLS_STATUS_PATH, nowMs, canonical)) return false
+        val enabled = try {
+            provider(canonical)?.settings?.enabled ?: return false
         } catch (e: CancellationException) {
             throw e
+        } catch (e: DashboardHttpException) {
+            if (e.status in UNSUPPORTED_HTTP_STATUSES) markUnsupported(CALLS_STATUS_PATH, nowMs, canonical)
+            return false
         } catch (_: Throwable) {
-            null
+            return false
         }
-        return status?.settings?.enabled == true
+        synchronized(stateLock) {
+            if (replyCursorGeneration == startGeneration && callsStatusGeneration == startCallsGen) {
+                callsStatusCache[key] = CachedCallsStatus(canonical, enabled, nowMs)
+            }
+        }
+        return enabled
+    }
+
+    private fun cachedCallEnabledProfiles(nowMs: Long): List<String> = synchronized(stateLock) {
+        callsStatusCache.values
+            .filter { entry ->
+                entry.enabled &&
+                    (nowMs - entry.fetchedMs in 0L until CALLS_STATUS_CACHE_MS) &&
+                    isSupported(RINGS_PATH, nowMs, entry.profile)
+            }
+            .map { it.profile }
     }
 
     internal suspend fun pollRings(profile: String): PollOutcome {
@@ -639,16 +790,7 @@ class DirectHostPushWatcher(
 
     suspend fun pollRingsOnce(profile: String): Int = pollMutex.withLock {
         val target = profile.trim().ifEmpty { DEFAULT_PROFILE }
-        val nowMs = clock()
-        if (!isSupported(RINGS_PATH, nowMs)) return@withLock 0
-        when (val result = pollRings(target)) {
-            is PollOutcome.Ok -> result.dispatched
-            PollOutcome.Unsupported -> {
-                markUnsupported(RINGS_PATH, nowMs)
-                0
-            }
-            PollOutcome.TransientError -> 0
-        }
+        (runSupported(RINGS_PATH, clock(), target) { pollRings(target) } as? PollOutcome.Ok)?.dispatched ?: 0
     }
 
     internal suspend fun pollReplies(profile: String, nowMs: Long = clock()): PollOutcome {
@@ -702,12 +844,16 @@ class DirectHostPushWatcher(
             .sortedWith(compareBy<SessionActivityRow> { it.activitySeconds }.thenBy { it.id })
         if (candidates.isEmpty()) return PollOutcome.Ok(0)
 
+        if (!isSupported(LATEST_PREVIEW_PATH, nowMs, profile)) return PollOutcome.Ok(0)
         val previewBody = buildJsonObject {
             put("ids", buildJsonArray { candidates.forEach { add(JsonPrimitive(it.id)) } })
         }
         val previewResponse = when (val res = requestEndpoint(LATEST_PREVIEW_PATH, profile, body = previewBody, method = "POST")) {
             is RequestResult.Ok -> res.body
-            RequestResult.Unsupported -> return PollOutcome.Unsupported
+            RequestResult.Unsupported -> {
+                markUnsupported(LATEST_PREVIEW_PATH, nowMs, profile)
+                return PollOutcome.Ok(0)
+            }
             RequestResult.TransientError -> return PollOutcome.TransientError
         }
         if (replyCursorGeneration != startGeneration) return PollOutcome.Ok(0)
@@ -718,7 +864,7 @@ class DirectHostPushWatcher(
             val sameTick = session.activitySeconds == currentCursor
             isNewAssistantReply(previews[session.id], currentCursor, allowEqualTimestamp = sameTick)
         }
-        val mutedSessionIds = if (hasAssistantCandidate && isSupported(MUTED_CHATS_PATH, nowMs)) {
+        val mutedSessionIds = if (hasAssistantCandidate && isSupported(MUTED_CHATS_PATH, nowMs, profile)) {
             fetchMutedSessionIds(profile, nowMs)
         } else {
             emptySet()
@@ -756,7 +902,7 @@ class DirectHostPushWatcher(
             val alertId = sessionReplyAlertId(profile, session.id, preview.atSeconds ?: session.activitySeconds)
             if (hasSeenScoped(alertId)) continue
 
-            val decision = if (isSupported(QUIET_TURNS_PATH, nowMs)) {
+            val decision = if (isSupported(QUIET_TURNS_PATH, nowMs, profile)) {
                 fetchQuietTurn(profile, session.id, nowMs)
             } else {
                 null
@@ -809,20 +955,14 @@ class DirectHostPushWatcher(
         val alerts = parsePulseAlerts(response)
         val unseenAlerts = alerts.filter { !hasSeenScoped(it.id) }
         val noticedCount = unseenAlerts.count { it.type == "pulse.noticed" }
-
-        var count = 0
-        for (alert in unseenAlerts) {
-            if (replyCursorGeneration != startGeneration) return PollOutcome.Ok(count)
-            if (!claimScoped(alert.id)) continue
-            val adjusted = if (alert.type == "pulse.noticed" && noticedCount > 1 && alert.pulseCount == null) {
+        val adjustedAlerts = unseenAlerts.map { alert ->
+            if (alert.type == "pulse.noticed" && noticedCount > 1 && alert.pulseCount == null) {
                 alert.copy(pulseCount = noticedCount)
             } else {
                 alert
             }
-            onAlert(adjusted)
-            count += 1
         }
-        return PollOutcome.Ok(count)
+        return PollOutcome.Ok(dispatchGuarded(adjustedAlerts, startGeneration))
     }
 
     private suspend fun pollSimpleFeed(
@@ -835,14 +975,7 @@ class DirectHostPushWatcher(
             RequestResult.Unsupported -> return PollOutcome.Unsupported
             RequestResult.TransientError -> return PollOutcome.TransientError
         }
-        var count = 0
-        for (alert in parse(response)) {
-            if (replyCursorGeneration != startGeneration) return PollOutcome.Ok(count)
-            if (!claimScoped(alert.id)) continue
-            onAlert(alert)
-            count += 1
-        }
-        return PollOutcome.Ok(count)
+        return PollOutcome.Ok(dispatchGuarded(parse(response), startGeneration))
     }
 
     internal suspend fun pollFeedReports(): PollOutcome {
@@ -873,19 +1006,12 @@ class DirectHostPushWatcher(
             return PollOutcome.Ok(0)
         }
 
-        var count = 0
-        for (alert in alerts) {
-            if (replyCursorGeneration != startGeneration) return PollOutcome.Ok(count)
-            if (!claimScoped(alert.id)) continue
-            onAlert(alert)
-            count += 1
-        }
-        return PollOutcome.Ok(count)
+        return PollOutcome.Ok(dispatchGuarded(alerts, startGeneration))
     }
 
     internal suspend fun pollWorkstreams(profile: String): PollOutcome {
         val startGeneration = replyCursorGeneration
-        val response = when (val res = requestEndpoint(WORKSTREAMS_PATH, profile)) {
+        val response = when (val res = requestEndpoint(WORKSTREAMS_PATH, profile, transport = workstreamsDashboard ?: dashboard)) {
             is RequestResult.Ok -> res.body
             RequestResult.Unsupported -> return PollOutcome.Unsupported
             RequestResult.TransientError -> return PollOutcome.TransientError
@@ -920,7 +1046,7 @@ class DirectHostPushWatcher(
                     ?.let { Math.round(it * 1000.0) }
                     ?: 0L
                 val alertId = "workstream:$profile:$ref:$status:$updatedAt"
-                if (!claimScoped(alertId)) continue
+                if (hasSeenScoped(alertId)) continue
 
                 val title = row.str("title")
                 val summary = row.str("result") ?: row.str("error") ?: row.str("summary") ?: row.str("outcome")
@@ -945,12 +1071,35 @@ class DirectHostPushWatcher(
         }
 
         var count = 0
-        for (alert in toDispatch) {
-            if (replyCursorGeneration != startGeneration) return PollOutcome.Ok(count)
-            onAlert(alert)
-            count += 1
+        try {
+            count = dispatchGuarded(toDispatch, startGeneration)
+        } finally {
+            if (count < toDispatch.size) synchronized(stateLock) {
+                if (replyCursorGeneration == startGeneration) {
+                    val activeSet = knownActiveWorkstreams.getOrPut(profile) { mutableSetOf() }
+                    toDispatch.filterNot { hasSeenScoped(it.id) }.mapNotNullTo(activeSet) { it.workRef }
+                }
+            }
         }
         return PollOutcome.Ok(count)
+    }
+
+    private fun dispatchGuarded(alerts: Iterable<DirectAlert>, startGeneration: Long): Int {
+        var count = 0
+        for (alert in alerts) {
+            if (replyCursorGeneration != startGeneration) return count
+            if (hasSeenScoped(alert.id)) continue
+            try {
+                onAlert(alert)
+                count += 1
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                break
+            }
+            claimScoped(alert.id)
+        }
+        return count
     }
 
     private fun cursorKeyFor(profile: String): String {
@@ -985,13 +1134,18 @@ class DirectHostPushWatcher(
         writeReplyCursor(cursorKey, next)
     }
 
-    private suspend fun fetchLatestPreviewsBestEffort(profile: String, ids: List<String>): Map<String, LatestPreviewRow> {
+    private suspend fun fetchLatestPreviewsBestEffort(profile: String, ids: List<String>, nowMs: Long = clock()): Map<String, LatestPreviewRow> {
+        if (!isSupported(LATEST_PREVIEW_PATH, nowMs, profile)) return emptyMap()
         val previewBody = buildJsonObject {
             put("ids", buildJsonArray { ids.forEach { add(JsonPrimitive(it)) } })
         }
         return when (val res = requestEndpoint(LATEST_PREVIEW_PATH, profile, body = previewBody, method = "POST")) {
             is RequestResult.Ok -> parseLatestPreviews(res.body)
-            else -> emptyMap()
+            RequestResult.Unsupported -> {
+                markUnsupported(LATEST_PREVIEW_PATH, nowMs, profile)
+                emptyMap()
+            }
+            RequestResult.TransientError -> emptyMap()
         }
     }
 
@@ -999,7 +1153,7 @@ class DirectHostPushWatcher(
         when (val res = requestEndpoint(MUTED_CHATS_PATH, profile)) {
             is RequestResult.Ok -> parseMutedSessionIds(res.body)
             RequestResult.Unsupported -> {
-                markUnsupported(MUTED_CHATS_PATH, nowMs)
+                markUnsupported(MUTED_CHATS_PATH, nowMs, profile)
                 emptySet()
             }
             RequestResult.TransientError -> emptySet()
@@ -1009,17 +1163,27 @@ class DirectHostPushWatcher(
         when (val res = requestEndpoint(QUIET_TURNS_PATH, profile, listOf("session_id" to sessionId))) {
             is RequestResult.Ok -> parseQuietTurn(res.body)
             RequestResult.Unsupported -> {
-                markUnsupported(QUIET_TURNS_PATH, nowMs)
+                markUnsupported(QUIET_TURNS_PATH, nowMs, profile)
                 null
             }
             RequestResult.TransientError -> null
         }
 
+    private fun safeIntervalMs(provider: () -> Long): Long =
+        runGuarded(DEFAULT_POLL_INTERVAL_MS) { provider().takeIf { it > 0L } ?: DEFAULT_POLL_INTERVAL_MS }
+
     internal fun nextDelayMs(): Long {
         val shift = consecutiveFailures.coerceIn(0, MAX_BACKOFF_SHIFT)
-        val scaled = pollIntervalMs shl shift
-        return scaled.coerceAtMost(maxBackoffMs)
+        val base = safeIntervalMs(pollIntervalMs)
+        val cap = maxOf(maxBackoffMs, base)
+        return when {
+            shift == 0 -> base
+            base > cap ushr shift -> cap
+            else -> base shl shift
+        }
     }
+
+    private data class CachedCallsStatus(val profile: String, val enabled: Boolean, val fetchedMs: Long)
 
     private sealed interface RequestResult {
         data class Ok(val body: JsonObject) : RequestResult
@@ -1040,6 +1204,7 @@ class DirectHostPushWatcher(
 
     companion object {
         const val WAITING_PATH = "/api/plugins/conduit_push/waiting"
+        const val CALLS_STATUS_PATH = "/api/plugins/conduit_push/calls"
         const val RINGS_PATH = "/api/plugins/conduit_push/calls/rings"
         const val PULSE_FEED_PATH = "/api/plugins/conduit_push/pulse/feed"
         const val PROFILE_SESSIONS_PATH = "/api/profiles/sessions"
@@ -1053,10 +1218,16 @@ class DirectHostPushWatcher(
         const val WORKSTREAMS_PATH = "/api/plugins/conduit_push/workstreams"
         const val DEFAULT_PROFILE = "default"
         const val DEFAULT_POLL_INTERVAL_MS = 20_000L
+        /** Off screen with the chat socket up: the socket carries waits, the sweep is a backstop (issue #208). */
+        const val BACKGROUND_CONNECTED_POLL_INTERVAL_MS = 5L * 60L * 1000L
+        /** Fast rings-only cadence when off screen on Battery Saver or metered network (< 45 s unanswered timeout). */
+        const val BACKGROUND_RINGS_STRETCHED_INTERVAL_MS = 30_000L
         /** How long one [ringProfiles] roster read serves sweeps before the next read. */
         const val RINGS_PROFILES_REFRESH_MS = 5L * 60L * 1000L
+        /** How long one [callsStatus] read per profile serves sweeps before the next read. */
+        const val CALLS_STATUS_CACHE_MS = 5L * 60L * 1000L
         const val MAX_BACKOFF_MS = 5L * 60L * 1000L
-        const val UNSUPPORTED_BACKOFF_MS = 10L * 60L * 1000L
+        const val UNSUPPORTED_BACKOFF_MS = 30L * 60L * 1000L
         /** Below host `quiet_turns.MAX_AGE_S` (600s); wider offline gaps trigger session catch-up. */
         internal const val QUIET_TURNS_SAFE_GAP_SECONDS = 540.0
         internal const val WAIT_CURSOR_PREFIX = "wait:"
@@ -1184,7 +1355,11 @@ class DirectHostPushWatcher(
                 val sessionId = firstSessionId(row)
                 val durableId = row.str("stored_session_id") ?: row.str("session_key")
                 val title = row.str("title")
-                val body = row.str("summary") ?: row.str("body") ?: row.str("text")
+                val body = row.str("summary") ?: row.str("body") ?: row.str("text") ?: if (kind == "workstream") {
+                    NeedsYouWorkWait.labelFor(NeedsYouWorkWait.fromWire(row.str("reason")))
+                } else {
+                    null
+                }
                 val workAtMs = if (kind == "workstream") {
                     (row["at"] as? JsonPrimitive)?.doubleOrNull
                         ?.takeIf { it.isFinite() && it >= 0.0 }

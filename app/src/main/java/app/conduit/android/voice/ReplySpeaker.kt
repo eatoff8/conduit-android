@@ -9,6 +9,7 @@ import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import app.conduit.android.data.VoiceBackend
 import app.conduit.android.data.tr
+import app.conduit.android.net.dashboardErrorMessage
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -67,6 +68,7 @@ class ReplySpeaker(context: Context, private val backend: () -> VoiceBackend?) {
 
     // Hermes' voice.
     private var player: MediaPlayer? = null
+    private var playerFile: File? = null
     private var pieces: List<String> = emptyList()
     private var pieceIndex = 0
     private var fetched = HashMap<Int, ByteArray>()
@@ -252,7 +254,7 @@ class ReplySpeaker(context: Context, private val backend: () -> VoiceBackend?) {
                 throw e
             } catch (e: Exception) {
                 if (gen == generation) {
-                    if (startedSpeaking) end(gen, Outcome.Failed(e.message ?: tr("Hermes speech stream failed."))) else done(false)
+                    if (startedSpeaking) end(gen, Outcome.Failed(dashboardErrorMessage(e))) else done(false)
                 }
                 return@launch
             }
@@ -271,8 +273,10 @@ class ReplySpeaker(context: Context, private val backend: () -> VoiceBackend?) {
         releasePlayer()
         try {
             val file = File.createTempFile("conduit-speech", ".audio", appContext.cacheDir)
+            playerFile = file
             file.writeBytes(audio)
             val p = MediaPlayer()
+            player = p
             p.setAudioAttributes(
                 AudioAttributes.Builder()
                     .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
@@ -301,7 +305,6 @@ class ReplySpeaker(context: Context, private val backend: () -> VoiceBackend?) {
                 end(gen, Outcome.Failed(tr("Hermes returned invalid fallback audio.")))
                 true
             }
-            player = p
             p.prepareAsync()
         } catch (e: Exception) {
             end(gen, Outcome.Failed(tr("Hermes returned invalid fallback audio.")))
@@ -315,7 +318,11 @@ class ReplySpeaker(context: Context, private val backend: () -> VoiceBackend?) {
     }
 
     private fun releasePlayer() {
-        player?.let { runCatching { it.setOnCompletionListener(null); it.stop() }; it.release() }
+        player?.let {
+            runCatching { it.setOnPreparedListener(null); it.setOnCompletionListener(null); it.setOnErrorListener(null); it.stop() }
+            runCatching { it.release() }
+        }
         player = null
+        playerFile?.delete(); playerFile = null
     }
 }

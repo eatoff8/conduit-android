@@ -8,6 +8,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import app.conduit.android.data.AttachmentText
+import app.conduit.android.data.SessionAuthority
 import app.conduit.android.data.SplitPrompt
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
@@ -16,6 +17,13 @@ import app.conduit.android.data.trf
 
 /** Pure parsers from Hermes wire JSON into protocol models. */
 object Parse {
+    /**
+     * [StreamEvent.ApprovalWithdrawn.reason] for an authority's
+     * `approval.settled`: the prompt is over, so its card goes rather than
+     * staying with a notice.
+     */
+    const val APPROVAL_SETTLED = "settled"
+
 
     // ------------------------------------------------------------------
     // session.list
@@ -485,6 +493,22 @@ object Parse {
     private const val CRON_JOB_BLOCK_END = "]\n\n"
     private const val CRON_JOB_RUN_TIME_PREFIX = "[CURRENT RUN TIME:"
 
+    // A cron job's `skills` load ahead of its prompt (hermes-agent
+    // `cron/scheduler_prompt.py:_load_cron_skill_parts`): the activation
+    // note, the whole skill payload, then the instruction marker carrying
+    // the scheduler preamble + job prompt. The marker is matched from the
+    // END (hermes-agent `session_rules/turns.py`
+    // `extract_user_instruction_from_skill_message`): a skill body may
+    // quote the marker, and frontmatter arrays/tags carry `]`s, so no
+    // bracket-counting boundary is safe.
+    private const val SKILL_INVOCATION_PREFIX = "[IMPORTANT: The user has invoked the \""
+    private const val SKILL_INVOCATION_SUFFIX =
+        "\" skill, indicating they want you to follow its instructions. " +
+            "The full skill content is loaded below.]\n\n"
+    private const val SKILL_INSTRUCTION_MARKER =
+        "The user has provided the following instruction alongside the skill invocation: "
+    private const val SKILL_RUNTIME_NOTE = "\n\n[Runtime note:"
+
     /**
      * The job prompt after a scheduled cron job's scheduler preamble
      * (hermes-agent `cron/scheduler_prompt.py`), or null when [text] does
@@ -495,23 +519,84 @@ object Parse {
      * bounded head is scanned, as in [hasCompactionSummaryPrefix]; a miss
      * leaves the row exactly as it arrived.
      *
+     * A job that also loads a skill prepends the whole skill payload
+     * ahead of that same preamble (see [stripCronSkillPreamble]), and a
+     * gateway that already projected the turn to its typed invocation
+     * (see [stripProjectedCronSkillPreamble]) arrives whitespace-folded;
+     * both fold to the same remainder here.
+     *
      * Internal so the offline cache can fold pre-fix copies out the same
      * way (see `ChatCache.decodeMessage`).
      */
     internal fun stripCronJobPreamble(text: String): String? {
-        if (!text.startsWith(CRON_JOB_PREAMBLE_ANCHOR)) return null
-        val head = text.take(CRON_JOB_PREAMBLE_SCAN_LIMIT)
-        val terminator = head.indexOf(CRON_JOB_BLOCK_END)
-        if (terminator < 0) return null
-        var remainderStart = terminator + CRON_JOB_BLOCK_END.length
-        if (text.startsWith(CRON_JOB_RUN_TIME_PREFIX, remainderStart)) {
-            val runtimeEnd = minOf(text.length, remainderStart + CRON_JOB_PREAMBLE_SCAN_LIMIT)
-            val runtimeTerminator = text.subSequence(remainderStart, runtimeEnd)
-                .indexOf(CRON_JOB_BLOCK_END)
-            if (runtimeTerminator < 0) return null
-            remainderStart += runtimeTerminator + CRON_JOB_BLOCK_END.length
+        if (text.startsWith(CRON_JOB_PREAMBLE_ANCHOR)) {
+            val head = text.take(CRON_JOB_PREAMBLE_SCAN_LIMIT)
+            val terminator = head.indexOf(CRON_JOB_BLOCK_END)
+            if (terminator < 0) return null
+            var remainderStart = terminator + CRON_JOB_BLOCK_END.length
+            if (text.startsWith(CRON_JOB_RUN_TIME_PREFIX, remainderStart)) {
+                val runtimeEnd = minOf(text.length, remainderStart + CRON_JOB_PREAMBLE_SCAN_LIMIT)
+                val runtimeTerminator = text.subSequence(remainderStart, runtimeEnd)
+                    .indexOf(CRON_JOB_BLOCK_END)
+                if (runtimeTerminator < 0) return null
+                remainderStart += runtimeTerminator + CRON_JOB_BLOCK_END.length
+            }
+            return text.substring(remainderStart)
         }
-        return text.substring(remainderStart)
+        return stripCronSkillPreamble(text) ?: stripProjectedCronSkillPreamble(text)
+    }
+
+    /**
+     * The instruction after a raw skill payload in a cron-shaped row, or
+     * null when [text] does not open with the exact single-skill activation
+     * note (hermes-agent `cron/scheduler_prompt.py:259`,
+     * `agent/skill_commands.py:897`) followed by a skill payload
+     * (frontmatter or a body heading) and the instruction marker. The
+     * instruction is matched from the last marker, since the body may
+     * quote it. A cron instruction carries the scheduler preamble, which
+     * folds out through [stripCronJobPreamble] as usual; any other
+     * instruction is the real remainder verbatim. Prose that merely
+     * starts with `[IMPORTANT:` never matches the full shape.
+     */
+    private fun stripCronSkillPreamble(text: String): String? {
+        if (!text.startsWith(SKILL_INVOCATION_PREFIX)) return null
+        val nameEnd = text.indexOf('"', SKILL_INVOCATION_PREFIX.length)
+        if (nameEnd < 0 || nameEnd == SKILL_INVOCATION_PREFIX.length) return null
+        if (!text.startsWith(SKILL_INVOCATION_SUFFIX, nameEnd)) return null
+        val contentStart = nameEnd + SKILL_INVOCATION_SUFFIX.length
+        if (!text.startsWith("---\n", contentStart) && !text.startsWith("# ", contentStart)) {
+            return null
+        }
+        val marker = text.lastIndexOf(SKILL_INSTRUCTION_MARKER)
+        if (marker < contentStart) return null
+        var instruction = text.substring(marker + SKILL_INSTRUCTION_MARKER.length)
+        val runtimeNote = instruction.indexOf(SKILL_RUNTIME_NOTE)
+        if (runtimeNote >= 0) instruction = instruction.substring(0, runtimeNote)
+        if (instruction.startsWith(CRON_JOB_PREAMBLE_ANCHOR)) {
+            return stripCronJobPreamble(instruction)
+        }
+        return instruction
+    }
+
+    /**
+     * The job prompt after a gateway-projected cron skill row, or null.
+     * Hermes' history projection collapses a skill turn to
+     * `/<skill> <instruction>` with whitespace folded
+     * (`tui_gateway/session_history.py:_skill_scaffold_projection`), so a
+     * cron job's instruction arrives as one line and the hint's
+     * `]\n\n` terminators are gone. The run-time block still ends at its
+     * own `]`: a date string carries no `]`.
+     */
+    private fun stripProjectedCronSkillPreamble(text: String): String? {
+        if (!text.startsWith("/")) return null
+        val nameEnd = text.indexOf(' ')
+        if (nameEnd <= 1) return null
+        if (!text.startsWith(CRON_JOB_PREAMBLE_ANCHOR, nameEnd + 1)) return null
+        val runTimeStart = text.indexOf(CRON_JOB_RUN_TIME_PREFIX, nameEnd)
+        if (runTimeStart < 0) return null
+        val runTimeEnd = text.indexOf(']', runTimeStart)
+        if (runTimeEnd < 0) return null
+        return text.substring(runTimeEnd + 1).trimStart()
     }
 
     /**
@@ -708,9 +793,23 @@ object Parse {
                             stringOf(payload["prompt"]),
                             stringOf(payload["text"]),
                         )?.trim(),
+                        // The prompt's own turn, else its event's (iOS
+                        // `notePrompt`, `HermesClient.swift:2893-2900`): never
+                        // the chat's latest, which reads as stale once it moves on.
+                        executionGeneration = SessionAuthority.exactLong(payload["execution_generation"])
+                            ?: SessionAuthority.eventExecutionGeneration(obj),
+                        choices = promptChoices(payload),
                     ),
                 )
             }
+
+            // The session authority settled a prompt (answered here or on
+            // another surface, or its turn ended; `session_pending_controls.py:72-73,
+            // 94-95`): the card goes, by its `prompt_id`.
+            "approval.settled" -> nonBlank(stringOf(payload["prompt_id"]))?.trim()
+                ?.let { StreamEvent.ApprovalWithdrawn(sessionId, it, reason = APPROVAL_SETTLED) }
+            "clarify.settled" -> nonBlank(stringOf(payload["prompt_id"]))?.trim()
+                ?.let { StreamEvent.ClarifyExpired(sessionId, it, reason = "resolved") }
 
             // A host that sends clarifications as events rather than as a
             // server→client request (iOS `StreamEventParser.swift:177`).
@@ -722,7 +821,13 @@ object Parse {
                     stringOf(payload["id"]),
                 )?.trim()
                 if (requestId.isNullOrEmpty()) null
-                else clarify(payload, requestId)?.let { StreamEvent.ClarifyRequest(sessionId, it) }
+                else clarify(payload, requestId)
+                    ?.let { activity ->
+                        // As the approval's: the prompt's turn, else its event's.
+                        val generation = SessionAuthority.exactLong(payload["execution_generation"])
+                            ?: SessionAuthority.eventExecutionGeneration(obj)
+                        StreamEvent.ClarifyRequest(sessionId, activity.copy(executionGeneration = generation))
+                    }
             }
 
             "clarify.expire" -> {
@@ -860,8 +965,25 @@ object Parse {
                 stringOf(params["prompt"]),
             )?.trim(),
             serverRequestId = serverRequestId,
+            executionGeneration = SessionAuthority.exactLong(params["execution_generation"]),
+            choices = promptChoices(params),
         )
     }
+
+    /** The `choices` an authority approval prompt accepts; null when it names none. */
+    private fun promptChoices(params: JsonObject): List<String>? =
+        (params["choices"] as? JsonArray)
+            ?.mapNotNull { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content?.trim()?.takeIf(String::isNotEmpty) }
+
+    /**
+     * The first prompt of [kind] a session authority's resume still lists
+     * (`prompts[]`, `session_controls.py:858`), each shaped as its
+     * `approval.request` / `clarify.request` payload.
+     */
+    private fun resumePrompt(obj: JsonObject, kind: String): JsonObject? =
+        (obj["prompts"] as? JsonArray).orEmpty()
+            .mapNotNull { it as? JsonObject }
+            .firstOrNull { stringOf(it["kind"])?.trim() == kind }
 
     /**
      * The approval a `session.resume` result says Hermes still waits on
@@ -871,10 +993,15 @@ object Parse {
      */
     fun pendingApproval(resumeResult: JsonElement): Approval? {
         val obj = resumeResult as? JsonObject ?: return null
-        val payload = obj["pending_approval"] as? JsonObject ?: return null
         val sessionId = nonBlank(stringOf(obj["session_id"]))?.trim()
             ?: nonBlank(stringOf(obj["resumed"]))?.trim()
-            ?: return null
+        // The authority lists what it still waits on in `prompts[]`; the
+        // prompt carries its own turn, so no `open_requests` match is needed.
+        resumePrompt(obj, "approval")?.let { prompt ->
+            return approval(prompt, sessionId ?: return null)?.takeIf { it.requestId.isNotEmpty() }
+        }
+        val payload = obj["pending_approval"] as? JsonObject ?: return null
+        sessionId ?: return null
         val approval = approval(payload, sessionId) ?: return null
         if (approval.requestId.isEmpty()) return approval
         val serverRequestId = (obj["open_requests"] as? JsonArray).orEmpty()
@@ -895,7 +1022,9 @@ object Parse {
      */
     fun pendingClarify(resumeResult: JsonElement): ClarifyActivity? {
         val obj = resumeResult as? JsonObject ?: return null
-        val payload = obj["pending_clarify"] as? JsonObject ?: return null
+        val payload = resumePrompt(obj, "clarify")
+            ?: obj["pending_clarify"] as? JsonObject
+            ?: return null
         val requestId = firstNonBlank(
             stringOf(payload["request_id"]),
             stringOf(payload["prompt_id"]),
@@ -903,6 +1032,7 @@ object Parse {
             stringOf(payload["id"]),
         )?.trim() ?: return null
         return clarify(payload, requestId)
+            ?.copy(executionGeneration = SessionAuthority.exactLong(payload["execution_generation"]))
     }
 
     // ------------------------------------------------------------------
@@ -993,7 +1123,7 @@ object Parse {
 
         fun add(command: SlashCommand) {
             if (command.name.isEmpty() || commands.containsKey(command.name)) return
-            if (command.name in slashCommandsWithoutConduitRoute) return
+            if (command.category != "User commands" && command.name in slashCommandsWithoutConduitRoute) return
             commands[command.name] = command
         }
 
@@ -1045,22 +1175,27 @@ object Parse {
         return map
     }
 
-    /** What a `slash.exec` result prints: an exec/plugin output, a prefill notice, an alias's output. */
-    fun slashOutput(result: JsonElement): String? {
-        val obj = result as? JsonObject ?: return null
-        val type = stringOf(obj["type"]).orEmpty()
-        val output = stringOf(obj["output"]) ?: stringOf(obj["message"]) ?: stringOf(obj["notice"]) ?: ""
-        val printed = when (type) {
-            "send", "skill" -> return null
-            "prefill" -> stringOf(obj["notice"]).orEmpty()
-            "alias" -> {
-                val target = stringOf(obj["target"]) ?: stringOf(obj["command"]) ?: stringOf(obj["name"]) ?: ""
-                if (target.isEmpty()) output else ""
+    /** Parsed `slash.exec` / `command.dispatch` result, matching iOS `handleSlashResult`. */
+    fun slashExecResult(result: JsonElement): SlashExecResult {
+        val obj = result as? JsonObject ?: return SlashExecResult.Empty
+        fun field(vararg keys: String): String? = keys.firstNotNullOfOrNull { stringOf(obj[it])?.ifEmpty { null } }
+        val output = field("output", "message", "notice")
+        return when (stringOf(obj["type"])) {
+            "send", "skill" -> field("message", "output", "notice")?.let(SlashExecResult::Send)
+            "prefill" -> {
+                val message = field("message", "output")
+                val notice = field("notice")
+                if (message != null || notice != null) SlashExecResult.Prefill(message, notice) else null
             }
-            else -> output
-        }
-        return printed.takeIf { it.isNotEmpty() }
+            "alias" -> listOf("target", "command", "name")
+                .firstNotNullOfOrNull { field(it)?.trim()?.trimStart('/')?.trim()?.ifEmpty { null } }
+                ?.let(SlashExecResult::Alias) ?: output?.let(SlashExecResult::Print)
+            else -> output?.let(SlashExecResult::Print)
+        } ?: SlashExecResult.Empty
     }
+
+    /** What a `slash.exec` result prints: an exec/plugin output, a prefill notice, an alias's output. */
+    fun slashOutput(result: JsonElement): String? = slashExecResult(result).printedText
 
     /**
      * `/title Rename` -> ("title", "Rename", "title Rename"). Null for text that
@@ -1069,14 +1204,11 @@ object Parse {
     fun parseSlashCommand(text: String): SlashInvocation? {
         val trimmed = text.trimStart()
         if (!trimmed.startsWith("/")) return null
-        val cleaned = trimmed.trimStart('/').trim()
-        val parts = cleaned.split(" ", limit = 2).filter { it.isNotEmpty() }
-        val first = parts.firstOrNull() ?: return null
-        return SlashInvocation(
-            name = normalizedSlashName(first),
-            argument = parts.getOrNull(1) ?: "",
-            cleaned = cleaned,
-        )
+        val cleaned = trimmed.trimStart('/').trim().ifEmpty { return null }
+        val ws = cleaned.indexOfFirst(Char::isWhitespace)
+        val first = if (ws < 0) cleaned else cleaned.substring(0, ws)
+        val argument = if (ws < 0) "" else cleaned.substring(ws + 1).trimStart()
+        return SlashInvocation(normalizedSlashName(first), argument, cleaned)
     }
 
     private fun slashCommand(value: JsonElement, category: String?): SlashCommand? {

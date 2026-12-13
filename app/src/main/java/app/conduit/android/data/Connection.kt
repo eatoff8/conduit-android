@@ -1,5 +1,6 @@
 package app.conduit.android.data
 
+import android.content.Context
 import app.conduit.android.net.AuthError
 import app.conduit.android.net.AuthMode
 import app.conduit.android.net.CloudflareAccessHolder
@@ -9,11 +10,13 @@ import app.conduit.android.net.DashboardSignInDecision
 import app.conduit.android.net.DashboardHttp
 import app.conduit.android.net.DashboardHttpException
 import app.conduit.android.net.DashboardResponseTooLargeException
+import app.conduit.android.net.dashboardErrorMessage
 import app.conduit.android.net.RpcSocket
 import app.conduit.android.net.RpcSocketClosedException
 import app.conduit.android.net.RpcError
 import app.conduit.android.net.SocketState
 import app.conduit.android.proto.Approval
+import app.conduit.android.proto.ApprovalRespondOutcome
 import app.conduit.android.proto.BotChatLookupParse
 import app.conduit.android.proto.BotChatLookupRow
 import app.conduit.android.proto.BotMode
@@ -40,15 +43,18 @@ import app.conduit.android.proto.SessionSummary
 import app.conduit.android.proto.SessionUsageParse
 import app.conduit.android.proto.SessionUsageReadout
 import app.conduit.android.proto.SlashCatalog
+import app.conduit.android.proto.SlashExecResult
 import app.conduit.android.proto.StreamEvent
 import app.conduit.android.proto.WorkspaceFolders
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -144,6 +150,12 @@ class Connection(
     private val deviceName: String = "",
     /** The app's version string, as iOS sends `CFBundleShortVersionString`. */
     private val appVersion: String = "",
+    /**
+     * When true (set by [app.conduit.android.ConduitApp]), fetches
+     * `GET /api/plugins/conduit_push/capabilities` automatically on sign-in and reconnect.
+     * Defaults to false so unit tests asserting exact socket/HTTP request counts are unaffected.
+     */
+    private val autoRefreshPluginCapabilities: Boolean = false,
 ) {
 
     private val socket = RpcSocket(http, scope, log = log)
@@ -182,11 +194,23 @@ class Connection(
     )
     private val _lastError = MutableStateFlow<AuthError?>(null)
 
+    private val _pluginCapabilities = MutableStateFlow(NotifierPluginCapabilities())
+
     /** Emitted once after each successful reconnect reopen (not on initial sign-in). */
     val reconnected: SharedFlow<Unit> = _reconnected.asSharedFlow()
 
     /** Last auth error (e.g. [AuthError.BadCredentials] stopping the reconnect loop); null when healthy. */
     val lastError: StateFlow<AuthError?> = _lastError.asStateFlow()
+
+    /** Host `conduit_push` plugin capabilities (`GET /api/plugins/conduit_push/capabilities`). */
+    val pluginCapabilities: StateFlow<NotifierPluginCapabilities> = _pluginCapabilities.asStateFlow()
+
+    val servesBotWorkstreams: Boolean get() = _pluginCapabilities.value.servesBotWorkstreams
+    val servesBotWorkSettings: Boolean get() = _pluginCapabilities.value.servesBotWorkSettings
+    val usesConduitProfileParam: Boolean get() = _pluginCapabilities.value.usesConduitProfileParam
+    val servesWaitingList: Boolean get() = _pluginCapabilities.value.servesWaitingList
+    val servesWorkAdopt: Boolean get() = _pluginCapabilities.value.servesWorkAdopt
+    val servesWorkCallEnded: Boolean get() = _pluginCapabilities.value.servesWorkCallEnded
 
     /** Approval choices understood by the gateway. */
     val approvalChoices: List<String> get() = ChatReducer.APPROVAL_CHOICES
@@ -194,16 +218,22 @@ class Connection(
     // --- reconnect bookkeeping ---
     @Volatile private var signedIn = false
     @Volatile private var manualClose = false
-    private val reconnecting = AtomicBoolean(false)
+    private val reconnectLock = Any()
+    private var activeReconnectJob: Job? = null
     private val connectingInSignIn = AtomicBoolean(false)
     @Volatile private var credentials: Credentials? = null
     @Volatile private var reconnectJob: Job? = null
 
-    /** The running loop's backoff wait, which [foregrounded] cuts short. */
-    @Volatile private var backoffWake: CompletableDeferred<Unit>? = null
+    /** The running loop's backoff wait, guarded by [reconnectLock]. */
+    private var backoffWake: CompletableDeferred<Unit>? = null
 
-    /** A foreground return asked for the retry now; the next backoff wait honours it. */
-    @Volatile private var retryNowRequested = false
+    /**
+     * Highest [RpcSocket.generation] at which [foregrounded] asked for an
+     * immediate retry, or -1 when none is pending. Guarded by [reconnectLock]
+     * alongside [backoffWake] so check-then-publish cannot lose a wakeup and a
+     * finishing connect never clears a foreground return from a newer drop.
+     */
+    private var retryNowGen: Int = -1
 
     /** Whether a path can reach the dashboard: iOS `networkPathUsable` (AppState.swift:257). */
     @Volatile private var networkPathUsable = true
@@ -333,6 +363,7 @@ class Connection(
         if (!sameDashboard) {
             rest = null
             configApi = null
+            _pluginCapabilities.value = NotifierPluginCapabilities()
         }
         signedIn = true
         val previousDashboard = credentials?.baseUrl?.trim()?.trimEnd('/')?.lowercase()
@@ -340,6 +371,10 @@ class Connection(
         credentials = c
         store.save(c)
         reconnectAttempts = 0
+        val connectedGen = socket.openedGeneration
+        synchronized(reconnectLock) {
+            if (retryNowGen <= connectedGen) retryNowGen = -1
+        }
         ensureReconnectCollector()
         publishStatus()
         if (previousDashboard != nextDashboard) {
@@ -349,6 +384,9 @@ class Connection(
         // (iOS `syncPresentedScreens` on connect,
         // AppState+NotifierPlugin.swift:149).
         scope.launch { reportPresentedCapabilities() }
+        if (autoRefreshPluginCapabilities) {
+            scope.launch { refreshPluginCapabilities() }
+        }
         log("signIn ok")
     }
 
@@ -395,6 +433,7 @@ class Connection(
         sessionProfiles.clear()
         rest = null
         configApi = null
+        _pluginCapabilities.value = NotifierPluginCapabilities()
         _lastError.value = null
         val previousDashboard = credentials?.baseUrl?.trim()?.trimEnd('/')?.lowercase()
         val nextDashboard = c.baseUrl.trim().trimEnd('/').lowercase()
@@ -403,6 +442,9 @@ class Connection(
         applyCloudflareAccess(c)
         store.save(c)
         reconnectAttempts = 0
+        synchronized(reconnectLock) {
+            retryNowGen = -1
+        }
         ensureReconnectCollector()
         publishStatus()
         if (previousDashboard != null && previousDashboard != nextDashboard) {
@@ -416,15 +458,22 @@ class Connection(
         manualClose = true
         signedIn = false
         credentials = null
-        reconnecting.set(false)
-        reconnectJob?.cancel()
-        reconnectJob = null
+        synchronized(reconnectLock) {
+            activeReconnectJob?.cancel()
+            activeReconnectJob = null
+            reconnectJob?.cancel()
+            reconnectJob = null
+            backoffWake?.complete(Unit)
+            backoffWake = null
+            retryNowGen = -1
+        }
         socket.close()
         store.clear()
         // The token goes with the sign-in; the client must not carry it.
         CloudflareAccessHolder.current = null
         rest = null
         configApi = null
+        _pluginCapabilities.value = NotifierPluginCapabilities()
         _lastError.value = null
         endQuietReturn()
         publishStatus()
@@ -443,9 +492,10 @@ class Connection(
     fun networkChanged(available: Boolean = true) {
         log("networkChanged(available=$available): dropping socket")
         networkPathUsable = available
+        if (!manualClose) {
+            socket.close()
+        }
         publishStatus()
-        if (manualClose) return
-        socket.close()
     }
 
     /**
@@ -455,7 +505,8 @@ class Connection(
      * `handleScenePhase`). Signed out, or already open: nothing.
      *
      * Only one reconnect loop ever runs: a loop already waiting is woken, and
-     * one that isn't is started. [reconnecting] is the one owner of both.
+     * one that isn't is started. [reconnectLock] and [activeReconnectJob] own
+     * the single active loop.
      */
     fun foregrounded() {
         if (manualClose || !signedIn) return
@@ -465,11 +516,19 @@ class Connection(
         scope.launch { reportPresentedCapabilities() }
         if (socket.state.value == SocketState.Open) return
         log("foregrounded: retrying now")
-        // Set before the wake: a loop that has not reached its wait yet must
-        // still see the request, never miss it and sleep out the whole backoff.
-        retryNowRequested = true
-        backoffWake?.complete(Unit)
-        startReconnect(immediateFirst = true)
+        val gen = socket.generation
+        val jobToStart = synchronized(reconnectLock) {
+            if (manualClose || !signedIn || credentials == null) return
+            if (hasActiveReconnectLocked()) {
+                if (gen > retryNowGen) retryNowGen = gen
+                backoffWake?.complete(Unit)
+                null
+            } else {
+                retryNowGen = -1
+                launchReconnectLocked(immediateFirst = true)
+            }
+        }
+        jobToStart?.start()
     }
 
     /**
@@ -669,6 +728,10 @@ class Connection(
     @Volatile
     var onDashboardChanged: ((String) -> Unit)? = null
 
+    /** Optional observer notified whenever [refreshPluginCapabilities] updates plugin capabilities. */
+    @Volatile
+    var onPluginCapabilitiesLoaded: ((NotifierPluginCapabilities) -> Unit)? = null
+
     suspend fun profiles(): List<String> = Parse.profiles(socket.call(METHOD_PROFILES_LIST, scoped = false))
 
     /**
@@ -780,7 +843,7 @@ class Connection(
             socket.call(METHOD_SESSION_COMPRESS, params, timeoutMs = SESSION_COMPRESS_TIMEOUT_MS)
         } catch (e: RpcError) {
             if (e.code == METHOD_NOT_FOUND) {
-                return SessionCompress(status = "compressed", headline = slashExec(id, "compress"))
+                return SessionCompress(status = "compressed", headline = slashExec(id, "compress").printedText)
             }
             throw e
         }
@@ -909,8 +972,10 @@ class Connection(
     suspend fun workspaceFolders(path: String, profile: String): WorkspaceFolders {
         val http = try {
             restClient()
+        } catch (e: CancellationException) {
+            throw e
         } catch (t: Throwable) {
-            return WorkspaceFolders(error = t.message ?: "Hermes is not reachable.")
+            return WorkspaceFolders(error = dashboardErrorMessage(t))
         }
         return try {
             val answer = http.json("GET", FS_LIST_PATH, listOf("path" to path) + profileQuery(profile))
@@ -920,10 +985,10 @@ class Connection(
             } else {
                 WorkspaceFolders(entries = ProjectsParse.workspaceListing(answer))
             }
-        } catch (e: DashboardHttpException) {
-            WorkspaceFolders(error = e.userMessage)
+        } catch (e: CancellationException) {
+            throw e
         } catch (t: Throwable) {
-            WorkspaceFolders(error = t.message ?: "Couldn't read this folder.")
+            WorkspaceFolders(error = dashboardErrorMessage(t))
         }
     }
 
@@ -1184,16 +1249,32 @@ class Connection(
         return Parse.slashCatalog(socket.call(METHOD_COMMANDS_CATALOG, params))
     }
 
-    /** `slash.exec {session_id, command}` (leading slash stripped) -> what it prints, if anything. */
-    suspend fun slashExec(id: String, command: String): String? {
-        val result = socket.call(
-            METHOD_SLASH_EXEC,
-            buildJsonObject {
-                put("session_id", liveIdFor(id))
-                put("command", command)
-            },
-        )
-        return Parse.slashOutput(result)
+    /** `slash.exec {session_id, command}` with RPC-only fallback to `command.dispatch` (iOS `executeGatewaySlash`). */
+    suspend fun slashExec(id: String, command: String): SlashExecResult {
+        val live = liveIdFor(id)
+        val cleaned = command.trim().trimStart('/').trim()
+        val result = try {
+            socket.call(METHOD_SLASH_EXEC, buildJsonObject {
+                put("session_id", live)
+                put("command", cleaned)
+            })
+        } catch (rejection: RpcError) {
+            val parsed = Parse.parseSlashCommand("/$cleaned") ?: throw rejection
+            try {
+                socket.call(METHOD_COMMAND_DISPATCH, buildJsonObject {
+                    put("session_id", live)
+                    put("name", parsed.name)
+                    put("arg", parsed.argument)
+                })
+            } catch (e: Throwable) {
+                val unknown = (e as? RpcError)?.message?.startsWith("not a quick/plugin") == true
+                val useDispatch = e is CancellationException ||
+                    if (parsed.name in Parse.slashCommandsWithoutConduitRoute) !unknown
+                    else rejection.message.contains(METHOD_COMMAND_DISPATCH)
+                throw if (useDispatch) e else rejection
+            }
+        }
+        return Parse.slashExecResult(result)
     }
 
     /**
@@ -1267,15 +1348,34 @@ class Connection(
      * The frame is written at most once. When the socket refuses it (nothing
      * was sent) the queue call answers instead, so a failed send can be
      * retried; a frame that went out is never followed by a second answer.
+     *
+     * A session authority's prompt (one carrying its [Approval.executionGeneration])
+     * answers in the authority's own shape instead, exactly
+     * `approval.respond {session_id, execution_generation, prompt_id, choice}`
+     * (`gateway/session_controls.py:1142-1146`, iOS `respondToApprovalOutcome`,
+     * `HermesClient.swift:4707-4780`); its `profile` is the socket's to add for
+     * a chat opened under another (`RpcSocket.scopedParams`).
      */
-    suspend fun answerApproval(a: Approval, choice: String) {
+    suspend fun answerApproval(a: Approval, choice: String): ApprovalRespondOutcome {
+        val generation = a.executionGeneration
+        if (generation != null) {
+            return authorityRespond(
+                METHOD_APPROVAL_RESPOND,
+                buildJsonObject {
+                    put("session_id", liveIdFor(a.sessionId))
+                    put("execution_generation", generation)
+                    put("prompt_id", a.requestId)
+                    put("choice", choice)
+                },
+            )
+        }
         val serverRequestId = a.serverRequestId
         if (serverRequestId != null) {
             val written = socket.respondToServerRequest(
                 serverRequestId,
                 buildJsonObject { put("choice", choice) },
             )
-            if (written) return
+            if (written) return ApprovalRespondOutcome.Accepted
         }
         socket.call(
             METHOD_APPROVAL_RESPOND,
@@ -1286,6 +1386,29 @@ class Connection(
                 put("choice", choice)
             },
         )
+        return ApprovalRespondOutcome.Accepted
+    }
+
+    /**
+     * One authority `approval.respond` / `clarify.respond`: `resolved` is
+     * taken; `already_resolved` another surface's answer; `stale_generation`
+     * (the turn that asked ended) and any other word mean nothing waits any
+     * more (`session_pending_controls.py:76-113`, iOS `HermesClient.swift:4749-4780`).
+     * No retry with a fresher generation: an ended turn's prompt can't be
+     * revived. Any other refusal propagates.
+     */
+    private suspend fun authorityRespond(method: String, params: JsonObject): ApprovalRespondOutcome {
+        val result = try {
+            socket.call(method, params)
+        } catch (e: RpcError) {
+            if (SessionAuthority.isStaleGeneration(e)) return ApprovalRespondOutcome.Ended
+            throw e
+        }
+        return when ((result as? JsonObject)?.get("status")?.let { (it as? JsonPrimitive)?.contentOrNull }?.lowercase()) {
+            "resolved" -> ApprovalRespondOutcome.Accepted
+            "already_resolved" -> ApprovalRespondOutcome.AnsweredElsewhere
+            else -> ApprovalRespondOutcome.Ended
+        }
     }
 
     // ------------------------------------------------------------------
@@ -1304,8 +1427,36 @@ class Connection(
      * `clarify.lock` (`methods_prompt.py:1311`, `server_requests.py:349`),
      * a single one through its response frame (`rpc_dispatch.py:62`), so
      * that is what the app sends.
+     *
+     * A session authority's prompt (an [executionGeneration] given) is one
+     * question, answered with exactly `clarify.respond {session_id,
+     * execution_generation, prompt_id, answer}` (`gateway/session_controls.py:1148-1152`,
+     * iOS `HermesClient.swift:4520-4566`); a blank answer is its skip.
      */
-    suspend fun answerClarify(requestId: String, questionId: String?, answer: String): ClarifyOutcome {
+    suspend fun answerClarify(
+        requestId: String,
+        questionId: String?,
+        answer: String,
+        sessionId: String? = null,
+        executionGeneration: Long? = null,
+    ): ClarifyOutcome {
+        if (executionGeneration != null && !sessionId.isNullOrBlank()) {
+            val outcome = authorityRespond(
+                METHOD_CLARIFY_RESPOND,
+                buildJsonObject {
+                    put("session_id", liveIdFor(sessionId))
+                    put("execution_generation", executionGeneration)
+                    put("prompt_id", requestId)
+                    put("answer", answer)
+                },
+            )
+            return when (outcome) {
+                // One question per prompt: taken means none remain.
+                ApprovalRespondOutcome.Accepted -> ClarifyOutcome.Accepted(remaining = emptyList())
+                ApprovalRespondOutcome.AnsweredElsewhere -> ClarifyOutcome.AnsweredElsewhere
+                ApprovalRespondOutcome.Ended -> ClarifyOutcome.Ended
+            }
+        }
         if (questionId == null) {
             val written = socket.respondToServerRequest(
                 requestId,
@@ -1565,11 +1716,44 @@ class Connection(
     }
 
     /**
+     * Reads `GET /api/plugins/conduit_push/capabilities` and publishes the result to
+     * [pluginCapabilities] (iOS `NotifierPluginStatus`, `AppState+NotifierPlugin.swift`).
+     *
+     * Drops the result if the user signed out or switched dashboards while the request was in flight.
+     */
+    suspend fun refreshPluginCapabilities(): NotifierPluginCapabilities {
+        val c = credentials ?: store.load() ?: return _pluginCapabilities.value
+        val expectedDashboard = c.baseUrl.trim().trimEnd('/').lowercase()
+        val next = try {
+            val response = restClient().json("GET", NotifierPluginCapabilities.PATH)
+            NotifierPluginCapabilities.parse(response)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (t: Throwable) {
+            val errorState = NotifierPluginCapabilities.stateFromError(t)
+            if (errorState == NotifierPluginCapabilities.State.PredatesCapabilities) {
+                NotifierPluginCapabilities(state = errorState)
+            } else {
+                return _pluginCapabilities.value
+            }
+        }
+        val currentDashboard = (credentials ?: store.load())?.baseUrl?.trim()?.trimEnd('/')?.lowercase()
+        if (!signedIn || currentDashboard != expectedDashboard) return _pluginCapabilities.value
+        if (_pluginCapabilities.value != next) {
+            _pluginCapabilities.value = next
+        }
+        onPluginCapabilitiesLoaded?.invoke(next)
+        return next
+    }
+
+    /**
      * A JSON request to a route over this sign-in's dashboard client: the
      * push pairing and encryption-key routes (iOS `dashboardRequest`, which
      * `PushNotificationService` passes every call through), and the
      * profile-scoped session listing [sessions] reads. [profile] selects the
-     * profile the request acts for; [query] adds parameters beside `profile`.
+     * profile the request acts for; [query] adds parameters beside the profile
+     * parameter. When [useConduitProfileParam] is true, sends `?conduit_profile=`
+     * instead of `?profile=` (omitting the parameter for `"default"`).
      */
     suspend fun dashboardPluginRequest(
         method: String,
@@ -1577,7 +1761,100 @@ class Connection(
         profile: String,
         query: List<Pair<String, String>> = emptyList(),
         body: JsonObject? = null,
-    ): JsonObject = restClient().json(method, path, profileQuery(profile) + query, body)
+        useConduitProfileParam: Boolean = false,
+    ): JsonObject = restClient().json(
+        method,
+        path,
+        BotWorkApi.profileQuery(profile, useConduitProfileParam) + query,
+        body,
+    )
+
+    /**
+     * [BotWorkTransport] backed by this connection's active dashboard REST client, honoring
+     * `?conduit_profile=` when `dashboard-profiles` is reported and omitting it for `"default"`.
+     */
+    fun botWorkTransport(): BotWorkTransport =
+        BotWorkTransport { method, path, profile, query, body, useConduitProfileParam ->
+            dashboardPluginRequest(
+                method = method,
+                path = path,
+                profile = profile,
+                query = query,
+                body = body,
+                useConduitProfileParam = useConduitProfileParam,
+            )
+        }
+
+    /** Workstreams & Work Settings API over this connection, reacting to [usesConduitProfileParam]. */
+    fun botWorkApi(): BotWorkApi = BotWorkApi(
+        transport = botWorkTransport(),
+        usesConduitProfileParam = { _pluginCapabilities.value.usesConduitProfileParam },
+    )
+
+    /** Waiting-list client (`GET /api/plugins/conduit_push/waiting`) returning parsed [NeedsYouItem] rows. */
+    fun needsYouApi(): NeedsYouApi = NeedsYouApi(
+        request = app.conduit.android.push.DashboardRequest { method, path, profile, query, body ->
+            dashboardPluginRequest(method, path, profile, query, body)
+        },
+        installationId = { installationId.takeIf { it.isNotBlank() } },
+    )
+
+    /**
+     * Best-effort voice-call job adoption (`POST /api/plugins/conduit_push/workstreams/adopt`),
+     * gated on `work-adopt` capability (iOS `AppState.keepVoiceJobInRegistry`).
+     */
+    suspend fun keepVoiceJobInRegistry(
+        profile: String,
+        sessionId: String,
+        title: String,
+        instructions: String,
+        fromWatch: Boolean = false,
+        callChat: String? = null,
+        endedWith: String? = null,
+        call: String? = null,
+    ): BotWorkItem? {
+        val via = voiceJobAdoptVia(
+            capabilities = _pluginCapabilities.value,
+            sessionId = sessionId,
+            fromWatch = fromWatch,
+        ) ?: return null
+        return try {
+            botWorkApi().adoptVoiceJob(
+                profile = profile,
+                sessionId = sessionId,
+                title = title,
+                via = via,
+                goal = instructions,
+                chat = callChat,
+                result = endedWith,
+                call = call,
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    /**
+     * Best-effort notification that a voice call left [chat] (`POST /workstreams/call-ended`),
+     * gated on `work-call-ended` capability (iOS `AppState.voiceCallLeftChat`).
+     */
+    suspend fun voiceCallLeftChat(
+        profile: String,
+        chat: String,
+        call: String? = null,
+    ): Boolean {
+        if (!servesWorkCallEnded || chat.isEmpty()) return false
+        return try {
+            botWorkApi().callEnded(profile = profile, chat = chat, call = call)
+            true
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            false
+        }
+    }
 
     /**
      * Opens one of Hermes' audio sockets (`/api/audio/transcribe-stream`,
@@ -1927,6 +2204,18 @@ class Connection(
      */
     fun speakingVoiceBackend(): SpeakingVoiceBackend = SpeakingVoiceApi(profileConfigApi())
 
+    /**
+     * The picker's sample player over the signed-in dashboard, synthesizing
+     * under whichever profile the caller names (the bot whose voice was
+     * just saved), so a preview is always that bot's Hermes voice.
+     */
+    fun speakingVoicePreviewer(context: Context): VoicePreviewer = app.conduit.android.voice.HermesVoicePreviewer(
+        context,
+        request = app.conduit.android.push.DashboardRequest { method, path, profile, query, body ->
+            dashboardPluginRequest(method, path, profile, query, body)
+        },
+    )
+
     /** Settings > Models & providers: the catalog and the saved default model. */
     suspend fun modelDefaults(): ProfileModelDefaults =
         ModelApi(restClient(), profileConfigApi()).load(profileName())
@@ -1983,8 +2272,16 @@ class Connection(
     suspend fun delegateFallbackModels(): ProfileFallbackChain = modelExtrasApi().delegateFallbacks(profileName())
     suspend fun setDelegateFallbackModels(chain: ProfileFallbackChain) = modelExtrasApi().setDelegateFallbacks(profileName(), chain)
     suspend fun helperModels(): List<HelperModelSlot> = modelExtrasApi().helperModels(profileName())
+    suspend fun helperModelsForProfile(profile: String): List<HelperModelSlot> =
+        modelExtrasApi().helperModels(profile.trim().ifEmpty { profileName() })
     suspend fun setHelperModel(setting: HelperModelSetting, confirmed: Boolean): HelperModelSaveResult =
         modelExtrasApi().setHelperModel(profileName(), setting, confirmed)
+    suspend fun setHelperModelForProfile(
+        profile: String,
+        setting: HelperModelSetting,
+        confirmed: Boolean,
+    ): HelperModelSaveResult =
+        modelExtrasApi().setHelperModel(profile.trim().ifEmpty { profileName() }, setting, confirmed)
 
     /** The Kanban plugin over the current dashboard (the Tasks tab). */
     fun kanbanApi(): KanbanApi = KanbanApi(restClient())
@@ -2153,21 +2450,22 @@ class Connection(
     }
 
     private fun ensureReconnectCollector() {
-        if (reconnectJob != null) return
-        reconnectJob = scope.launch {
-            socket.state.collect { st ->
-                log("socket state: $st")
-                // The header's dot follows every socket transition, the
-                // first quiet retries included (iOS `isRecoveringConnection`).
-                publishStatus()
-                if (st == SocketState.Closed && signedIn && !manualClose && !connectingInSignIn.get()) {
-                    scheduleReconnect()
+        synchronized(reconnectLock) {
+            if (reconnectJob?.isActive == true) return
+            reconnectJob = scope.launch {
+                socket.state.collect { st ->
+                    log("socket state: $st")
+                    // The header's dot follows every socket transition, the
+                    // first quiet retries included (iOS `isRecoveringConnection`).
+                    publishStatus()
+                    if (st == SocketState.Closed && signedIn && !manualClose && !connectingInSignIn.get()) {
+                        scheduleReconnect()
+                    }
                 }
             }
         }
     }
 
-    @Synchronized
     private fun scheduleReconnect() = startReconnect(immediateFirst = false)
 
     /**
@@ -2176,15 +2474,59 @@ class Connection(
      * retry now); later attempts keep the ordinary backoff.
      */
     private fun startReconnect(immediateFirst: Boolean) {
-        if (!signedIn || manualClose) return
-        if (!reconnecting.compareAndSet(false, true)) return
-        scope.launch {
+        if (!signedIn || manualClose || credentials == null) return
+        val jobToStart = synchronized(reconnectLock) {
+            if (!signedIn || manualClose || credentials == null) return
+            if (hasActiveReconnectLocked()) return
+            launchReconnectLocked(immediateFirst = immediateFirst)
+        }
+        jobToStart.start()
+    }
+
+    /**
+     * True while a reconnect job has been created (including while still in its
+     * initial [CoroutineStart.LAZY] `New` state before [Job.start] runs, where
+     * [Job.isActive] is still false) and has neither completed nor cancelled.
+     * Caller must hold [reconnectLock].
+     */
+    private fun hasActiveReconnectLocked(): Boolean {
+        val job = activeReconnectJob ?: return false
+        return !job.isCompleted && !job.isCancelled
+    }
+
+    /** Caller must hold [reconnectLock]; returns a LAZY job to start outside the lock. */
+    private fun launchReconnectLocked(immediateFirst: Boolean): Job {
+        return scope.launch(start = CoroutineStart.LAZY) {
             try {
                 reconnectLoop(immediateFirst = immediateFirst)
             } finally {
-                reconnecting.set(false)
+                val myJob = coroutineContext[Job]
+                val nextJob = synchronized(reconnectLock) {
+                    val owned = activeReconnectJob === myJob
+                    if (owned) {
+                        activeReconnectJob = null
+                    }
+                    if (
+                        owned &&
+                        signedIn &&
+                        !manualClose &&
+                        !connectingInSignIn.get() &&
+                        credentials != null &&
+                        socket.state.value == SocketState.Closed &&
+                        scope.isActive
+                    ) {
+                        // A drop or foreground return arrived while this loop
+                        // was unwinding and saw activeReconnectJob still active.
+                        val immediate = retryNowGen >= 0
+                        if (immediate) retryNowGen = -1
+                        launchReconnectLocked(immediateFirst = immediate)
+                    } else {
+                        null
+                    }
+                }
+                nextJob?.start()
             }
-        }
+        }.also { activeReconnectJob = it }
     }
 
     /**
@@ -2214,10 +2556,17 @@ class Connection(
             }
             attempt++
             if (!signedIn || manualClose) return
+            val attemptStartGen = socket.generation
+            synchronized(reconnectLock) {
+                if (retryNowGen <= attemptStartGen) retryNowGen = -1
+            }
             try {
                 connect(c)
+                val connectedGen = socket.openedGeneration
+                synchronized(reconnectLock) {
+                    if (retryNowGen <= connectedGen) retryNowGen = -1
+                }
                 reconnectAttempts = 0
-                retryNowRequested = false
                 _lastError.value = null
                 publishStatus()
                 log("reconnect succeeded")
@@ -2225,7 +2574,12 @@ class Connection(
                 // The host hears this app's features again on every fresh
                 // connect (iOS `syncPresentedScreens` on connect).
                 scope.launch { reportPresentedCapabilities() }
+                if (autoRefreshPluginCapabilities) {
+                    scope.launch { refreshPluginCapabilities() }
+                }
                 return
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: AuthError.BadCredentials) {
                 log("reconnect bad credentials")
                 signedIn = false
@@ -2259,18 +2613,22 @@ class Connection(
 
     /** Sleep [ms], or less when [foregrounded] asks for the retry now. */
     private suspend fun awaitRetryOrBackoff(ms: Long) {
-        if (retryNowRequested) {
-            retryNowRequested = false
-            return
+        val wake = synchronized(reconnectLock) {
+            if (retryNowGen >= 0) {
+                retryNowGen = -1
+                return
+            }
+            if (ms <= 0L) return
+            CompletableDeferred<Unit>().also { backoffWake = it }
         }
-        val wake = CompletableDeferred<Unit>()
-        backoffWake = wake
         try {
             withTimeoutOrNull(ms) { wake.await() }
         } finally {
-            if (backoffWake === wake) backoffWake = null
+            synchronized(reconnectLock) {
+                if (backoffWake === wake) backoffWake = null
+                if (wake.isCompleted) retryNowGen = -1
+            }
         }
-        if (retryNowRequested) retryNowRequested = false
     }
 
     // ------------------------------------------------------------------
@@ -2398,11 +2756,23 @@ class Connection(
         private const val METHOD_MESSAGE_REACT = "message.react"
         private const val METHOD_COMMANDS_CATALOG = "commands.catalog"
         private const val METHOD_SLASH_EXEC = "slash.exec"
+        private const val METHOD_COMMAND_DISPATCH = "command.dispatch"
         private const val METHOD_APPROVAL_RESPOND = "approval.respond"
         private const val METHOD_CONFIG_SET = "config.set"
         private const val METHOD_SESSION_TITLE = "session.title"
         private const val METHOD_SESSION_MUTATE = "session.mutate"
         private const val METHOD_CLARIFY_LOCK = "clarify.lock"
+        private const val METHOD_CLARIFY_RESPOND = "clarify.respond"
+        /** The call source string (`"phone"` or `"watch"`) when `work-adopt` is supported and [sessionId] is non-empty. */
+        fun voiceJobAdoptVia(
+            capabilities: NotifierPluginCapabilities,
+            sessionId: String,
+            fromWatch: Boolean = false,
+        ): String? {
+            if (!capabilities.servesWorkAdopt || sessionId.isEmpty()) return null
+            return if (fromWatch) "watch" else "phone"
+        }
+
         private const val METHOD_CLIENT_CAPABILITIES = "client.capabilities"
         private const val METHOD_IMAGE_ATTACH_BYTES = "image.attach_bytes"
         private const val METHOD_IMAGE_DETACH = "image.detach"

@@ -74,7 +74,7 @@
         </intent>
         <!-- UnifiedPush distributors (ntfy, NextPush, Sunup) on Android 11+. -->
         <intent>
-            <action android:name="org.unifiedpush.android.distributor.ACTION_REGISTER" />
+            <action android:name="org.unifiedpush.android.distributor.REGISTER" />
         </intent>
     </queries>
 
@@ -112,6 +112,15 @@
                 <data android:scheme="conduit" android:host="widget" />
                 <!-- The plain new-chat link: conduit://new. -->
                 <data android:scheme="conduit" android:host="new" />
+            </intent-filter>
+            <!-- A chat by id: conduit://session/<id>?profile=<name> (#167), or a bot's chat: conduit://bot/<profile>. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="conduit" />
+                <data android:host="session" />
+                <data android:host="bot" />
             </intent-filter>
             <!-- Health Connect asks why Conduit reads health data (Android 13 and older). -->
             <intent-filter>
@@ -179,12 +188,22 @@
             android:exported="true"
             tools:ignore="ExportedReceiver">
             <intent-filter>
-                <action android:name="org.unifiedpush.android.connector.ACTION_MESSAGE" />
-                <action android:name="org.unifiedpush.android.connector.ACTION_NEW_ENDPOINT" />
-                <action android:name="org.unifiedpush.android.connector.ACTION_REGISTRATION_FAILED" />
-                <action android:name="org.unifiedpush.android.connector.ACTION_UNREGISTERED" />
+                <action android:name="org.unifiedpush.android.connector.MESSAGE" />
+                <action android:name="org.unifiedpush.android.connector.NEW_ENDPOINT" />
+                <action android:name="org.unifiedpush.android.connector.REGISTRATION_FAILED" />
+                <action android:name="org.unifiedpush.android.connector.UNREGISTERED" />
             </intent-filter>
         </receiver>
+
+        <!-- UnifiedPush AND_3 service allowing distributors (e.g., Sunup) to bind during Doze. -->
+        <service
+            android:name=".push.UnifiedPushRaiseService"
+            android:exported="true"
+            tools:ignore="ExportedService">
+            <intent-filter>
+                <action android:name="org.unifiedpush.android.connector.RAISE_TO_FOREGROUND" />
+            </intent-filter>
+        </service>
 
         <!-- Direct Connection periodic background poller (JobScheduler, API 26+). -->
         <service

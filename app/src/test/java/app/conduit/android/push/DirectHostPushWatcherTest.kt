@@ -3,7 +3,19 @@ package app.conduit.android.push
 import app.conduit.android.net.DashboardHttpException
 import app.conduit.android.proto.HermesCallSettings
 import app.conduit.android.proto.HermesCallsStatus
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
@@ -15,6 +27,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.IOException
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class DirectHostPushWatcherTest {
 
     private fun json(raw: String): JsonObject = Json.parseToJsonElement(raw).jsonObject
@@ -272,7 +285,7 @@ class DirectHostPushWatcherTest {
             isSignedIn = { true },
             memory = DirectPollMemory(),
             onAlert = {},
-            pollIntervalMs = 10_000L,
+            pollIntervalMs = { 10_000L },
             maxBackoffMs = 80_000L,
         )
 
@@ -1545,5 +1558,421 @@ class DirectHostPushWatcherTest {
         val alert = alerts.single()
         assertEquals("echo hi\n", alert.command)
         assertFalse(alert.allowsPushAnswers)
+    }
+
+    @Test
+    fun `issue 187 - throwing onAlert isolates failures across feeds, stops failing feed, and retries unclaimed alerts`() = runBlocking {
+        val memory = DirectPollMemory(InMemoryPushStore())
+        val empty = json("""{"rings":[],"sessions":[],"approvals":[]}""")
+        val feeds = mutableMapOf(
+            DirectHostPushWatcher.FEED_REPORTS_PATH to json("""{"reports":[{"id":"r_seed","feed_id":"f_1","feed_name":"CI","title":"Seed","severity":"info","read_at":null}]}"""),
+            DirectHostPushWatcher.WORKSTREAMS_PATH to json("""{"ok":true,"work":[{"ref":"W9","title":"Nightly","status":"working","session_id":"ws-9"}]}"""),
+        )
+        val failingIds = mutableSetOf(
+            "wait:default:apr-2", "reply:default:rep-187", "pulse:card-187",
+            "roominvite:lnk-187:room-187", "feedreport:f_1:r_187", "workstream:default:W9:done:1700000200000",
+        )
+        val expectedRetryIds = failingIds + "wait:default:apr-3"
+        val attempted = mutableListOf<String>()
+        val announced = mutableListOf<String>()
+        val watcher = DirectHostPushWatcher(
+            dashboard = DashboardRequest { _, path, _, _, _ -> feeds[path] ?: empty },
+            activeProfile = { "default" }, isSignedIn = { true }, memory = memory,
+            onAlert = { alert ->
+                attempted += alert.id
+                if (alert.id in failingIds) throw IOException("post failed: ${alert.id}")
+                announced += alert.id
+            },
+        )
+
+        assertEquals(0, watcher.pollOnce()) // seed feed reports + active workstream
+
+        feeds[DirectHostPushWatcher.WAITING_PATH] = json("""{"waiting":[{"id":"apr-1","kind":"approval","title":"A1","summary":"s1"},{"id":"apr-2","kind":"approval","title":"A2","summary":"s2"},{"id":"apr-3","kind":"approval","title":"A3","summary":"s3"}],"replies":[{"id":"rep-187","kind":"reply","session_id":"s-2","text":"Legacy"}]}""")
+        feeds[DirectHostPushWatcher.PULSE_FEED_PATH] = json("""{"cards":[{"id":"card-187","kind":"noticed","level":"push","title":"Pulse","news":"News"}]}""")
+        feeds[DirectHostPushWatcher.ROOM_INVITES_PATH] = json("""{"invites":[{"link":"lnk-187","room_id":"room-187","name":"Ops","from":"Alex","status":"waiting"}]}""")
+        feeds[DirectHostPushWatcher.FEED_REPORTS_PATH] = json("""{"reports":[{"id":"r_187","feed_id":"f_1","feed_name":"CI","title":"Alert","severity":"warning","read_at":null}]}""")
+        feeds[DirectHostPushWatcher.WORKSTREAMS_PATH] = json("""{"ok":true,"work":[{"ref":"W9","title":"Nightly","status":"done","result":"Passed","session_id":"ws-9","updated_at":1700000200.0}]}""")
+        feeds[DirectHostPushWatcher.LINK_ASKS_PATH] = json("""{"asks":[{"id":"ask-187","name":"Sam","asked":"Ping?","profile":"default","status":"held"}]}""")
+
+        assertEquals(2, watcher.pollOnce())
+        assertEquals(listOf("wait:default:apr-1", "linkask:ask-187"), announced)
+        assertFalse("wait:default:apr-3" in attempted)
+        expectedRetryIds.forEach { assertFalse(it, memory.hasSeen(it)) }
+
+        failingIds.clear()
+        assertEquals(7, watcher.pollOnce())
+        assertEquals(expectedRetryIds + setOf("wait:default:apr-1", "linkask:ask-187"), announced.toSet())
+        assertEquals(9, announced.size)
+        assertEquals(0, watcher.pollOnce())
+    }
+
+    @Test
+    fun `issue 187 - start loop and checkNow survive pollOnce exceptions while cancellation propagates`() = runBlocking {
+        val dashboard = DashboardRequest { _, path, _, _, _ ->
+            if (path == DirectHostPushWatcher.WAITING_PATH) json("""{"waiting":[{"id":"apr-loop","kind":"approval","title":"Ok","summary":"Polling"}]}""")
+            else json("""{"rings":[],"cards":[],"sessions":[]}""")
+        }
+        fun watcher(profile: () -> String = { "default" }, onAlert: (DirectAlert) -> Unit = {}) = DirectHostPushWatcher(
+            dashboard = dashboard, activeProfile = profile, isSignedIn = { true },
+            memory = DirectPollMemory(), onAlert = onAlert, pollIntervalMs = { 10L }, maxBackoffMs = 20L,
+        )
+        var calls = 0
+        val delivered = CompletableDeferred<DirectAlert>()
+        val loopWatcher = watcher(profile = { if (++calls == 1) error("transient") else "default" }, onAlert = { delivered.complete(it) })
+        val scope = CoroutineScope(coroutineContext + Job())
+        try {
+            loopWatcher.start(scope)
+            assertEquals("wait:default:apr-loop", withTimeout(5_000L) { delivered.await().id })
+            assertTrue(loopWatcher.isRunning && calls >= 2)
+            loopWatcher.stop()
+            assertFalse(loopWatcher.isRunning)
+
+            var checkRan = false
+            watcher(profile = { checkRan = true; error("checkNow boom") }).checkNow(scope)
+            withTimeout(5_000L) { scope.coroutineContext[Job]!!.children.forEach { it.join() } }
+            assertTrue(checkRan && scope.coroutineContext[Job]!!.isActive)
+        } finally {
+            loopWatcher.stop()
+            scope.cancel()
+        }
+        assertTrue(runCatching { watcher(onAlert = { throw CancellationException("cancelled") }).pollOnce() }.exceptionOrNull() is CancellationException)
+    }
+
+    /** Issue #208: a loop watcher whose `/waiting` reads record the virtual time of each sweep. */
+    private fun TestScope.cadenceWatcher(
+        sweeps: MutableList<Long>,
+        fail: () -> Boolean = { false },
+        interval: () -> Long,
+    ) = DirectHostPushWatcher(
+        dashboard = DashboardRequest { _, path, _, _, _ ->
+            if (path == DirectHostPushWatcher.WAITING_PATH) {
+                sweeps += testScheduler.currentTime
+            }
+            if (fail()) throw IOException("offline")
+            JsonObject(emptyMap())
+        },
+        activeProfile = { "default" },
+        isSignedIn = { true },
+        memory = DirectPollMemory(),
+        onAlert = {},
+        pollIntervalMs = interval,
+        clock = { testScheduler.currentTime },
+    )
+
+    @Test
+    fun `issue 208 - off screen with the socket up sweeps every 5 min, on screen every 20 s`() = runTest {
+        val background = mutableListOf<Long>()
+        val bg = cadenceWatcher(background) { directPollIntervalMs(false, socketConnected = true, powerSave = false, metered = false) }
+        bg.start(backgroundScope)
+        advanceTimeBy(20_001L)
+        assertEquals(listOf(0L), background)
+        advanceTimeBy(280_000L)
+        assertEquals(listOf(0L, 300_000L), background)
+        bg.stop()
+
+        val foreground = mutableListOf<Long>()
+        val fg = cadenceWatcher(foreground) { directPollIntervalMs(true, socketConnected = true, powerSave = false, metered = false) }
+        val t0 = testScheduler.currentTime
+        fg.start(backgroundScope)
+        advanceTimeBy(40_001L)
+        assertEquals(listOf(t0, t0 + 20_000L, t0 + 40_000L), foreground)
+        fg.stop()
+    }
+
+    @Test
+    fun `issue 208 - wake ends a background wait at once and the next wait takes the new interval`() = runTest {
+        var onScreen = false
+        val sweeps = mutableListOf<Long>()
+        val watcher = cadenceWatcher(sweeps) { directPollIntervalMs(onScreen, socketConnected = true, powerSave = false, metered = false) }
+        watcher.start(backgroundScope)
+        advanceTimeBy(60_000L)
+        onScreen = true
+        // Repeated wakes (a flapping socket, several activities starting) are conflated: one sweep.
+        watcher.wake()
+        watcher.wake()
+        watcher.wake()
+        runCurrent()
+        assertEquals(listOf(0L, 60_000L), sweeps)
+        advanceTimeBy(20_001L)
+        assertEquals(listOf(0L, 60_000L, 80_000L), sweeps)
+        watcher.stop()
+    }
+
+    @Test
+    fun `issue 208 - fresh start with wakeIfRunning sweeps once while already-running start wakes`() = runTest {
+        var onScreen = false
+        val sweeps = mutableListOf<Long>()
+        val watcher = cadenceWatcher(sweeps) { directPollIntervalMs(onScreen, socketConnected = true, powerSave = false, metered = false) }
+        watcher.start(backgroundScope, wakeIfRunning = true)
+        runCurrent()
+        assertEquals(listOf(0L), sweeps)
+
+        advanceTimeBy(60_000L)
+        onScreen = true
+        watcher.start(backgroundScope, wakeIfRunning = true)
+        runCurrent()
+        assertEquals(listOf(0L, 60_000L), sweeps)
+        advanceTimeBy(20_001L)
+        assertEquals(listOf(0L, 60_000L, 80_000L), sweeps)
+        watcher.stop()
+    }
+
+    @Test
+    fun `issue 208 - a wake from before start does not make a second sweep at start`() = runTest {
+        val sweeps = mutableListOf<Long>()
+        val watcher = cadenceWatcher(sweeps) { DirectHostPushWatcher.DEFAULT_POLL_INTERVAL_MS }
+        watcher.wake()
+        watcher.start(backgroundScope)
+        advanceTimeBy(20_000L)
+        assertEquals(listOf(0L), sweeps)
+        advanceTimeBy(1L)
+        assertEquals(listOf(0L, 20_000L), sweeps)
+        watcher.stop()
+    }
+
+    @Test
+    fun `issue 208 - failures back off from the base, capped at the larger of the cap and the base`() = runTest {
+        val onScreen = mutableListOf<Long>()
+        val fg = cadenceWatcher(onScreen, fail = { true }) { DirectHostPushWatcher.DEFAULT_POLL_INTERVAL_MS }
+        fg.start(backgroundScope)
+        advanceTimeBy(280_001L)
+        assertEquals(listOf(0L, 40_000L, 120_000L, 280_000L), onScreen)
+        fg.stop()
+
+        val t0 = testScheduler.currentTime
+        val offScreen = mutableListOf<Long>()
+        val bg = cadenceWatcher(offScreen, fail = { true }) { DirectHostPushWatcher.BACKGROUND_CONNECTED_POLL_INTERVAL_MS }
+        bg.start(backgroundScope)
+        advanceTimeBy(600_001L)
+        assertEquals(listOf(t0, t0 + 300_000L, t0 + 600_000L), offScreen)
+        bg.stop()
+
+        assertEquals(DirectHostPushWatcher.DEFAULT_POLL_INTERVAL_MS, cadenceWatcher(mutableListOf()) { error("binder died") }.nextDelayMs())
+        assertEquals(DirectHostPushWatcher.DEFAULT_POLL_INTERVAL_MS, cadenceWatcher(mutableListOf()) { 0L }.nextDelayMs())
+    }
+
+    @Test
+    fun `issue 208 - per-profile 404 does not poison other profiles or sessions`() = runBlocking {
+        var nowMs = 1_000L
+        var sessionAt = 200.0
+        val hits = mutableListOf<Pair<String, String>>()
+        val dashboard = DashboardRequest { _, path, profile, _, _ ->
+            hits += path to profile
+            when {
+                profile == "bot-off" && path in setOf(
+                    DirectHostPushWatcher.WAITING_PATH,
+                    DirectHostPushWatcher.WORKSTREAMS_PATH,
+                    DirectHostPushWatcher.LATEST_PREVIEW_PATH,
+                ) -> throw DashboardHttpException(404, "Plugin not found")
+                path == DirectHostPushWatcher.PROFILE_SESSIONS_PATH && profile == "bot-off" ->
+                    json("""{"sessions":[{"id":"s1","profile":"bot-off","title":"Chat","last_active":$sessionAt,"message_count":2}]}""")
+                path == DirectHostPushWatcher.WAITING_PATH -> json("""{"waiting":[],"replies":[],"now":200.0}""")
+                else -> json("""{"work":[],"cards":[],"rings":[]}""")
+            }
+        }
+        val watcher = DirectHostPushWatcher(
+            dashboard = dashboard, activeProfile = { "default" }, isSignedIn = { true },
+            memory = DirectPollMemory(), onAlert = {},
+            ringProfiles = { listOf("default", "bot-off", "bot-on") },
+            unsupportedBackoffMs = 60_000L, clock = { nowMs },
+        )
+
+        watcher.pollOnce()
+        assertEquals(listOf("default", "bot-off", "bot-on"), hits.filter { it.first == DirectHostPushWatcher.WAITING_PATH }.map { it.second })
+        assertEquals(listOf("default", "bot-off", "bot-on"), hits.filter { it.first == DirectHostPushWatcher.WORKSTREAMS_PATH }.map { it.second })
+
+        // Sweep 2 advances bot-off's session so LATEST_PREVIEW_PATH 404s; default/bot-on keep polling,
+        // and PROFILE_SESSIONS_PATH stays supported for bot-off on sweep 3 while LATEST_PREVIEW_PATH backs off.
+        hits.clear(); nowMs += 20_000L; sessionAt = 250.0
+        watcher.pollOnce()
+        assertEquals(listOf("default", "bot-on"), hits.filter { it.first == DirectHostPushWatcher.WAITING_PATH }.map { it.second })
+        assertEquals(listOf("default", "bot-on"), hits.filter { it.first == DirectHostPushWatcher.WORKSTREAMS_PATH }.map { it.second })
+        assertTrue((DirectHostPushWatcher.LATEST_PREVIEW_PATH to "bot-off") in hits)
+
+        hits.clear(); nowMs += 10_000L; sessionAt = 300.0
+        watcher.pollOnce()
+        assertTrue((DirectHostPushWatcher.PROFILE_SESSIONS_PATH to "bot-off") in hits)
+        assertFalse((DirectHostPushWatcher.LATEST_PREVIEW_PATH to "bot-off") in hits)
+
+        hits.clear(); watcher.resetBackoff(); watcher.pollOnce()
+        assertTrue((DirectHostPushWatcher.WAITING_PATH to "bot-off") in hits)
+    }
+
+    @Test
+    fun `issue 208 - pollWaitingOnly hits only waiting when active and falls back to sessions on 404`() = runBlocking {
+        val paths = mutableListOf<String>()
+        var waiting404 = false
+        val watcher = DirectHostPushWatcher(
+            dashboard = DashboardRequest { _, path, _, _, _ ->
+                paths += path
+                if (path == DirectHostPushWatcher.WAITING_PATH) {
+                    if (waiting404) throw DashboardHttpException(404, "Not found")
+                    json("""{"waiting":[],"replies":[],"now":1000.0}""")
+                } else json("""{"sessions":[]}""")
+            },
+            activeProfile = { "default" }, isSignedIn = { true }, memory = DirectPollMemory(), onAlert = {},
+        )
+        watcher.pollWaitingOnly("default")
+        assertEquals(listOf(DirectHostPushWatcher.WAITING_PATH), paths)
+
+        paths.clear(); waiting404 = true
+        watcher.pollWaitingOnly("default")
+        assertEquals(listOf(DirectHostPushWatcher.WAITING_PATH, DirectHostPushWatcher.PROFILE_SESSIONS_PATH), paths)
+    }
+
+    @Test
+    fun `issue 208 - mixed-case calls cache preserves casing, prunes removed profiles, expires TTL, and beats in-flight reads`() = runBlocking {
+        var nowMs = 1_000L
+        var roster = listOf("default", "Atlas")
+        val ringProfilesSeen = mutableListOf<String>()
+        val alerts = mutableListOf<DirectAlert>()
+        val ringRowJson = """{"rings":[{"id":"a1b2c3d4e5f6a7b8c9d0e1f2","kind":"done","state":"ringing","at":1800000000.0,"changed":1800000000.0}],"now":1800000005.0}"""
+        val gateStarted = CompletableDeferred<Unit>()
+        val gateRelease = CompletableDeferred<Unit>()
+        var blockNextCallsStatus = false
+
+        lateinit var watcher: DirectHostPushWatcher
+        watcher = DirectHostPushWatcher(
+            dashboard = DashboardRequest { _, path, profile, _, _ ->
+                when (path) {
+                    DirectHostPushWatcher.RINGS_PATH -> {
+                        ringProfilesSeen += profile
+                        if (profile == "Atlas") json(ringRowJson) else json("""{"rings":[],"now":1800000005.0}""")
+                    }
+                    DirectHostPushWatcher.WAITING_PATH -> json("""{"waiting":[],"replies":[],"now":1800000005.0}""")
+                    else -> json("""{"cards":[],"work":[]}""")
+                }
+            },
+            activeProfile = { "default" }, isSignedIn = { true }, memory = DirectPollMemory(),
+            onAlert = { alerts += it },
+            ringProfiles = { roster },
+            clock = { nowMs },
+            callsStatus = { p ->
+                if (blockNextCallsStatus && p == "Atlas") {
+                    gateStarted.complete(Unit)
+                    gateRelease.await()
+                }
+                HermesCallsStatus(paired = false, settings = HermesCallSettings(enabled = p == "Atlas"))
+            },
+        )
+
+        // Mixed-case "Atlas" rings once in pollOnce and does NOT double-ring or lowercase in pollRingsOnly.
+        assertEquals(1, watcher.pollOnce())
+        assertEquals(0, watcher.pollRingsOnly())
+        assertEquals(listOf("Atlas", "Atlas"), ringProfilesSeen)
+        assertEquals(1, alerts.size)
+
+        // Past TTL: pollRingsOnly skips stale cached entry until next full sweep refreshes it.
+        ringProfilesSeen.clear()
+        nowMs += DirectHostPushWatcher.CALLS_STATUS_CACHE_MS
+        assertEquals(0, watcher.pollRingsOnly())
+        assertTrue(ringProfilesSeen.isEmpty())
+
+        // In-flight ringsGateAllows returning enabled=true cannot overwrite updateCallsEnabled("Atlas", false).
+        blockNextCallsStatus = true
+        val inFlight = async { watcher.ringsGateAllows("Atlas", nowMs) }
+        gateStarted.await()
+        watcher.updateCallsEnabled("Atlas", enabled = false)
+        gateRelease.complete(Unit)
+        assertTrue(inFlight.await())
+        assertEquals(0, watcher.pollRingsOnly())
+        assertTrue(ringProfilesSeen.isEmpty())
+
+        // Removed profile is pruned from callsStatusCache on next full sweep.
+        blockNextCallsStatus = false
+        watcher.updateCallsEnabled("Atlas", enabled = true)
+        roster = listOf("default")
+        nowMs += DirectHostPushWatcher.RINGS_PROFILES_REFRESH_MS
+        watcher.pollOnce()
+        ringProfilesSeen.clear()
+        assertEquals(0, watcher.pollRingsOnly())
+        assertTrue(ringProfilesSeen.isEmpty())
+    }
+
+    @Test
+    fun `issue 208 - lastFullSweepElapsedMs ignores failed sweeps and mid-flight clearReplyCursors`() = runBlocking {
+        var nowMs = 50_000L
+        var fail = true
+        var clearDuringPoll = false
+        lateinit var watcher: DirectHostPushWatcher
+        watcher = DirectHostPushWatcher(
+            dashboard = DashboardRequest { _, _, _, _, _ ->
+                if (clearDuringPoll) { clearDuringPoll = false; watcher.clearReplyCursors() }
+                if (fail) throw IOException("offline")
+                json("""{"waiting":[],"replies":[],"now":100.0,"cards":[],"work":[]}""")
+            },
+            activeProfile = { "default" }, isSignedIn = { true }, memory = DirectPollMemory(), onAlert = {},
+            clock = { nowMs },
+        )
+
+        // Offline failure leaves lastFullSweepElapsedMs unset so JobScheduler can still recover.
+        watcher.pollOnce()
+        assertEquals(0L, watcher.lastFullSweepElapsedMs)
+
+        // Successful sweep stamps lastFullSweepElapsedMs.
+        fail = false; nowMs = 60_000L
+        watcher.pollOnce()
+        assertEquals(60_000L, watcher.lastFullSweepElapsedMs)
+
+        // Dashboard switch (clearReplyCursors) mid-sweep leaves lastFullSweepElapsedMs reset to 0L.
+        clearDuringPoll = true; nowMs = 70_000L
+        watcher.pollOnce()
+        assertEquals(0L, watcher.lastFullSweepElapsedMs)
+    }
+
+    @Test
+    fun `issue 208 - callsStatus backs off on 404, caches per profile, and drives rings-only ticks`() = runTest {
+        var statusMode = "404"
+        var callsStatusFetches = 0
+        val waitingTimes = mutableListOf<Long>()
+        val ringTimes = mutableListOf<Long>()
+        val watcher = DirectHostPushWatcher(
+            dashboard = DashboardRequest { _, path, _, _, _ ->
+                when (path) {
+                    DirectHostPushWatcher.WAITING_PATH -> {
+                        waitingTimes += testScheduler.currentTime
+                        json("""{"waiting":[],"replies":[],"now":${testScheduler.currentTime / 1000.0 + 100.0}}""")
+                    }
+                    DirectHostPushWatcher.RINGS_PATH -> {
+                        ringTimes += testScheduler.currentTime
+                        json("""{"rings":[],"now":${testScheduler.currentTime / 1000.0 + 100.0}}""")
+                    }
+                    else -> json("""{"cards":[],"work":[]}""")
+                }
+            },
+            activeProfile = { "default" }, isSignedIn = { true }, memory = DirectPollMemory(), onAlert = {},
+            pollIntervalMs = { DirectHostPushWatcher.BACKGROUND_CONNECTED_POLL_INTERVAL_MS },
+            ringsPollIntervalMs = { DirectHostPushWatcher.DEFAULT_POLL_INTERVAL_MS },
+            clock = { testScheduler.currentTime },
+            callsStatus = {
+                callsStatusFetches += 1
+                if (statusMode == "404") throw DashboardHttpException(404, "Not found")
+                HermesCallsStatus(paired = false, settings = HermesCallSettings(enabled = statusMode == "on"))
+            },
+        )
+
+        // 404 on GET /calls backs off across subsequent sweeps; zero rings ticks.
+        watcher.start(backgroundScope)
+        advanceTimeBy(20_000L)
+        watcher.wake(); runCurrent()
+        assertEquals(1, callsStatusFetches)
+        assertTrue(ringTimes.isEmpty())
+
+        // After resetBackoff, disabled callsStatus caches for 5 min with zero rings ticks.
+        statusMode = "off"
+        watcher.resetBackoff(); watcher.wake(); runCurrent()
+        advanceTimeBy(40_000L)
+        assertEquals(2, callsStatusFetches)
+        assertTrue(ringTimes.isEmpty())
+
+        // Enabling via settings updates cache, clears 404 backoff, auto-wakes, and runs 20 s rings-only ticks.
+        statusMode = "on"
+        watcher.updateCallsEnabled("default", enabled = true)
+        runCurrent()
+        advanceTimeBy(60_001L)
+        assertEquals(listOf(0L, 20_000L, 20_000L, 60_000L), waitingTimes)
+        assertEquals(listOf(60_000L, 80_000L, 100_000L, 120_000L), ringTimes)
+        assertEquals(2, callsStatusFetches)
+        watcher.stop()
     }
 }

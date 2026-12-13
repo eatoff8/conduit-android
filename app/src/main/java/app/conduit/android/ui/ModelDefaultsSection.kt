@@ -26,12 +26,14 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.conduit.android.data.ProfileModelDefaults
 import app.conduit.android.data.ReasoningLevel
+import app.conduit.android.net.dashboardErrorMessage
 import app.conduit.android.ui.theme.ConduitColors
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -139,7 +141,7 @@ fun ModelDefaultsSection(connection: ConduitConnection) {
                         } catch (e: CancellationException) {
                             throw e
                         } catch (e: Exception) {
-                            error = e.message?.takeIf { it.isNotBlank() } ?: "Could not save the model."
+                            error = dashboardErrorMessage(e)
                         } finally {
                             saving = false
                         }
@@ -159,9 +161,9 @@ internal fun MenuRow(label: String, value: String, choices: List<Pair<String, St
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 44.dp)
+                .heightIn(min = 48.dp)
                 .background(ConduitColors.overlay(0.05f), RoundedCornerShape(12.dp))
-                .clickable { open = true }
+                .clickable(role = Role.Button) { open = true }
                 .padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {

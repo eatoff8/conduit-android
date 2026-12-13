@@ -1,16 +1,20 @@
 package app.conduit.android.ui
 
-import app.conduit.android.data.ChatIds
+import app.conduit.android.data.BotWorkApi
 import app.conduit.android.data.BusyInputMode
+import app.conduit.android.data.ChatIds
 import app.conduit.android.data.Connection
 import app.conduit.android.data.ConnectionStatus
 import app.conduit.android.data.Credentials
+import app.conduit.android.data.NeedsYouApi
+import app.conduit.android.data.NotifierPluginCapabilities
 import app.conduit.android.data.ProfileConfigOptions
 import app.conduit.android.data.ProfileConfigSchema
 import app.conduit.android.data.ProfileSettingValue
 import app.conduit.android.data.Resumed
 import app.conduit.android.net.SocketState
 import app.conduit.android.proto.Approval
+import app.conduit.android.proto.ApprovalRespondOutcome
 import app.conduit.android.proto.BotChatLookupRow
 import app.conduit.android.proto.BotRosterSnapshot
 import app.conduit.android.proto.ReplySpeeds
@@ -25,8 +29,10 @@ import app.conduit.android.proto.SessionCompress
 import app.conduit.android.proto.SessionSummary
 import app.conduit.android.proto.SessionUsageReadout
 import app.conduit.android.proto.SlashCatalog
+import app.conduit.android.proto.SlashExecResult
 import app.conduit.android.proto.StreamEvent
 import app.conduit.android.proto.WorkspaceFolders
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 
@@ -52,6 +58,20 @@ interface ConduitConnection {
 
     /** Last auth error; [AuthError.BadCredentials] stops reconnecting. */
     val lastError: StateFlow<app.conduit.android.net.AuthError?>
+
+    /** Host `conduit_push` plugin capabilities (`GET /api/plugins/conduit_push/capabilities`). */
+    val pluginCapabilities: StateFlow<NotifierPluginCapabilities>
+        get() = DEFAULT_PLUGIN_CAPABILITIES
+
+    val servesBotWorkstreams: Boolean get() = pluginCapabilities.value.servesBotWorkstreams
+    val servesBotWorkSettings: Boolean get() = pluginCapabilities.value.servesBotWorkSettings
+    val usesConduitProfileParam: Boolean get() = pluginCapabilities.value.usesConduitProfileParam
+    val servesWaitingList: Boolean get() = pluginCapabilities.value.servesWaitingList
+    val servesWorkAdopt: Boolean get() = pluginCapabilities.value.servesWorkAdopt
+    val servesWorkCallEnded: Boolean get() = pluginCapabilities.value.servesWorkCallEnded
+
+    /** Refreshes `GET /api/plugins/conduit_push/capabilities`. */
+    suspend fun refreshPluginCapabilities(): NotifierPluginCapabilities = pluginCapabilities.value
 
     /** Resume saved credentials without requiring initial connect (offline at launch). */
     fun resumeSaved(c: Credentials)
@@ -126,8 +146,8 @@ interface ConduitConnection {
     /** `commands.catalog {session_id?}`. */
     suspend fun slashCatalog(id: String?): SlashCatalog
 
-    /** `slash.exec {session_id, command}` -> what it prints, if anything. */
-    suspend fun slashExec(id: String, command: String): String?
+    /** `slash.exec {session_id, command}` (with `command.dispatch` fallback) -> parsed action. */
+    suspend fun slashExec(id: String, command: String): SlashExecResult
 
     /** `session.interrupt {session_id (live)[, execution_generation]}`. */
     suspend fun interrupt(id: String)
@@ -141,8 +161,15 @@ interface ConduitConnection {
      */
     suspend fun branchSession(id: String, throughCount: Int?, idempotencyKey: String?): String
 
-    /** `approval.respond {session_id, request_id, choice}`. */
-    suspend fun answerApproval(a: Approval, choice: String)
+    /**
+     * Answers a chat approval: a session authority's prompt (one with an
+     * [Approval.executionGeneration]) with exactly `approval.respond
+     * {session_id, execution_generation, prompt_id, choice}`; a live
+     * `approval` server request with its result frame; otherwise
+     * `approval.respond {session_id, request_id, choice}`. Throws when the
+     * answer was refused or not sent; every outcome settles the card.
+     */
+    suspend fun answerApproval(a: Approval, choice: String): ApprovalRespondOutcome
 
     /**
      * Answers an approval drawn from a push/`/waiting` row whose chat could
@@ -162,9 +189,18 @@ interface ConduitConnection {
 
     /**
      * Answers one question of a `clarify` request: `clarify.lock` for a
-     * gateway qid, the request's response frame when [questionId] is null.
+     * gateway qid, the request's response frame when [questionId] is null;
+     * a session authority's prompt (an [executionGeneration] given, with the
+     * chat's [sessionId]) with exactly `clarify.respond {session_id,
+     * execution_generation, prompt_id, answer}`.
      */
-    suspend fun answerClarify(requestId: String, questionId: String?, answer: String): ClarifyOutcome
+    suspend fun answerClarify(
+        requestId: String,
+        questionId: String?,
+        answer: String,
+        sessionId: String? = null,
+        executionGeneration: Long? = null,
+    ): ClarifyOutcome
 
     // --- chat management (plan 2, task 2.2) ---
 
@@ -305,6 +341,12 @@ interface ConduitConnection {
     /** The dashboard's plugin routes for any profile (bot directory); null when there is no dashboard. */
     fun dashboardRequest(): app.conduit.android.push.DashboardRequest? = null
 
+    /** Workstreams & Work Settings API honoring `dashboard-profiles`; null when there is no dashboard. */
+    fun botWorkApi(): BotWorkApi? = null
+
+    /** Waiting-list client (`GET /api/plugins/conduit_push/waiting`); null when there is no dashboard. */
+    fun needsYouApi(): NeedsYouApi? = null
+
     /** The notifier plugin's profile-less room routes (files, invites); null when there is no dashboard. */
     fun roomPluginRequest(): app.conduit.android.data.RoomPluginRequest? = null
 
@@ -368,8 +410,19 @@ interface ConduitConnection {
     suspend fun delegateFallbackModels(): app.conduit.android.data.ProfileFallbackChain = app.conduit.android.data.ProfileFallbackChain()
     suspend fun setDelegateFallbackModels(chain: app.conduit.android.data.ProfileFallbackChain) {}
     suspend fun helperModels(): List<app.conduit.android.data.HelperModelSlot> = emptyList()
+    suspend fun helperModelsForProfile(profile: String): List<app.conduit.android.data.HelperModelSlot> = helperModels()
     suspend fun setHelperModel(setting: app.conduit.android.data.HelperModelSetting, confirmed: Boolean): app.conduit.android.data.HelperModelSaveResult =
         app.conduit.android.data.HelperModelSaveResult.Saved
+    suspend fun setHelperModelForProfile(
+        profile: String,
+        setting: app.conduit.android.data.HelperModelSetting,
+        confirmed: Boolean,
+    ): app.conduit.android.data.HelperModelSaveResult = setHelperModel(setting, confirmed)
+
+    companion object {
+        private val DEFAULT_PLUGIN_CAPABILITIES: StateFlow<NotifierPluginCapabilities> =
+            MutableStateFlow(NotifierPluginCapabilities())
+    }
 }
 
 /** Adapts the real [Connection] to [ConduitConnection]. */
@@ -379,6 +432,9 @@ class ConnectionAdapter(val inner: Connection) : ConduitConnection {
     override val events: SharedFlow<StreamEvent> get() = inner.events
     override val reconnected: SharedFlow<Unit> get() = inner.reconnected
     override val lastError: StateFlow<app.conduit.android.net.AuthError?> get() = inner.lastError
+    override val pluginCapabilities: StateFlow<NotifierPluginCapabilities> get() = inner.pluginCapabilities
+
+    override suspend fun refreshPluginCapabilities(): NotifierPluginCapabilities = inner.refreshPluginCapabilities()
 
     override fun resumeSaved(c: Credentials) = inner.resumeSaved(c)
     override fun endQuietReturn() = inner.endQuietReturn()
@@ -409,12 +465,13 @@ class ConnectionAdapter(val inner: Connection) : ConduitConnection {
     override suspend fun react(id: String, target: ReactionTarget, emoji: String?): ReactionResult =
         inner.react(id, target, emoji)
     override suspend fun slashCatalog(id: String?): SlashCatalog = inner.slashCatalog(id)
-    override suspend fun slashExec(id: String, command: String): String? = inner.slashExec(id, command)
+    override suspend fun slashExec(id: String, command: String): SlashExecResult = inner.slashExec(id, command)
     override suspend fun interrupt(id: String) = inner.interrupt(id)
     override suspend fun retry(id: String) = inner.retry(id)
     override suspend fun branchSession(id: String, throughCount: Int?, idempotencyKey: String?): String =
         inner.branchSession(id, throughCount, idempotencyKey)
-    override suspend fun answerApproval(a: Approval, choice: String) = inner.answerApproval(a, choice)
+    override suspend fun answerApproval(a: Approval, choice: String): ApprovalRespondOutcome =
+        inner.answerApproval(a, choice)
 
     override suspend fun answerWaitingApproval(
         a: Approval,
@@ -444,8 +501,13 @@ class ConnectionAdapter(val inner: Connection) : ConduitConnection {
         }
     }
 
-    override suspend fun answerClarify(requestId: String, questionId: String?, answer: String): ClarifyOutcome =
-        inner.answerClarify(requestId, questionId, answer)
+    override suspend fun answerClarify(
+        requestId: String,
+        questionId: String?,
+        answer: String,
+        sessionId: String?,
+        executionGeneration: Long?,
+    ): ClarifyOutcome = inner.answerClarify(requestId, questionId, answer, sessionId, executionGeneration)
 
     override suspend fun renameSession(sessionId: String, title: String): String =
         inner.renameSession(sessionId, title)
@@ -553,6 +615,10 @@ class ConnectionAdapter(val inner: Connection) : ConduitConnection {
             inner.dashboardPluginRequest(method, path, profile, query, body)
         }
 
+    override fun botWorkApi(): BotWorkApi = inner.botWorkApi()
+
+    override fun needsYouApi(): NeedsYouApi = inner.needsYouApi()
+
     override fun roomPluginRequest(): app.conduit.android.data.RoomPluginRequest =
         app.conduit.android.data.RoomPluginRequest { method, path, body ->
             inner.dashboardPluginRequest(method, path, "default", emptyList(), body)
@@ -604,5 +670,11 @@ class ConnectionAdapter(val inner: Connection) : ConduitConnection {
     override suspend fun delegateFallbackModels() = inner.delegateFallbackModels()
     override suspend fun setDelegateFallbackModels(chain: app.conduit.android.data.ProfileFallbackChain) = inner.setDelegateFallbackModels(chain)
     override suspend fun helperModels() = inner.helperModels()
+    override suspend fun helperModelsForProfile(profile: String) = inner.helperModelsForProfile(profile)
     override suspend fun setHelperModel(setting: app.conduit.android.data.HelperModelSetting, confirmed: Boolean) = inner.setHelperModel(setting, confirmed)
+    override suspend fun setHelperModelForProfile(
+        profile: String,
+        setting: app.conduit.android.data.HelperModelSetting,
+        confirmed: Boolean,
+    ) = inner.setHelperModelForProfile(profile, setting, confirmed)
 }

@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
@@ -51,12 +52,14 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -83,6 +86,7 @@ import app.conduit.android.data.SpeechServerStatus
 import app.conduit.android.data.SpeechServerTestResult
 import app.conduit.android.data.tr
 import app.conduit.android.data.trf
+import app.conduit.android.net.dashboardErrorMessage
 import app.conduit.android.ui.theme.AccentButtonStyle
 import app.conduit.android.ui.theme.ConduitAccentButton
 import app.conduit.android.ui.theme.ConduitColors
@@ -142,6 +146,7 @@ fun VoiceSettingsScreen(onBack: () -> Unit, profile: String? = null) {
         SpeakingVoiceModel(
             scope = app.appScope,
             backend = app.connection.speakingVoiceBackend(),
+            previewer = app.connection.speakingVoicePreviewer(context),
             initialProfile = speakingProfile,
             loadProfiles = {
                 SessionsViewModel.orderProfiles(
@@ -153,6 +158,10 @@ fun VoiceSettingsScreen(onBack: () -> Unit, profile: String? = null) {
     }
     val speakingVoiceState by speakingVoiceModel.state.collectAsStateWithLifecycle()
     LaunchedEffect(speakingVoiceModel) { speakingVoiceModel.load() }
+    // A preview never outlives this screen or a switch to "This phone":
+    // both stop its synth/playback instead of leaving orphan audio.
+    LaunchedEffect(hermesVoice) { if (!hermesVoice) speakingVoiceModel.stopPreview() }
+    DisposableEffect(speakingVoiceModel) { onDispose { speakingVoiceModel.stopPreview() } }
 
     // The host's word on the live provider, asked when the page opens in that mode.
     var geminiStatus by remember { mutableStateOf<GeminiLiveAvailability?>(null) }
@@ -166,7 +175,7 @@ fun VoiceSettingsScreen(onBack: () -> Unit, profile: String? = null) {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                GeminiLiveAvailability.Unavailable(e.message)
+                GeminiLiveAvailability.Unavailable(dashboardErrorMessage(e))
             }
         }
     }
@@ -784,6 +793,11 @@ private fun SpeakingVoicePicker(
                             isError = true,
                         )
                     }
+                    if (slice.previewFailed) {
+                        SettingsNoticeBanner(
+                            message = tr("Voice saved, but the preview couldn't play."),
+                        )
+                    }
                     if (config != null && !config.isEdgeProvider) {
                         val provider = config.provider.orEmpty()
                         val voice = config.providerVoice
@@ -813,7 +827,9 @@ private fun SpeakingVoicePicker(
             EdgeSpeakingVoices.catalog.forEachIndexed { index, voice ->
                 val selected = slice.selectedVoiceId == voice.id
                 val saving = slice.savingVoiceId == voice.id
-                val enabled = hermesVoice && slice.canPick && !selected
+                val previewing = slice.previewingVoiceId == voice.id
+                // The saved row stays tappable: tapping it replays its sample.
+                val enabled = hermesVoice && slice.canPick
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -865,17 +881,28 @@ private fun SpeakingVoicePicker(
                         )
                     }
                     when {
-                        saving -> CircularProgressIndicator(
+                        saving || previewing -> CircularProgressIndicator(
                             modifier = Modifier.size(18.dp),
                             strokeWidth = 2.dp,
                             color = ConduitColors.Accent,
                         )
-                        selected -> Icon(
-                            imageVector = Icons.Rounded.Check,
-                            contentDescription = tr("Selected"),
-                            tint = ConduitColors.Accent,
-                            modifier = Modifier.size(20.dp),
-                        )
+                        selected -> Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.VolumeUp,
+                                contentDescription = tr("Hear a sample"),
+                                tint = ConduitColors.TextSecondary,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Icon(
+                                imageVector = Icons.Rounded.Check,
+                                contentDescription = tr("Selected"),
+                                tint = ConduitColors.Accent,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
                     }
                 }
                 if (index < EdgeSpeakingVoices.catalog.lastIndex) {
@@ -1186,8 +1213,9 @@ private fun SpeechServerSection(app: ConduitApp) {
     var status by remember { mutableStateOf<SpeechServerStatus?>(null) }
     var localLive by remember { mutableStateOf<LocalLiveStatus?>(null) }
     var answered by remember { mutableStateOf(false) }
-    var urlDraft by remember { mutableStateOf("") }
-    var urlTouched by remember { mutableStateOf(false) }
+    var urlDraft by rememberSaveable { mutableStateOf("") }
+    var urlTouched by rememberSaveable { mutableStateOf(false) }
+    // Intentionally excluded from saved instance state because it holds an API key.
     var keyDraft by remember { mutableStateOf("") }
     var driveTurnsDraft by remember { mutableStateOf<Boolean?>(null) }
     var testing by remember { mutableStateOf(false) }
@@ -1202,21 +1230,20 @@ private fun SpeechServerSection(app: ConduitApp) {
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            errorMessage = e.message
+            errorMessage = dashboardErrorMessage(e)
             null
         }
         if (loaded != null) {
-            val first = !answered
             status = loaded
             answered = true
-            if (first || !urlTouched) urlDraft = loaded.url.orEmpty()
+            if (!urlTouched) urlDraft = loaded.url.orEmpty()
         }
         localLive = try {
             app.localLiveClient.status()
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            LocalLiveStatus.unavailable(e.message ?: tr("Local Live is not available on this Hermes server."))
+            LocalLiveStatus.unavailable(dashboardErrorMessage(e))
         }
     }
 
@@ -1275,7 +1302,7 @@ private fun SpeechServerSection(app: ConduitApp) {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                rotateError = e.message
+                rotateError = dashboardErrorMessage(e)
             }
             rotating = false
             readStatus()

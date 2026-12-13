@@ -30,7 +30,8 @@ class ChatCacheTest {
         maxSessions: Int = 200,
         maxTranscripts: Int = 50,
         maxScopeBytes: Long = 4L * 1024 * 1024,
-    ) = ChatCache(root, maxSessions, maxTranscripts, maxScopeBytes)
+        maxTotalBytes: Long = ChatCache.MAX_TOTAL_BYTES,
+    ) = ChatCache(root, maxSessions, maxTranscripts, maxScopeBytes, maxTotalBytes = maxTotalBytes)
 
     private fun row(id: String, title: String = "Chat $id") = SessionSummary(
         id = id,
@@ -205,6 +206,74 @@ class ChatCacheTest {
     }
 
     @Test
+    fun `the total cap evicts the oldest transcript across scopes, whole`() {
+        val text = "x".repeat(100)
+        val wide = ChatCache(root, clock = { 42L })
+        assertTrue(wide.saveTranscript(
+            "https://one.example", "default", "s1",
+            listOf(message("a1", text, timestamp = 1.0)),
+        ))
+        Thread.sleep(20)
+        assertTrue(wide.saveTranscript(
+            "https://two.example", "default", "s2",
+            listOf(message("a2", text, timestamp = 1.0)),
+        ))
+        // Exactly the two stored files fit; a third same-size transcript
+        // must evict the oldest, even though it is another scope's.
+        val stored = root.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+        val capped = ChatCache(root, clock = { 42L }, maxTotalBytes = stored)
+        // Populate the snippet memo for the file about to be evicted.
+        assertEquals(text, capped.latestSnippet("https://one.example", "default", "s1"))
+        Thread.sleep(20)
+
+        assertTrue(capped.saveTranscript(
+            "https://two.example", "default", "s3",
+            listOf(message("a3", text, timestamp = 1.0)),
+        ))
+
+        assertNull(capped.loadTranscript("https://one.example", "default", "s1"))
+        assertTrue(capped.loadTranscript("https://two.example", "default", "s2") != null)
+        assertTrue(capped.loadTranscript("https://two.example", "default", "s3") != null)
+        // The memo went with the file, so no stale subtitle survives.
+        assertNull(capped.latestSnippet("https://one.example", "default", "s1"))
+    }
+
+    @Test
+    fun `a legacy cacheDir copy migrates to the durable root on first read`() {
+        val legacy = Files.createTempDirectory("chat-cache-legacy").toFile()
+        val currentParent = Files.createTempDirectory("chat-cache-current").toFile()
+        val current = File(currentParent, "chat-cache")
+        try {
+            val old = ChatCache(legacy)
+            old.saveList("https://one.example", "default", listOf(row("a")))
+            assertTrue(old.saveTranscript(
+                "https://one.example", "default", "s1",
+                listOf(message("a1", "hi")),
+            ))
+
+            val migrated = ChatCache(root = current, legacyRoot = legacy)
+            assertEquals(
+                listOf("a"),
+                migrated.loadList("https://one.example", "default")!!.sessions.map { it.id },
+            )
+            assertEquals(
+                "hi",
+                migrated.loadTranscript("https://one.example", "default", "s1")!!.messages.single().text,
+            )
+            assertFalse(legacy.exists())
+            assertTrue(current.isDirectory)
+            // A fresh cache over the new root reads the migrated copy.
+            assertEquals(
+                "hi",
+                ChatCache(current).loadTranscript("https://one.example", "default", "s1")!!.messages.single().text,
+            )
+        } finally {
+            legacy.deleteRecursively()
+            currentParent.deleteRecursively()
+        }
+    }
+
+    @Test
     fun `a saved list keeps the host newest-message preview`() {
         val cache = cache()
         val newest = row("a").copy(lastMessagePreview = "the newest words")
@@ -245,6 +314,31 @@ class ChatCacheTest {
             loaded.messages,
             ChatCronReports.visibleMessages(loaded.messages, showCronReports = true),
         )
+        assertEquals("Report posted.", loaded.messages[1].text)
+    }
+
+    @Test
+    fun `a pre-fix cached cron skill dump heals into a system row on decode`() {
+        val cache = cache()
+        val jobPrompt = "Sync the group and post a one-line report."
+        // As a pre-fix copy holds it: one user row carrying the whole
+        // skill payload ahead of the scheduler preamble and job prompt.
+        val preFixUser = ChatMessage(
+            id = "u1",
+            role = Role.User,
+            text = "[IMPORTANT: The user has invoked the \"computer-use\" skill, indicating they want you to follow its instructions. The full skill content is loaded below.]\n\n---\nname: computer-use\ntags: [desktop, cua]\n---\n\n# Computer Use\n\nBody [with brackets].\n\nThe user has provided the following instruction alongside the skill invocation: [IMPORTANT: You are running as a scheduled cron job. DELIVERY: Send your final report as your reply in this chat. SILENT: If there is nothing new to report, reply with exactly [SILENT] and nothing else; a lone [SILENT] suppresses delivery entirely. FAILURE: If a check fails, say so plainly in the report; never emit [CRON_FAILURE] yourself. RECURSION: Never schedule another run of this job and never emit [SILENT] as part of a real report.]\n\n[CURRENT RUN TIME: Friday, December 12, 2026 10:01 PM Asia/Taipei]\n\n$jobPrompt",
+            timestamp = 1.0,
+        )
+
+        assertTrue(cache.saveTranscript(
+            "https://one.example", "default", "s1",
+            listOf(preFixUser, message("a1", "Report posted.", timestamp = 2.0)),
+        ))
+        val loaded = cache.loadTranscript("https://one.example", "default", "s1")!!
+
+        assertEquals(Role.System, loaded.messages[0].role)
+        assertEquals(jobPrompt, loaded.messages[0].text)
+        assertEquals("cron_job", loaded.messages[0].displayKind)
         assertEquals("Report posted.", loaded.messages[1].text)
     }
 

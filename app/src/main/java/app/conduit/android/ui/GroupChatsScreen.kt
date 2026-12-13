@@ -74,6 +74,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -81,6 +82,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
@@ -113,6 +115,9 @@ import app.conduit.android.data.RoomPluginRequest
 import app.conduit.android.data.adopting
 import app.conduit.android.data.tr
 import app.conduit.android.data.trf
+import app.conduit.android.net.RpcSocketClosedException
+import app.conduit.android.net.SocketState
+import app.conduit.android.net.dashboardErrorMessage
 import app.conduit.android.proto.BotProfile
 import app.conduit.android.proto.GroupCapabilities
 import app.conduit.android.proto.GroupMember
@@ -145,13 +150,17 @@ import app.conduit.android.ui.theme.conduitPressable
 import app.conduit.android.ui.theme.conduitSoftEdgeFade
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import java.util.UUID
 
 /** What the rooms list shows. */
-private class RoomsController(
+internal class RoomsController(
     private val api: GroupsApi?,
     private val invitesApi: RoomInvitesApi? = null,
+    private val socketState: StateFlow<SocketState>? = null,
 ) {
     var invites by mutableStateOf<List<RoomInvite>>(emptyList())
     var dismissedInvites by mutableStateOf<Set<String>>(emptySet())
@@ -175,23 +184,52 @@ private class RoomsController(
     var unsupported by mutableStateOf(false)
     var error by mutableStateOf<String?>(null)
 
+    /**
+     * Suspends until the socket is open (the Sessions list's idiom,
+     * `SessionsViewModel.reloadInternal`: a listing while the saved
+     * sign-in's socket is still opening would throw "socket is not
+     * open"). No flow (tests, no connection) means nothing to wait for.
+     * Cancellation (the screen goes away) ends the wait.
+     */
+    private suspend fun awaitSocketOpen() {
+        val state = socketState ?: return
+        if (state.value == SocketState.Open) return
+        state.filter { it == SocketState.Open }.first()
+    }
+
+    private suspend fun loadOnce(api: GroupsApi) {
+        val caps = api.capabilities()
+        capabilities = caps
+        if (caps == null || !caps.foundationSupported) {
+            unsupported = true
+        } else {
+            rooms = api.list().sortedByDescending { it.updatedAt }
+            unsupported = false
+            error = null
+            loadInvites()
+        }
+    }
+
     suspend fun load() {
         val api = api ?: run { loading = false; error = tr("Connect to Hermes to use group chats."); return }
         try {
-            val caps = api.capabilities()
-            capabilities = caps
-            if (caps == null || !caps.foundationSupported) {
-                unsupported = true
-            } else {
-                rooms = api.list().sortedByDescending { it.updatedAt }
-                unsupported = false
-                error = null
-                loadInvites()
+            awaitSocketOpen()
+            try {
+                loadOnce(api)
+            } catch (e: RpcSocketClosedException) {
+                // The socket died between the open check and the frame, or
+                // while the gateway was answering (capabilities/list are
+                // reads, so asking again after the reconnect is safe).
+                // Retry once; a second closed socket reaches the banner.
+                awaitSocketOpen()
+                loadOnce(api)
             }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
-            error = trf("Couldn't load your group chats: %s", e.message ?: tr("check your connection."))
+            // Never surface the raw exception ("socket is not open" and
+            // friends) in the localized banner.
+            error = tr("Couldn't load your group chats.")
         } finally {
             loading = false
         }
@@ -206,17 +244,40 @@ private class RoomsController(
  * banner, and `GroupRoomSettingsSheet`.
  */
 @Composable
-fun GroupChatsScreen(connection: ConduitConnection, onBack: () -> Unit) {
+fun GroupChatsScreen(
+    connection: ConduitConnection,
+    onBack: () -> Unit,
+    initialRoomId: String? = null,
+) {
     val api = remember(connection) { connection.groupsApi() }
     val pluginRequest = remember(connection) { connection.roomPluginRequest() }
     val invitesApi = remember(pluginRequest) { pluginRequest?.let { RoomInvitesApi(it) } }
-    val controller = remember(api) { RoomsController(api, invitesApi) }
+    val controller = remember(api) { RoomsController(api, invitesApi, connection.state) }
     var open by remember { mutableStateOf<GroupRoom?>(null) }
+    var openRoomId by rememberSaveable { mutableStateOf<String?>(null) }
+    var consumedInitialRoomId by rememberSaveable(initialRoomId) { mutableStateOf(false) }
     var openInvite by remember { mutableStateOf<RoomInvite?>(null) }
-    var creating by remember { mutableStateOf(false) }
+    var creating by rememberSaveable { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
     LaunchedEffect(controller) { controller.load() }
+    LaunchedEffect(controller.rooms, controller.loading, initialRoomId, consumedInitialRoomId, openRoomId) {
+        if (controller.loading) return@LaunchedEffect
+        val restoredId = openRoomId
+        if (open == null && restoredId != null) {
+            open = controller.rooms.firstOrNull { it.id == restoredId }
+            if (open != null) return@LaunchedEffect
+            if (controller.error == null) openRoomId = null
+        }
+        val wanted = initialRoomId?.trim()?.takeIf { it.isNotEmpty() } ?: return@LaunchedEffect
+        if (consumedInitialRoomId) return@LaunchedEffect
+        val matched = controller.rooms.firstOrNull { it.id == wanted }
+        if (matched != null) {
+            open = matched
+            openRoomId = matched.roomId
+            consumedInitialRoomId = true
+        }
+    }
 
     val room = open
     if (room != null && api != null) {
@@ -226,7 +287,7 @@ fun GroupChatsScreen(connection: ConduitConnection, onBack: () -> Unit) {
             connection = connection,
             pluginRequest = pluginRequest,
             capabilities = controller.capabilities,
-            onBack = { open = null; scope.launch { controller.load() } },
+            onBack = { open = null; openRoomId = null; scope.launch { controller.load() } },
         )
         return
     }
@@ -325,7 +386,7 @@ fun GroupChatsScreen(connection: ConduitConnection, onBack: () -> Unit) {
                                 }
                             }
                             items(controller.rooms, key = { it.roomId }) { itemRoom ->
-                                RoomRow(itemRoom) { open = itemRoom }
+                                RoomRow(itemRoom) { open = itemRoom; openRoomId = itemRoom.roomId }
                             }
                         }
                     }
@@ -359,6 +420,7 @@ fun GroupChatsScreen(connection: ConduitConnection, onBack: () -> Unit) {
                 creating = false
                 scope.launch { controller.load() }
                 open = created
+                openRoomId = created.roomId
             },
         )
     }
@@ -420,14 +482,17 @@ private fun NewGroupSheet(
     onDismiss: () -> Unit,
     onCreated: (GroupRoom) -> Unit,
 ) {
-    var name by remember { mutableStateOf("") }
+    var name by rememberSaveable { mutableStateOf("") }
     var bots by remember { mutableStateOf<List<BotProfile>?>(null) }
-    var picked by remember { mutableStateOf<List<String>>(emptyList()) }
+    var picked by rememberSaveable(stateSaver = jsonSaver()) { mutableStateOf<List<String>>(emptyList()) }
     var error by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     val roomId = remember { "conduit-${UUID.randomUUID().toString().lowercase()}" }
     val scope = rememberCoroutineScope()
-    val pictures = rememberBotPictures { botName -> connection.botAvatar(botName) }
+    val pictures = rememberBotPictures(
+        { botName -> connection.botAvatar(botName) },
+        (LocalContext.current.applicationContext as? app.conduit.android.ConduitApp)?.botPictureStore,
+    )
 
     LaunchedEffect(connection) {
         bots = try {
@@ -550,7 +615,7 @@ private fun NewGroupSheet(
                                 throw e
                             } catch (e: Throwable) {
                                 error = if (e is IllegalArgumentException) e.message
-                                else trf("Could not create the group chat: %s", e.message ?: tr("try again."))
+                                else trf("Could not create the group chat: %s", dashboardErrorMessage(e))
                             } finally {
                                 busy = false
                             }
@@ -580,13 +645,16 @@ private fun GroupRoomScreen(
     val scope = rememberCoroutineScope()
     val view = LocalView.current
     val listState = rememberLazyListState()
-    val pictures = rememberBotPictures { botName -> connection.botAvatar(botName) }
+    val pictures = rememberBotPictures(
+        { botName -> connection.botAvatar(botName) },
+        (LocalContext.current.applicationContext as? app.conduit.android.ConduitApp)?.botPictureStore,
+    )
     var roster by remember { mutableStateOf<List<BotProfile>>(emptyList()) }
-    var draft by remember { mutableStateOf("") }
+    var draft by rememberSaveable(room.roomId) { mutableStateOf("") }
     var menuOpen by remember { mutableStateOf(false) }
     var confirmDisband by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
-    var renaming by remember { mutableStateOf<String?>(null) }
+    var renaming by rememberSaveable(room.roomId) { mutableStateOf<String?>(null) }
     var staged by remember { mutableStateOf<List<Attachment>>(emptyList()) }
     var uploading by remember { mutableStateOf(false) }
     var fileProblem by remember { mutableStateOf<String?>(null) }
@@ -930,7 +998,7 @@ private fun GroupRoomScreen(
                                     } catch (e: CancellationException) {
                                         throw e
                                     } catch (e: Throwable) {
-                                        fileProblem = e.message
+                                        fileProblem = dashboardErrorMessage(e)
                                         uploading = false
                                         return@launch
                                     }
