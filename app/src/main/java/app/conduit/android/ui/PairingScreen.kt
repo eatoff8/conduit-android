@@ -39,6 +39,7 @@ import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Hub
 import androidx.compose.material.icons.rounded.Key
+import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.LinkOff
 import androidx.compose.material.icons.rounded.NotificationsActive
@@ -49,7 +50,10 @@ import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Smartphone
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -59,7 +63,9 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -69,6 +75,8 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -83,6 +91,7 @@ import app.conduit.android.data.formattingLocale
 import app.conduit.android.data.tr
 import app.conduit.android.data.trf
 import app.conduit.android.push.ActivePushTransport
+import app.conduit.android.push.FirebaseConfigFile
 import app.conduit.android.push.NotificationBadgeMode
 import app.conduit.android.push.NotificationDetail
 import app.conduit.android.push.NotificationPreferences
@@ -107,6 +116,9 @@ import app.conduit.android.ui.theme.SettingsSegmentedBar
 import app.conduit.android.ui.theme.SettingsStatusPill
 import app.conduit.android.ui.theme.SettingsSubpageScaffold
 import app.conduit.android.ui.theme.SettingsToggleRow
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.buildJsonObject
 import java.text.DateFormat
@@ -156,11 +168,26 @@ fun PairingScreen(
     val vm: PairingViewModel = viewModel(
         key = "pairing-$profile",
         factory = viewModelFactory {
-            initializer { PairingViewModel(pairing, profile, pulseQuietClient) }
+            initializer { PairingViewModel(pairing, profile, pulseQuietClient, context.packageName) }
         },
     )
     val state by vm.state.collectAsStateWithLifecycle()
     BackHandler(onBack = onBack)
+
+    var advancedExpanded by rememberSaveable(profile) {
+        mutableStateOf(
+            state.transportPreference == PushTransportPreference.FCM ||
+                state.relayUrl.isNotBlank() ||
+                state.relayDraft.isNotBlank() ||
+                state.relayDraftInvalid ||
+                state.hasStoredFirebaseConfig,
+        )
+    }
+    LaunchedEffect(state.transportPreference, state.relayDraftInvalid) {
+        if (state.transportPreference == PushTransportPreference.FCM || state.relayDraftInvalid) {
+            advancedExpanded = true
+        }
+    }
 
     // POST_NOTIFICATIONS is asked for (API 33+) before notifications turn on or a test push posts.
     var pendingPermissionAction by remember { mutableStateOf<NotificationPermissionAction?>(null) }
@@ -174,6 +201,23 @@ fun PairingScreen(
                 NotificationPermissionAction.ENABLE, null -> vm.enable()
                 NotificationPermissionAction.TEST -> vm.sendTestNotification()
             }
+        }
+    }
+
+    // The file picker stays registered at this level so a result delivered
+    // after recreation still lands; a launcher nested in the advanced
+    // section would be gone while that section is collapsed or off-screen.
+    val firebaseFileScope = rememberCoroutineScope()
+    val chooseFirebaseFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        advancedExpanded = true
+        if (uri == null) return@rememberLauncherForActivityResult
+        firebaseFileScope.launch {
+            val text = withContext(Dispatchers.IO) {
+                runCatching {
+                    context.contentResolver.openInputStream(uri)?.use { FirebaseConfigFile.read(it) }
+                }.getOrNull()
+            }
+            vm.importFirebaseConfigFile(text)
         }
     }
     val needsNotificationPermission = {
@@ -200,19 +244,6 @@ fun PairingScreen(
     }
 
     var confirmRemoveGateway by remember { mutableStateOf<PairedGatewayInfo?>(null) }
-    var advancedExpanded by remember {
-        mutableStateOf(
-            state.transportPreference == PushTransportPreference.FCM ||
-                state.relayUrl.isNotBlank() ||
-                state.relayDraft.isNotBlank() ||
-                state.relayDraftInvalid,
-        )
-    }
-    LaunchedEffect(state.transportPreference, state.relayDraftInvalid) {
-        if (state.transportPreference == PushTransportPreference.FCM || state.relayDraftInvalid) {
-            advancedExpanded = true
-        }
-    }
 
     val topSubtitle = when {
         state.working -> tr("Updating…")
@@ -467,12 +498,25 @@ fun PairingScreen(
                 ConduitSettingsCard(modifier = Modifier.fillMaxWidth()) {
                     AdvancedRelayContent(
                         state = state,
-                        profile = profile,
                         onRelayChange = vm::setRelayDraft,
                         onRelaySave = vm::saveRelay,
                         onPair = vm::pair,
                         onDisable = vm::disable,
                         onRequestRemoveThisDevice = { gw -> confirmRemoveGateway = gw },
+                        onFirebaseApiKeyChange = vm::setFirebaseApiKeyDraft,
+                        onFirebaseProjectIdChange = vm::setFirebaseProjectIdDraft,
+                        onFirebaseGcmSenderIdChange = vm::setFirebaseGcmSenderIdDraft,
+                        onFirebaseApplicationIdChange = vm::setFirebaseApplicationIdDraft,
+                        onFirebaseStorageBucketChange = vm::setFirebaseStorageBucketDraft,
+                        onFirebaseJsonChange = vm::setFirebaseJsonDraft,
+                        onFirebaseImport = vm::importFirebaseConfigJson,
+                        onChooseFirebaseFile = {
+                            chooseFirebaseFile.launch(
+                                arrayOf("application/json", "text/plain", "application/octet-stream", "*/*"),
+                            )
+                        },
+                        onFirebaseSave = vm::saveFirebaseConfig,
+                        onFirebaseClear = vm::clearFirebaseConfig,
                     )
                 }
             }
@@ -1241,12 +1285,21 @@ private fun PairedDeviceRow(device: PairedDevice) {
 @Composable
 private fun AdvancedRelayContent(
     state: PairingUiState,
-    profile: String,
     onRelayChange: (String) -> Unit,
     onRelaySave: () -> Unit,
     onPair: () -> Unit,
     onDisable: () -> Unit,
     onRequestRemoveThisDevice: (PairedGatewayInfo) -> Unit,
+    onFirebaseApiKeyChange: (String) -> Unit,
+    onFirebaseProjectIdChange: (String) -> Unit,
+    onFirebaseGcmSenderIdChange: (String) -> Unit,
+    onFirebaseApplicationIdChange: (String) -> Unit,
+    onFirebaseStorageBucketChange: (String) -> Unit,
+    onFirebaseJsonChange: (String) -> Unit,
+    onFirebaseImport: () -> Unit,
+    onChooseFirebaseFile: () -> Unit,
+    onFirebaseSave: () -> Unit,
+    onFirebaseClear: () -> Unit,
 ) {
     val thisDeviceGateway = state.pairedGateways.firstOrNull { it.isThisDevice }
     Column(
@@ -1261,12 +1314,26 @@ private fun AdvancedRelayContent(
             onSave = onRelaySave,
         )
         ConduitHairlineDivider(insetStart = 0.dp, insetEnd = 0.dp)
+        FirebaseRuntimeConfigContent(
+            state = state,
+            onApiKeyChange = onFirebaseApiKeyChange,
+            onProjectIdChange = onFirebaseProjectIdChange,
+            onGcmSenderIdChange = onFirebaseGcmSenderIdChange,
+            onApplicationIdChange = onFirebaseApplicationIdChange,
+            onStorageBucketChange = onFirebaseStorageBucketChange,
+            onJsonChange = onFirebaseJsonChange,
+            onImport = onFirebaseImport,
+            onChooseFirebaseFile = onChooseFirebaseFile,
+            onSave = onFirebaseSave,
+            onClear = onFirebaseClear,
+        )
+        ConduitHairlineDivider(insetStart = 0.dp, insetEnd = 0.dp)
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             ConduitAccentButton(
-                label = if (state.pairing) tr("Pairing…") else trf("Pair %s", profile),
+                label = if (state.pairing) tr("Pairing…") else tr("Pair all bots"),
                 icon = Icons.Rounded.Link,
                 style = AccentButtonStyle.PRIMARY,
                 enabled = !state.pairDisabled,
@@ -1336,6 +1403,167 @@ private fun RelayField(state: PairingUiState, onChange: (String) -> Unit, onSave
             modifier = Modifier.fillMaxWidth(),
         )
     }
+}
+
+@Composable
+private fun FirebaseRuntimeConfigContent(
+    state: PairingUiState,
+    onApiKeyChange: (String) -> Unit,
+    onProjectIdChange: (String) -> Unit,
+    onGcmSenderIdChange: (String) -> Unit,
+    onApplicationIdChange: (String) -> Unit,
+    onStorageBucketChange: (String) -> Unit,
+    onJsonChange: (String) -> Unit,
+    onImport: () -> Unit,
+    onChooseFirebaseFile: () -> Unit,
+    onSave: () -> Unit,
+    onClear: () -> Unit,
+) {
+    var showApiKey by remember { mutableStateOf(false) }
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text(
+            text = tr("Your own Firebase settings"),
+            style = MaterialTheme.typography.titleSmall,
+            color = ConduitColors.TextPrimary,
+        )
+        Footnote(
+            if (state.fcmAvailable) {
+                tr("Firebase is available on this phone.")
+            } else {
+                tr("Firebase is not configured on this phone. Add your own Firebase settings below — only this phone gets them.")
+            },
+        )
+        ConduitAccentButton(
+            label = tr("Import google-services.json file"),
+            icon = Icons.Rounded.FolderOpen,
+            style = AccentButtonStyle.PRIMARY,
+            enabled = !state.working,
+            onClick = onChooseFirebaseFile,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        FirebaseConfigField(
+            label = tr("Paste google-services.json"),
+            value = state.firebaseJsonDraft,
+            onChange = onJsonChange,
+            enabled = !state.working,
+            singleLine = false,
+            minLines = 3,
+        )
+        Footnote(tr("Paste your Firebase project's google-services.json here, then fill the settings below and save."))
+        ConduitAccentButton(
+            label = tr("Fill settings from pasted JSON"),
+            icon = Icons.Rounded.ContentCopy,
+            style = AccentButtonStyle.TONAL,
+            enabled = !state.working && state.firebaseJsonDraft.isNotBlank(),
+            onClick = onImport,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        FirebaseConfigField(
+            label = tr("Firebase API key"),
+            value = state.firebaseApiKeyDraft,
+            onChange = onApiKeyChange,
+            enabled = !state.working,
+            masked = true,
+            showMasked = showApiKey,
+            onToggleMasked = { showApiKey = !showApiKey },
+        )
+        FirebaseConfigField(
+            label = tr("Firebase project ID"),
+            value = state.firebaseProjectIdDraft,
+            onChange = onProjectIdChange,
+            enabled = !state.working,
+        )
+        FirebaseConfigField(
+            label = tr("Firebase sender ID"),
+            value = state.firebaseGcmSenderIdDraft,
+            onChange = onGcmSenderIdChange,
+            enabled = !state.working,
+        )
+        FirebaseConfigField(
+            label = tr("Firebase app ID"),
+            value = state.firebaseApplicationIdDraft,
+            onChange = onApplicationIdChange,
+            enabled = !state.working,
+        )
+        FirebaseConfigField(
+            label = tr("Firebase storage bucket (optional)"),
+            value = state.firebaseStorageBucketDraft,
+            onChange = onStorageBucketChange,
+            enabled = !state.working,
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            ConduitAccentButton(
+                label = tr("Save Firebase settings"),
+                icon = Icons.Rounded.Check,
+                style = AccentButtonStyle.TONAL,
+                enabled = !state.working,
+                onClick = onSave,
+                modifier = Modifier.weight(1f),
+            )
+            ConduitAccentButton(
+                label = tr("Clear Firebase settings"),
+                icon = Icons.Rounded.Delete,
+                style = AccentButtonStyle.DESTRUCTIVE,
+                enabled = !state.working && state.hasStoredFirebaseConfig,
+                onClick = onClear,
+                modifier = Modifier.weight(1f),
+            )
+        }
+        state.firebaseConfigFeedback?.let { feedback ->
+            SettingsNoticeBanner(
+                message = feedback.message,
+                isPositive = feedback.isPositive,
+                isError = feedback.isError,
+            )
+        }
+        Footnote(tr("These Firebase values stay only on this phone, in the same encrypted store as your pairing settings. They are only needed when this build has no Firebase configuration of its own."))
+    }
+}
+
+@Composable
+private fun FirebaseConfigField(
+    label: String,
+    value: String,
+    onChange: (String) -> Unit,
+    enabled: Boolean,
+    masked: Boolean = false,
+    showMasked: Boolean = false,
+    onToggleMasked: (() -> Unit)? = null,
+    singleLine: Boolean = true,
+    minLines: Int = 1,
+) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = onChange,
+        enabled = enabled,
+        singleLine = singleLine,
+        minLines = minLines,
+        shape = RoundedCornerShape(14.dp),
+        label = { Text(label) },
+        textStyle = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 14.sp),
+        visualTransformation = if (masked && !showMasked) PasswordVisualTransformation() else VisualTransformation.None,
+        trailingIcon = if (masked && onToggleMasked != null) {
+            {
+                IconButton(onClick = onToggleMasked) {
+                    Icon(
+                        imageVector = if (showMasked) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                        contentDescription = if (showMasked) tr("Hide API key") else tr("Show API key"),
+                        tint = ConduitColors.TextSecondary,
+                    )
+                }
+            }
+        } else {
+            null
+        },
+        keyboardOptions = KeyboardOptions(
+            keyboardType = if (masked) KeyboardType.Password else KeyboardType.Text,
+            imeAction = if (singleLine) ImeAction.Next else ImeAction.Default,
+        ),
+        modifier = Modifier.fillMaxWidth(),
+    )
 }
 
 @Composable

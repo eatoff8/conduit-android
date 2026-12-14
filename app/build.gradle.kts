@@ -22,8 +22,8 @@ android {
         applicationId = "app.conduit.android"
         minSdk = 26
         targetSdk = 36
-        versionCode = 14
-        versionName = "0.2.10"
+        versionCode = 17
+        versionName = "0.2.11"
     }
 
     // Release signing for Google Play: read from keystore.properties, which is
@@ -135,6 +135,11 @@ dependencies {
     implementation(libs.browser)
     implementation(libs.coil.compose)
     implementation(libs.coil.network.okhttp)
+    // Inline video in replies and media cards (iOS AVPlayer), played in place
+    // instead of handed to whichever app takes an ACTION_VIEW intent.
+    implementation(libs.media3.exoplayer)
+    implementation(libs.media3.ui)
+    implementation(libs.media3.datasource.okhttp)
     implementation(platform(libs.firebase.bom))
     implementation(libs.firebase.messaging)
     // Walking past: Play services geofences for the shops Pulse asks this phone to watch.

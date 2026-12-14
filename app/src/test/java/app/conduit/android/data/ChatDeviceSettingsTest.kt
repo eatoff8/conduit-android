@@ -32,15 +32,31 @@ class ChatDeviceSettingsTest {
 
     @Test
     fun `each text size keeps its scale`() {
-        assertEquals(0.9f, ChatTextSize.Small.scale, 0f)
+        assertEquals(0.85f, ChatTextSize.Smallest.scale, 0f)
+        assertEquals(0.925f, ChatTextSize.Smaller.scale, 0f)
         assertEquals(1.0f, ChatTextSize.Default.scale, 0f)
-        assertEquals(1.15f, ChatTextSize.Large.scale, 0f)
-        assertEquals(1.3f, ChatTextSize.ExtraLarge.scale, 0f)
+        assertEquals(1.125f, ChatTextSize.Larger.scale, 0f)
+        assertEquals(1.25f, ChatTextSize.Largest.scale, 0f)
+    }
+
+    @Test
+    fun `current saved text size names read back as themselves`() {
+        assertEquals(ChatTextSize.Smallest, ChatTextSize.fromStored("Smallest"))
+        assertEquals(ChatTextSize.Smaller, ChatTextSize.fromStored("Smaller"))
+        assertEquals(ChatTextSize.Default, ChatTextSize.fromStored("Default"))
+        assertEquals(ChatTextSize.Larger, ChatTextSize.fromStored("Larger"))
+        assertEquals(ChatTextSize.Largest, ChatTextSize.fromStored("Largest"))
+    }
+
+    @Test
+    fun `legacy saved text sizes map to the nearest new step`() {
+        assertEquals(ChatTextSize.Smaller, ChatTextSize.fromStored("Small"))
+        assertEquals(ChatTextSize.Larger, ChatTextSize.fromStored("Large"))
+        assertEquals(ChatTextSize.Largest, ChatTextSize.fromStored("ExtraLarge"))
     }
 
     @Test
     fun `an unknown saved text size falls back to the default`() {
-        assertEquals(ChatTextSize.Large, ChatTextSize.fromStored("Large"))
         assertEquals(ChatTextSize.Default, ChatTextSize.fromStored(null))
         assertEquals(ChatTextSize.Default, ChatTextSize.fromStored("Huge"))
         assertEquals(ChatTextSize.Default, ChatTextSize.fromStored(""))
@@ -172,6 +188,62 @@ class ChatDeviceSettingsTest {
         assertFalse(ChatCronReports.isCronReport(reply))
     }
 
+    // --- collapsed cron header label ---
+
+    @Test
+    fun `cron header label is the first non-empty line`() {
+        assertEquals(
+            "Your previous run's output",
+            ChatCronReports.headerLabel("Your previous run's output\n\nBody", "Cron job"),
+        )
+        assertEquals(
+            "First line",
+            ChatCronReports.headerLabel("\n\n  \nFirst line\nSecond line", "Cron job"),
+        )
+        assertEquals("Only line", ChatCronReports.headerLabel("Only line", "Cron job"))
+    }
+
+    @Test
+    fun `cron header label strips leading markdown hashes`() {
+        assertEquals(
+            "Your previous run's output",
+            ChatCronReports.headerLabel("## Your previous run's output\n\nBody", "Cron job"),
+        )
+        assertEquals(
+            "Heading",
+            ChatCronReports.headerLabel("  ### Heading  \nBody", "Cron job"),
+        )
+        assertEquals(
+            "NoSpace",
+            ChatCronReports.headerLabel("##NoSpace\nBody", "Cron job"),
+        )
+        // A hashes-only line is empty as a label, so the next line wins.
+        assertEquals(
+            "Real first line",
+            ChatCronReports.headerLabel("##\nReal first line\nBody", "Cron job"),
+        )
+    }
+
+    @Test
+    fun `cron header label falls back when there is no usable line`() {
+        assertEquals("Cron job", ChatCronReports.headerLabel("", "Cron job"))
+        assertEquals("Cron job", ChatCronReports.headerLabel("   \n\t\n  ", "Cron job"))
+        assertEquals("Cron job", ChatCronReports.headerLabel("## \n###", "Cron job"))
+        assertEquals("Fallback", ChatCronReports.headerLabel("", "Fallback"))
+    }
+
+    @Test
+    fun `cron header label handles CRLF and keeps a long first line whole`() {
+        assertEquals(
+            "Title",
+            ChatCronReports.headerLabel("## Title\r\nBody", "Cron job"),
+        )
+        // No arbitrary character cap: the composable ellipsizes the
+        // returned line to one line at its own width.
+        val long = "word ".repeat(50).trim()
+        assertEquals(long, ChatCronReports.headerLabel("$long\nBody", "Cron job"))
+    }
+
     @Test
     fun `hiding cron reports leaves every other kind untouched in both states`() {
         val kinds = listOf(
@@ -196,7 +268,7 @@ class ChatDeviceSettingsTest {
     @Test
     fun `saved preferences are decoded together`() {
         val values = ChatDeviceSettingsValues.read(
-            textSize = "ExtraLarge",
+            textSize = "Largest",
             fontStyle = "Serif",
             returnKeySends = true,
             autocorrect = false,
@@ -207,7 +279,7 @@ class ChatDeviceSettingsTest {
             cronReports = false,
             haptics = false,
         )
-        assertEquals(ChatTextSize.ExtraLarge, values.textSize)
+        assertEquals(ChatTextSize.Largest, values.textSize)
         assertEquals(ChatFontStyle.Serif, values.fontStyle)
         assertTrue(values.returnKeySends)
         assertFalse(values.autocorrect)

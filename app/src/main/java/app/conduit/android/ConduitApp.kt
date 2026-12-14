@@ -40,6 +40,7 @@ import app.conduit.android.push.DirectWebSocketBridge
 import app.conduit.android.push.EncryptedPushStore
 import app.conduit.android.push.FileSeenStore
 import app.conduit.android.push.FirebaseMessagingToken
+import app.conduit.android.push.FirebaseRuntime
 import app.conduit.android.push.NotificationAvatarCache
 import app.conduit.android.push.PushNotifier
 import app.conduit.android.push.PushPairingClient
@@ -54,6 +55,7 @@ import app.conduit.android.calls.IncomingCalls
 import app.conduit.android.update.UpdateNotifier
 import app.conduit.android.ui.ConduitConnection
 import app.conduit.android.ui.ConnectionAdapter
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -407,6 +409,15 @@ class ConduitApp : Application() {
         // registration, transport preferences, and pairing keys live in their own
         // encrypted store, and every dashboard call goes over the signed-in connection.
         pushStore = EncryptedPushStore(this)
+        // This phone's own runtime Firebase config, when one is stored,
+        // becomes the default Firebase app now — before any push can
+        // wake this process — so FCM delivery works with the app killed.
+        // No stored config means no initialization attempt at all: a
+        // build without Firebase behaves exactly as it did.
+        val storedFirebaseConfig = pushStore.firebaseRuntimeConfig
+        if (storedFirebaseConfig != null) {
+            FirebaseRuntime.ensureInitialized(this, storedFirebaseConfig)
+        }
         pushSeen = FileSeenStore(File(filesDir, "e2e-seen.json"))
         notificationAvatarCache = NotificationAvatarCache(this)
         val currentDashboardScope = {
@@ -578,7 +589,7 @@ class ConduitApp : Application() {
         pushService = PushService(
             store = pushStore,
             relay = RelayClient(httpClient),
-            tokens = FirebaseMessagingToken(this),
+            tokens = FirebaseMessagingToken(this) { pushStore.firebaseRuntimeConfig },
             dashboard = pushDashboard,
             deviceName = android.os.Build.MODEL.orEmpty(),
             baseUrl = { connection.savedCredentials()?.baseUrl ?: credentialStore.load()?.baseUrl },
@@ -586,6 +597,7 @@ class ConduitApp : Application() {
             unifiedPush = UnifiedPushConnector(this, pushStore),
             onDirectStateChanged = { syncDirectNotificationRuntime(checkNow = it) },
             onSendLocalTestNotification = { pushNotifier.sendLocalTestNotification() },
+            listProfiles = { connection.profilesForBackground() },
         )
         connection.onSignedOut = {
             lastKnownBotProfiles = emptyList()
@@ -693,6 +705,20 @@ class ConduitApp : Application() {
                 if (startedActivities == 1) {
                     appUpdater?.setAppInForeground(true)
                     appUpdater?.onAppOpened()
+                    // A config change recreates the sole activity (stop to
+                    // 0, start to 1) without the phone leaving foreground:
+                    // its token already reconciled, so skip the relaunch.
+                    if (!activity.isChangingConfigurations) {
+                        appScope.launch(
+                            CoroutineExceptionHandler { _, t ->
+                                android.util.Log.w(
+                                    "ConduitPush",
+                                    "couldn't reconcile this phone's FCM token",
+                                    t,
+                                )
+                            },
+                        ) { pushService.reconcileFcmToken() }
+                    }
                 }
                 if (credentialStore.load() == null) return
                 locationController.onAppOpened()

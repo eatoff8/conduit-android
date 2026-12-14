@@ -3,7 +3,7 @@
 
   l10n.py wrap  --ios <hermes-conduit checkout>   one-off codemod: wraps UI strings in tr()/trf()
   l10n.py gen   --ios <hermes-conduit checkout>   (re)generates res/values*/l10n_strings.xml,
-                                                  the locale list and docs/superpowers/L10N.md
+                                                  the locale list and docs/superpowers/L10N-untranslated.md
 
 iOS keys are the English strings; so are ours. `gen` finds every string literal
 in the app that equals (after %@/%lld -> %s) an iOS catalog key and copies the
@@ -295,6 +295,16 @@ def ph_count(s): return len(re.findall(r'%(?:\d+\$)?s', s))
 # Chinese (the maintainer's languages) until iOS has a translation to copy.
 # Every other language keeps English for these, as before.
 OVERRIDES = {
+    "Play video": {"zh-Hant": "播放影片", "zh-Hans": "播放视频"},
+    "Couldn't play this video.": {"zh-Hant": "無法播放這支影片。", "zh-Hans": "无法播放此视频。"},
+    "Import google-services.json file": {"zh-Hant": "匯入 google-services.json 檔案", "zh-Hans": "导入 google-services.json 文件"},
+    "That file couldn't be read. Choose the google-services.json you downloaded from the Firebase console.": {"zh-Hant": "無法讀取該檔案。請選擇你從 Firebase 主控台下載的 google-services.json。", "zh-Hans": "无法读取该文件。请选择你从 Firebase 控制台下载的 google-services.json。"},
+    "Pair all bots": {"zh-Hant": "配對所有機器人", "zh-Hans": "配对所有机器人"},
+    "Paired %s of %s bots. Failed: %s": {"zh-Hant": "已配對 %s 個（共 %s 個）機器人。失敗：%s", "zh-Hans": "已配对 %s 个（共 %s 个）机器人。失败：%s"},
+    "Cron job": {"zh-Hant": "排程工作", "zh-Hans": "定时任务"},
+    "Expand cron job": {"zh-Hant": "展開排程工作", "zh-Hans": "展开定时任务"},
+    "Collapse cron job": {"zh-Hant": "收合排程工作", "zh-Hans": "收起定时任务"},
+    "The microphone opened but isn't sending any audio. Try again, or choose a different microphone mode in Voice settings.": {"zh-Hant": "麥克風已開啟，但沒有送出任何音訊。請再試一次，或在語音設定中改用其他麥克風模式。", "zh-Hans": "麦克风已打开，但没有发送任何音频。请重试，或在语音设置中改用其他麦克风模式。"},
     "New job": {"zh-Hant": "新增排程", "zh-Hans": "新建排程"},
     "Rings like a phone call when Hermes calls you.": {"zh-Hant": "Hermes 呼叫你時，會像一般電話一樣響起。", "zh-Hans": "Hermes 呼叫你时，会像一般电话一样响起。"},
     "Calls from Hermes you didn't answer.": {"zh-Hant": "你未接聽的 Hermes 來電。", "zh-Hans": "你未接听的 Hermes 来电。"},
@@ -669,6 +679,30 @@ OVERRIDES = {
     "Firebase Cloud Messaging and your push relay are ready.": {"zh-Hant": "Firebase Cloud Messaging 與你的推播中繼器已就緒。", "zh-Hans": "Firebase Cloud Messaging 与你的推送中继器已就绪。"},
     "Firebase Cloud Messaging is not configured in this build. Switch to Automatic, Direct Connection, or UnifiedPush.": {"zh-Hant": "此組建未設定 Firebase Cloud Messaging。請切換為「自動」、「直接連線」或 UnifiedPush。", "zh-Hans": "此构建未配置 Firebase Cloud Messaging。请切换为“自动”“直接连接”或 UnifiedPush。"},
     "Firebase is available. Enter a Push Relay URL under Advanced below to enable FCM.": {"zh-Hant": "Firebase 已可用。若要啟用 FCM，請在下方「進階」中輸入推播中繼器網址。", "zh-Hans": "Firebase 已可用。若要启用 FCM，请在下方“高级”中输入推送中继器网址。"},
+    "Your own Firebase settings": {"zh-Hant": "你的 Firebase 設定", "zh-Hans": "你的 Firebase 设置"},
+    "Firebase is available on this phone.": {"zh-Hant": "Firebase 已在此手機上可用。", "zh-Hans": "Firebase 已在此部手机上可用。"},
+    "Firebase is not configured on this phone. Add your own Firebase settings below — only this phone gets them.": {"zh-Hant": "此手機尚未設定 Firebase。在下方加入你自己的 Firebase 設定——只有這支手機會得到它們。", "zh-Hans": "此部手机尚未配置 Firebase。在下方添加你自己的 Firebase 设置——只有这部手机会得到它们。"},
+    "Paste google-services.json": {"zh-Hant": "貼上 google-services.json", "zh-Hans": "粘贴 google-services.json"},
+    "Paste your Firebase project's google-services.json here, then fill the settings below and save.": {"zh-Hant": "在此貼上你 Firebase 專案的 google-services.json，再填寫下方設定並儲存。", "zh-Hans": "在此粘贴你的 Firebase 项目的 google-services.json，再填写下方设置并保存。"},
+    "Fill settings from pasted JSON": {"zh-Hant": "從貼上的 JSON 填入設定", "zh-Hans": "从粘贴的 JSON 填写设置"},
+    "Firebase API key": {"zh-Hant": "Firebase API 金鑰", "zh-Hans": "Firebase API 密钥"},
+    "Firebase project ID": {"zh-Hant": "Firebase 專案 ID", "zh-Hans": "Firebase 项目 ID"},
+    "Firebase sender ID": {"zh-Hant": "Firebase 傳送者 ID", "zh-Hans": "Firebase 发送方 ID"},
+    "Firebase app ID": {"zh-Hant": "Firebase 應用程式 ID", "zh-Hans": "Firebase 应用 ID"},
+    "Firebase storage bucket (optional)": {"zh-Hant": "Firebase 儲存空間（選用）", "zh-Hans": "Firebase 存储桶（可选）"},
+    "Save Firebase settings": {"zh-Hant": "儲存 Firebase 設定", "zh-Hans": "保存 Firebase 设置"},
+    "Clear Firebase settings": {"zh-Hant": "清除 Firebase 設定", "zh-Hans": "清除 Firebase 设置"},
+    "Show API key": {"zh-Hant": "顯示 API 金鑰", "zh-Hans": "显示 API 密钥"},
+    "Hide API key": {"zh-Hant": "隱藏 API 金鑰", "zh-Hans": "隐藏 API 密钥"},
+    "Filled Firebase settings from google-services.json. Check them below, then tap Save Firebase settings.": {"zh-Hant": "已從 google-services.json 填入 Firebase 設定。請檢查下方內容，然後點「儲存 Firebase 設定」。", "zh-Hans": "已从 google-services.json 填写 Firebase 设置。请查看下方内容，然后点“保存 Firebase 设置”。"},
+    "That google-services.json isn't valid JSON. Paste the file contents again.": {"zh-Hant": "該 google-services.json 不是有效的 JSON。請重新貼上檔案內容。", "zh-Hans": "该 google-services.json 不是有效的 JSON。请重新粘贴文件内容。"},
+    "That google-services.json has no Android app matching this app. Download the google-services.json for Conduit and paste it again.": {"zh-Hant": "該 google-services.json 沒有符合此應用程式的 Android 應用程式。請下載 Conduit 的 google-services.json 後再貼上。", "zh-Hans": "该 google-services.json 没有与此应用匹配的 Android 应用。请下载 Conduit 的 google-services.json 后再粘贴。"},
+    "That google-services.json is missing required Firebase settings. Paste the complete file again.": {"zh-Hant": "該 google-services.json 缺少必要的 Firebase 設定。請重新貼上完整的檔案。", "zh-Hans": "该 google-services.json 缺少必要的 Firebase 设置。请重新粘贴完整文件。"},
+    "Enter the Firebase API key, project ID, sender ID, and app ID, then save.": {"zh-Hant": "請輸入 Firebase API 金鑰、專案 ID、傳送者 ID 與應用程式 ID，然後儲存。", "zh-Hans": "请输入 Firebase API 密钥、项目 ID、发送方 ID 与应用 ID，然后保存。"},
+    "Firebase settings saved on this phone.": {"zh-Hant": "Firebase 設定已儲存在此手機上。", "zh-Hans": "Firebase 设置已保存到这部手机。"},
+    "Firebase settings cleared from this phone.": {"zh-Hant": "Firebase 設定已從此手機清除。", "zh-Hans": "Firebase 设置已从这部手机清除。"},
+    "Couldn't clear the Firebase settings from this phone.": {"zh-Hant": "無法清除此手機上的 Firebase 設定。", "zh-Hans": "无法清除此部手机上的 Firebase 设置。"},
+    "These Firebase values stay only on this phone, in the same encrypted store as your pairing settings. They are only needed when this build has no Firebase configuration of its own.": {"zh-Hant": "這些 Firebase 值只會留在此手機上，存放在與配對設定相同的加密儲存空間中。只有在此組建沒有自己的 Firebase 設定時才需要它們。", "zh-Hans": "这些 Firebase 值只会留在这部手机上，存放在与配对设置相同的加密存储中。只有在此构建没有自己的 Firebase 设置时才需要它们。"},
     "Forget everything Pulse learned from your ratings, Do it and Done?": {"zh-Hant": "忘記 Pulse 從你的評分中學到的一切，包括「去做」與「完成」？", "zh-Hans": "忘记 Pulse 从你的评分中学到的一切，包括“去做”与“完成”？"},
     "From “%s”": {"zh-Hant": "來自「%s」", "zh-Hans": "来自“%s”"},
     "Full-screen lock-screen alerts": {"zh-Hant": "全螢幕鎖定畫面提醒", "zh-Hans": "全屏锁屏提醒"},

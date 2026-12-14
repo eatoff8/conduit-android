@@ -17,6 +17,9 @@ Shown in English in every language until iOS has a translation to copy (port, do
 - Use BotWorkKind
 - Use primary constructor with BotWorkKind
 
+### `data/Connection.kt`
+- not a quick/plugin
+
 ### `data/Connectors.kt`
 - 401|unauthori[sz]ed|forbidden|invalid token|authentication|oauth
 
@@ -65,6 +68,9 @@ Shown in English in every language until iOS has a translation to copy (port, do
 - UnifiedPush
 - Direct Connection
 
+### `push/WebPushCrypto.kt`
+- HmacSHA256
+
 ### `ui/AppNav.kt`
 - Not connected to a dashboard
 
@@ -76,6 +82,9 @@ Shown in English in every language until iOS has a translation to copy (port, do
 
 ### `ui/ConnectionSetupAssistant.kt`
 - Tailscale
+
+### `ui/Haptics.kt`
+- InlinedApi
 
 ### `ui/PulseLookViews.kt`
 - EEEE, MMMM d, yyyy

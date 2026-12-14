@@ -177,6 +177,30 @@ interface PushPairingClient {
     /** Whether Firebase Cloud Messaging is configured and available in this build/device. */
     fun isFirebaseAvailable(): Boolean = false
 
+    /** This phone's own stored runtime Firebase configuration, or null when none is stored. */
+    fun firebaseRuntimeConfig(): FirebaseRuntimeConfig? = null
+
+    /**
+     * Stores [config] as this phone's runtime Firebase configuration
+     * (null clears it). Returns false — storing nothing — when [config]
+     * is present but invalid.
+     */
+    fun setFirebaseRuntimeConfig(config: FirebaseRuntimeConfig?): Boolean = false
+
+    /**
+     * Reconciles the armed transport with the resolved one after a
+     * configuration or preference change flipped it. The synchronous
+     * setters only refresh the resolved state, so registering, arming,
+     * or retiring a transport here keeps the two from splitting.
+     */
+    suspend fun reconcileActiveTransport() {}
+
+    /**
+     * Clears the stored runtime Firebase configuration, retiring any
+     * registration it backed before the configuration goes.
+     */
+    suspend fun clearFirebaseRuntimeConfig(): Boolean = setFirebaseRuntimeConfig(null)
+
     /** Current E2E key status snapshot. */
     fun e2eStatus(): E2EStatusSnapshot = e2eStatusState.value
 

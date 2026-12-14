@@ -19,16 +19,26 @@ import app.conduit.android.proto.ChatMessage
  * reads.
  */
 enum class ChatTextSize(val label: String, val scale: Float) {
-    Small("Small", 0.9f),
+    Smallest("Smallest", 0.85f),
+    Smaller("Smaller", 0.925f),
     Default("Default", 1.0f),
-    Large("Large", 1.15f),
-    ExtraLarge("Extra large", 1.3f),
+    Larger("Larger", 1.125f),
+    Largest("Largest", 1.25f),
     ;
 
     companion object {
-        /** A saved choice; anything unknown falls back to [Default]. */
+        /**
+         * A saved choice; anything unknown falls back to [Default]. The
+         * pre-five-step names (`Small`, `Large`, `ExtraLarge`) map to the
+         * nearest new step, so an existing install keeps its place.
+         */
         fun fromStored(value: String?): ChatTextSize =
-            entries.firstOrNull { it.name == value } ?: Default
+            entries.firstOrNull { it.name == value } ?: when (value) {
+                "Small" -> Smaller
+                "Large" -> Larger
+                "ExtraLarge" -> Largest
+                else -> Default
+            }
     }
 }
 
@@ -133,6 +143,23 @@ object ChatCronReports {
      */
     fun visibleMessages(messages: List<ChatMessage>, showCronReports: Boolean): List<ChatMessage> =
         if (showCronReports) messages else messages.filterNot { isCronReport(it) }
+
+    /**
+     * The collapsed header's short label for a cron row: its first
+     * non-empty line, with any leading markdown hashes stripped (the
+     * remainder often opens with `## Your previous run's output`). A
+     * line that is only hashes counts as empty, so the next non-empty
+     * line wins. [fallback] (the localized "Cron job") is used when
+     * [text] has no such line. The label is returned whole; the
+     * composable ellipsizes it to one line at its own width.
+     */
+    fun headerLabel(text: String, fallback: String): String {
+        for (rawLine in text.lineSequence()) {
+            val cleaned = rawLine.trim().trimStart('#').trim()
+            if (cleaned.isNotEmpty()) return cleaned
+        }
+        return fallback
+    }
 }
 
 /** Every device-only chat setting at once, as the screens read it. */

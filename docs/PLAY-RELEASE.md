@@ -8,9 +8,19 @@ Last researched: 2026-12-09. Google changes these rules often, so each step
 links to Google's own page. If something here disagrees with Play Console,
 trust Play Console.
 
-> **Status of this guide's code changes:** written in a cloud sandbox with no
-> Android SDK, so the Gradle and UI edits were **not compiled**. Build on your
-> PC first (`./gradlew :app:assembleDebug`, then `:app:bundleRelease`).
+> **Status:** `master` builds — v0.2.10, `versionCode` 14, `compileSdk`/
+> `targetSdk` 36 in `app/build.gradle.kts`. Still build on your PC before a
+> release (`./gradlew :app:assembleDebug`, then `:app:bundleRelease`).
+
+> **Pre-publish blockers (clear before the first upload):**
+> 1. `docs/PRIVACY.md` contact now points to the project Discord server.
+>    Finish the legal review its header calls for before the first upload.
+> 2. `docs/play/DECLARATIONS.md` still has `[FILL]` placeholders (reviewer
+>    dashboard credentials, consent screenshots, demo videos): fill every
+>    one before submitting.
+> 3. `docs/play/assets/screenshots/03-setup-access.png` is byte-identical
+>    to `02-setup-dashboard.png`: recapture the real setup-access screen
+>    before uploading to Play Console.
 
 ---
 
@@ -33,7 +43,7 @@ appears in: the relay's `bundle_id` check (`RelayClient.BUNDLE_ID`), the relay's
 
 | Option | Id | Notes |
 | --- | --- | --- |
-| A (recommended) | `io.github.twbluenaxela.conduit` | Reverse-domain of a namespace you actually own (your GitHub account), the usual convention for projects with no own domain. Cannot collide with the iOS creator's bundle id or anyone else's. |
+| A | `io.github.twbluenaxela.conduit` | Reverse-domain of a namespace you actually own (your GitHub account), the usual convention for projects with no own domain. Cannot collide with the iOS creator's bundle id or anyone else's. |
 | B | `app.conduit.android` (keep) | Zero code change, but `conduit.app` is a domain nobody here owns; someone else could claim the namespace and it reads as an official id. Works, but weaker. |
 | C | your own domain, reversed (e.g. `com.yourname.conduit`) | Best if you buy a domain, which you also need for a nicer privacy policy URL. |
 
@@ -50,25 +60,46 @@ first upload:
 
 ### 0.2 Push notifications work differently once the app is public (important)
 
-Today push goes: your relay (own Firebase project) -> your phone. FCM tokens
-only work with the Firebase project the app was built with. A Play build can
-only contain **one** `google-services.json`, so every user of the public app
-would get tokens for **your** Firebase project, and their own relays (with
-their own Firebase credentials) could not send to them.
+The app now ships **three transports** (see `PushTransportPreference` /
+`ActivePushTransport` in `app/src/main/java/app/conduit/android/push/PushTransport.kt`),
+chosen per device with an Automatic default (`PushTransportResolver`):
 
-Options (this is the same open decision as push transport A/B in the roadmap):
-1. **Ship v1 without FCM push** (app works fully; notifications only while the
-   app is connected). Simplest, no server to run. The code already tolerates a
-   build without `google-services.json` and says notifications are unavailable.
-2. **You host one shared relay** with your Firebase project. Everyone's
-   notification payloads still end-to-end encrypted, but you now run a service,
-   and the privacy policy and Data safety form must say so (the draft in
-   `docs/PRIVACY.md` has a marked paragraph for this).
-3. **Let each user enter their own Firebase config** in the app (create
-   `FirebaseApp` at runtime from user-entered values). Fits the "bring your own
-   server" idea but is real engineering and a hard setup for normal users.
+1. **Firebase (FCM)** — instant, low-power delivery through Firebase Cloud
+   Messaging and a push relay **the user runs themselves** (their own relay
+   fork/instance with their own Firebase project). Automatic mode uses FCM
+   only when Firebase is configured in the build **and** the user has entered
+   a relay URL. Caveat for Play: a build can contain only **one**
+   `google-services.json`, and FCM tokens only work with the Firebase project
+   the app was built with — so FCM in a public build only reaches relays tied
+   to that one project. A Play build without `google-services.json` still
+   compiles; Automatic mode simply never selects FCM (an explicit FCM
+   preference still resolves to FCM).
+2. **UnifiedPush** — delivery through an installed UnifiedPush distributor
+   app (e.g. ntfy, NextPush, Sunup). Needs no Firebase config in the build
+   and no developer-run server, but the endpoint only registers with the
+   user's relay once a relay URL is set; until then Direct Connection
+   covers delivery.
+3. **Direct Connection** — connects straight to the user's own Hermes host
+   for replies, Bot Chat, approvals, questions, calls, Pulse and rooms,
+   with **no relay and no Google services needed**. Automatic mode falls
+   back to Direct Connection, so notifications work on day one with zero
+   relay URL and zero Firebase configuration.
 
-Recommendation: option 1 for the first Play release, 2 later if people ask.
+This replaces the old plan of "ship without FCM push, notifications only
+while the app is connected": Direct Connection (and UnifiedPush) deliver
+without Firebase, so a Play build does not need a shared developer-hosted
+relay. If you ever host one shared relay anyway, notification payloads are
+still end-to-end encrypted when pairing encryption is set up (pairings
+without it send plaintext), but you then run a service and the privacy
+policy and Data safety form must say so. The draft in `docs/PRIVACY.md`
+must describe whichever transports the Play build enables (today its
+Notifications section covers all three transports: FCM/relay,
+UnifiedPush, and Direct Connection).
+
+Recommendation: ship the three transports as-is. The Automatic default
+(FCM when configured with a relay, else UnifiedPush, else Direct
+Connection) needs no Play-specific push decision; just confirm a build
+without `google-services.json` still delivers via Direct Connection.
 
 ### 0.3 Naming, artwork and permission from the creator
 
@@ -142,10 +173,10 @@ declarations. Then complete everything under Dashboard -> "Set up your app":
 | Content rating | IARC questionnaire. Chat client for the user's own AI server, no built-in violence/sex/etc. Answer user-generated/AI-generated content honestly (AI replies are produced by the user's own server). |
 | Target audience | 18+ (or 13+); not for children |
 | Data safety | See section 5 |
-| Government / financial / health apps | No |
+| Government / financial / health apps | Yes (Health Connect, see §5.1; no government or financial features) |
 | News app, COVID, etc. | No |
 | **Full-screen intent** | The manifest declares `USE_FULL_SCREEN_INTENT` for incoming calls from Hermes. Play only grants it automatically to calling and alarm apps; a "chat app with calls" may be refused. Calls now ring through a self-managed `ConnectionService` (the calling-app shape, which strengthens the declaration), but the Android 14+ grant flow is still unverified on a device. On the App content page declare the call feature honestly with a demo video, or remove the permission for v1 (calls then show as a normal heads-up notification). Decide before submitting; it is a one-line change in `AndroidManifest.xml`. |
-| **App self-updater (`REQUEST_INSTALL_PACKAGES`)** | **Strip before first Play upload** (including Closed Testing). Pre-Play GitHub builds use `REQUEST_INSTALL_PACKAGES` and `app.conduit.android.update` to download and install signed GitHub Releases. Google Play forbids self-updating APKs and restricts `REQUEST_INSTALL_PACKAGES`; split into `github` vs `play` Gradle flavors so the Play bundle omits both. |
+| **App self-updater (`REQUEST_INSTALL_PACKAGES`)** | **Strip before first Play upload** (including Closed Testing). Pre-Play GitHub builds use `REQUEST_INSTALL_PACKAGES` and `app.conduit.android.update` to download and install signed GitHub Releases. Google Play forbids self-updating APKs and restricts `REQUEST_INSTALL_PACKAGES`; split into `github` vs `play` Gradle flavors so the Play bundle omits both. **Not yet implemented:** `app/build.gradle.kts` has no `productFlavors` today (single flavor, manifest declares `REQUEST_INSTALL_PACKAGES`), so the flavor split must be added before the first Play upload. |
 | Permissions note | `RECORD_AUDIO` (dictation), `POST_NOTIFICATIONS`: no declaration form, but explain in the description. |
 | Cleartext HTTP | `usesCleartextTraffic="true"` is needed because home/Tailscale dashboards are `http://`. The app warns for non-private http addresses. Keep, and mention in the reviewer notes. |
 
@@ -196,24 +227,28 @@ it (that is the main benefit). Do not skip this.
 
 ### 4.4 Version numbers
 
-Every upload needs a bigger `versionCode` than the last
-(`app/build.gradle.kts`, currently 1). `versionName` is the text users see.
+Every upload needs a bigger `versionCode` than the last.
+`app/build.gradle.kts` is currently at `versionCode` 14 (`versionName`
+0.2.10). Play requires `versionCode` to increase **monotonically**: never
+reuse or lower it, and bump it for every upload — including each Closed
+Testing build. `versionName` is the text users see.
 
 ### 4.5 Target API level
 
 New apps and updates must target **Android 16 (API 36)** from 31 Aug 2026
 ([Google](https://developer.android.com/google/play/requirements/target-sdk)).
-This PR raises `compileSdk`/`targetSdk` from 35 to 36. It is uncompiled: the PC
-build must check behaviour changes (edge-to-edge is already enforced; on large
-screens orientation/resizability locks are ignored). Also keep
-Android Gradle Plugin new enough for API 36 (8.13.2 is).
+`compileSdk`/`targetSdk` were raised from 35 to 36 and master now builds on
+API 36 (`app/build.gradle.kts`). Still check behaviour changes on-device
+(edge-to-edge is already enforced; on large screens orientation/resizability
+locks are ignored). Also keep Android Gradle Plugin new enough for API 36
+(8.13.2 is).
 
 ## 5. Privacy policy, Data safety, store listing
 
-- **Privacy policy:** a draft is in [`PRIVACY.md`](PRIVACY.md). Fill in the
-  contact email, choose the push paragraph for the option picked in 0.2, and
-  review it. It must be a public web page (not a PDF) with a valid https
-  certificate. The simplest free host is GitHub itself:
+- **Privacy policy:** a draft is in [`PRIVACY.md`](PRIVACY.md). Contact there
+  points to the project Discord server. Choose the push paragraph for the
+  option picked in 0.2, and review it. It must be a public web page (not a
+  PDF) with a valid https certificate. The simplest free host is GitHub itself:
   `https://github.com/twbluenaxela/conduit-android/blob/master/docs/PRIVACY.md`
   (this is what the in-app Help & privacy page links to). GitHub Pages is
   prettier; change `PRIVACY_URL` in `SettingsInfoScreens.kt` if you move it.
@@ -222,11 +257,12 @@ Android Gradle Plugin new enough for API 36 (8.13.2 is).
 
 | Question | Suggested answer |
 | --- | --- |
-| Does the app collect or share user data? | The developer collects nothing: there is no developer server. Conversations go from the phone to a server the **user** configures. If the user pairs a notification relay (their own instance), also declare "Device or other IDs" (the FCM token registered with that relay) and note payloads are end-to-end encrypted. |
+| Does the app collect or share user data? | The developer collects nothing: there is no developer server. Conversations go from the phone to a server the **user** configures. If the user pairs a notification relay (their own instance), also declare "Device or other IDs" (the FCM token registered with that relay) and note payloads are end-to-end encrypted when pairing encryption is set up (otherwise plaintext). |
 | Data encrypted in transit | Yes for https; the user may choose plain http on a private network (say so in the policy) |
+| App updates | The in-app update checker (`app/src/main/java/app/conduit/android/update/`) sends HTTPS requests to GitHub (`api.github.com` for the release lookup, `github.com` and `*.githubusercontent.com` hosts for the APK download, for `twbluenaxela/conduit-android`). No personal account or conversation data is sent — only standard HTTP request metadata such as IP address and app version. Disclosed in `docs/PRIVACY.md` under "App updates (GitHub Releases)"; note the Play build will need to strip this updater before upload (section 3; not yet implemented). |
 | Way to request data deletion | In-app "Delete Saved Chats", sign out removes credentials; uninstall removes everything. Provide the privacy-policy URL as the deletion info. |
 | Credentials | Stored on-device in Android Keystore-encrypted storage |
-| Permissions | microphone (dictation, voice), notifications |
+| Permissions | Internet/network state; microphone (dictation, voice); notifications; location including background (`ACCESS_COARSE`/`FINE`/`BACKGROUND_LOCATION`, §5.1); Health Connect read-only (23 `READ_*` permissions, per-group opt-in, §5.1); camera (QR sign-in on-device; composer uses the system camera app); foreground service (`FOREGROUND_SERVICE` + `FOREGROUND_SERVICE_REMOTE_MESSAGING`) for Direct Connection; `RECEIVE_BOOT_COMPLETED` (restores Direct Connection after reboot/update); self-managed calls (`MANAGE_OWN_CALLS`) + full-screen intent (`USE_FULL_SCREEN_INTENT`, §3); `REQUEST_INSTALL_PACKAGES` on GitHub builds only (strip for Play, §3) |
 
 ### 5.1 Location and health: Play's sensitive-permission rules (read before the first upload)
 
@@ -269,7 +305,7 @@ Data safety, content rating, reviewer access) lives in
   Limits: name 30 characters, short description 80, full description 4000.
   [Google's asset page](https://support.google.com/googleplay/android-developer/answer/9859152).
 
-## 6. License notices (REPO, done in this PR)
+## 6. License notices (REPO)
 
 - `NOTICE.md` keeps the MIT notice for the iOS code (required: the copyright
   and permission notice must travel with copies) and the Lucide ISC notice.
@@ -288,6 +324,10 @@ Data safety, content rating, reviewer access) lives in
 1. (Decisions) section 0 mostly done: id decided (`app.conduit.android`),
    creator takeover permission granted, artwork is original. Still open
    there: the store title pick and the credit-name string (section 6).
+   Also clear the three pre-publish blockers listed at the top of this
+   file (`PRIVACY.md` legal review, `DECLARATIONS.md`
+   `[FILL]` items, duplicated screenshot `03-setup-access.png`) before
+   the first upload.
 2. Build and fix `:app:bundleRelease` on your PC; test on your phone.
 3. Create the developer account (1), pay, verify identity.
 4. Create the app (3), finish all "Set up your app" items.
