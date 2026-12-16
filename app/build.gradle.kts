@@ -68,6 +68,13 @@ android {
             // update-install over each other and app data (sign-in, push
             // pairing) survives; falls back to the runner debug key otherwise.
             signingConfigs.findByName("personal")?.let { signingConfig = it }
+            // Fork divergence (deliberate): upstream adds
+            // applicationIdSuffix = ".debug" here so debug APKs install beside
+            // the release. This fork keeps the release applicationId — the
+            // stable-key update-install chain, the existing pairing, and the
+            // baked-in google-services.json (whose client entry is for
+            // app.conduit.android; a suffixed package fails the plugin and
+            // breaks FCM) all depend on it.
         }
         release {
             // Shrinking is left OFF on purpose for the first release: nothing
