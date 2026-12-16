@@ -196,6 +196,17 @@ scrolls to its inline card in the chat; questions already acted on and
 self-waiting workstreams are handled by their workstream bar or Work panel
 instead.
 
+### In-chat notices
+
+Hermes `notification.show` events appear as muted in-chat rows (`info`,
+`warn`, `error`, `success`) with their leading symbol replaced by a level
+icon. A notice with a longer explanation opens on tap; long-press offers
+**Copy** (text and detail) and, while connected, **Remove**. Keyed notices
+update in place, and `notification.clear` removes a keyed notice from its
+chat or, with `scope: "account"`, from every chat. Notices are kept on the
+device per dashboard and profile (Hermes never stores them), so they survive
+chat reloads and offline restores.
+
 ### Composer: mentions and slash commands
 
 Typing `@` at the start of a draft (or after whitespace) suggests bots by
@@ -400,6 +411,13 @@ chat uses the same choice):
 The voice sheet's orb (`LiquidOrb`) shows the conversation state: calm at
 rest, cool blue while listening, connecting, or thinking, and fast bright
 gold while speaking, honoring reduced-motion settings.
+
+### Wake phrase
+
+While Conduit is on screen, a wake phrase opens the voice conversation in
+the chat on screen, or else in the last chat you had open on that
+dashboard, or else in the bot's Bot Chat. With **Start a new
+conversation** on, it opens a new chat instead.
 
 ### Dictation and live transcription
 
